@@ -9,11 +9,14 @@ re-implemented here from that description:
     0x00  u32   CRC32 (zlib) of bytes 0x04..end
     0x04  char  version, e.g. "V8.8.2"   (16 bytes, NUL padded)
     0x14  char  "UpgradePack"            (12 bytes)
-    0x20  entry 0 -> Anlogic FPGA bitstream  (0x40 bytes)
-    0x60  entry 1 -> MCU application         (0x40 bytes)
+    0x20  8 entries of 16 bytes: u32 type (1 = present), u32 offset, u32 size, u32 CRC32
+          slot 0 = FPGA bitstream, slot 1 = TXT data, slot 4 = MCU application ("OS")
+          (slots from the V12.1 bootloader; V4.7.1 packages use slots 0 and 4)
     0xA0  char  model tag, e.g. "HDS2102S_LS" (0x28 bytes)
     0xC8  section data
-  entry: u32 type, u32 offset, u32 size, u32 CRC32(section), rest zero
+
+  The key is the string "llp_owon" in the V12.1 bootloader, which adds it to
+  decode; adding "llp_owon" is the same as subtracting KEY below.
 
 The MCU application is linked at 0x0800C800; Owon's bootloader below that
 address is not in the package.
@@ -29,7 +32,7 @@ import zlib
 
 KEY = bytes.fromhex("949490A191899192")
 HDR_SIZE = 0xC8
-ENTRIES = ((0x20, "fpga.bit"), (0x60, "mcu.bin"))
+SLOTS = {0: "fpga.bit", 1: "txt.bin", 4: "mcu.bin"}
 MCU_BASE = 0x0800C800
 MAGIC = b"UpgradePack"
 
@@ -58,8 +61,11 @@ def parse(raw: bytes):
         "file_crc_ok": stored == crc32(d[4:]),
         "sections": [],
     }
-    for off, name in ENTRIES:
-        typ, s_off, size, c = struct.unpack_from("<4I", d, off)
+    for slot in range(8):
+        typ, s_off, size, c = struct.unpack_from("<4I", d, 0x20 + 16 * slot)
+        if typ != 1:
+            continue
+        name = SLOTS.get(slot, f"slot{slot}.bin")
         body = d[s_off:s_off + size]
         info["sections"].append({
             "name": name, "type": typ, "offset": s_off, "size": size,
@@ -78,13 +84,14 @@ def describe(info) -> str:
     for s in info["sections"]:
         out.append(f"  {s['name']:<8} type={s['type']} off=0x{s['offset']:06X} "
                    f"size={s['size']} crc={s['crc']:08X} {'OK' if s['crc_ok'] else 'BAD'}")
-    fpga = info["sections"][0]["data"]
-    sync = fpga.find(bytes.fromhex("CC55AA33"))
-    out.append(f"fpga    : sync word {'at 0x%X' % sync if sync >= 0 else 'not found'}")
-    mcu = info["sections"][1]["data"]
-    sp, rst = struct.unpack_from("<2I", mcu, 0)
-    out.append(f"mcu     : 0x{MCU_BASE:08X}..0x{MCU_BASE + len(mcu):08X} "
-               f"SP=0x{sp:08X} reset=0x{rst:08X}")
+    by_name = {s["name"]: s["data"] for s in info["sections"]}
+    if "fpga.bit" in by_name:
+        sync = by_name["fpga.bit"].find(bytes.fromhex("CC55AA33"))
+        out.append(f"fpga    : sync word {'at 0x%X' % sync if sync >= 0 else 'not found'}")
+    if "mcu.bin" in by_name:
+        sp, rst = struct.unpack_from("<2I", by_name["mcu.bin"], 0)
+        out.append(f"mcu     : SP=0x{sp:08X} reset=0x{rst:08X} "
+                   f"(V4/V8 link at 0x{MCU_BASE:08X}, V12.1 at 0x0800D000)")
     return "\n".join(out)
 
 
