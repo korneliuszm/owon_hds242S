@@ -1,0 +1,39 @@
+CONFIG_IDF_TARGET="esp32c3"
+
+# Power management: automatic light sleep when idle (tickless FreeRTOS).
+CONFIG_PM_ENABLE=y
+CONFIG_FREERTOS_USE_TICKLESS_IDLE=y
+CONFIG_FREERTOS_IDLE_TIME_BEFORE_SLEEP=30
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_160=y
+
+# BLE (NimBLE, peripheral only) with controller modem sleep. No 32 kHz crystal: the main crystal times sleep.
+CONFIG_BT_ENABLED=y
+CONFIG_BT_NIMBLE_ENABLED=y
+CONFIG_BT_CTRL_MODEM_SLEEP=y
+CONFIG_BT_CTRL_MODEM_SLEEP_MODE_1=y
+CONFIG_BT_CTRL_LPCLK_SEL_MAIN_XTAL=y
+# Without this, BLE blocks light sleep entirely (~10 mA flat at any advertising interval, 2026-11-23).
+CONFIG_BT_CTRL_MAIN_XTAL_PU_DURING_LIGHT_SLEEP=y
+CONFIG_BT_NIMBLE_ROLE_CENTRAL=n
+CONFIG_BT_NIMBLE_ROLE_OBSERVER=n
+CONFIG_BT_NIMBLE_ATT_PREFERRED_MTU=247
+
+# The clock in deep sleep (the scope's time while it is off): the 17.5 MHz RC / 256 instead of the 136 kHz RC, which ran
+# 1.55 % fast overnight (2026-12-04); ESP-IDF: steadier, about 5 uA more in deep sleep (owner: acceptable). main.c learns
+# what error remains (clockrate.h).
+CONFIG_RTC_CLK_SRC_INT_8MD256=y
+
+# Super Mini: 4 MB flash, two app slots for BLE updates; a new image must confirm itself or the bootloader
+# returns to the previous one (docs/ota-plan.md).
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+
+# Console on the USB serial port; stay awake while a USB host is attached, so logs and flashing keep working.
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+CONFIG_USJ_NO_AUTO_LS_ON_CONNECTION=y
+
+# 1 ms ticks: a notification waiting for BLE buffers retries every tick, 10 ms at the default 100 Hz (main.c notify_chunk); with
+# tickless idle the tick does not run in light sleep. The sleep threshold stays at 30 ms (it was 3 ticks at 100 Hz).
+CONFIG_FREERTOS_HZ=1000

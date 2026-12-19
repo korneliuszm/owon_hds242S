@@ -1,0 +1,35 @@
+/* The colours of Fyfar's OpenOSC Panel v0.31.0 (05c0214) default dark theme, src/index.css: MIT, see flasher/LICENSE.
+   Only those the flasher's classes use. */
+@import "tailwindcss";
+
+@theme {
+  --color-accent: #3b82f6;
+  --color-panel: #161b22;
+  --color-surface: #21262d;
+  --color-border: #30363d;
+  --color-success: #22c55e;
+  --color-danger: #ef4444;
+  --color-amber: #f59e0b;
+  --color-muted: #8b949e;
+  --color-canvas: #0d1117;
+  --color-fg: #f0f6fc;
+  --color-on-accent: #ffffff;
+  --color-on-fill: #000000;
+  --color-on-danger: #ffffff;
+  --font-sans: system-ui, sans-serif;
+  --font-mono: ui-monospace, monospace;
+}
+
+:root { color-scheme: dark; }
+
+body {
+  background: var(--color-canvas);
+  color: var(--color-fg);
+  font-family: var(--font-sans);
+}
+
+@layer base {
+  @media (pointer: coarse) {
+    button, input, select { min-height: 44px; }
+  }
+}

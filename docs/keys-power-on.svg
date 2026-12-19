@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="700" height="469.5" font-family="Helvetica, Arial, sans-serif">
+<rect width="100%" height="100%" fill="#ffffff"/>
+<text x="40" y="28" font-size="17" font-weight="bold" fill="#222">Power-on: stage 0 and the loader</text>
+<text x="40" y="49" font-size="11" fill="#555">Hold the key while switching on. Before the loader or the main image has drawn anything, stage 0 reads F2 and the loader</text>
+<text x="40" y="64" font-size="11" fill="#555">reads F1; the power key that switched the scope on is ignored until released.</text>
+<rect x="40" y="78" width="147.5" height="80" rx="4" fill="#dbe9f7" stroke="#c8c8c8"/>
+<text x="48" y="94" font-size="12" font-weight="bold" fill="#222">F1</text>
+<text x="48" y="109" font-size="10" fill="#333">in the loader: start the main</text>
+<text x="48" y="121.5" font-size="10" fill="#333">image (after release)</text>
+<text x="48" y="134" font-size="10" fill="#b45309"><tspan font-weight="bold">hold:</tspan> at power-on: stay in the</text>
+<text x="48" y="146.5" font-size="10" fill="#b45309">loader</text>
+<rect x="197.5" y="78" width="147.5" height="80" rx="4" fill="#dbe9f7" stroke="#c8c8c8"/>
+<text x="205.5" y="94" font-size="12" font-weight="bold" fill="#222">F2</text>
+<text x="205.5" y="109" font-size="10" fill="#b45309"><tspan font-weight="bold">hold:</tspan> at power-on: start the</text>
+<text x="205.5" y="121.5" font-size="10" fill="#b45309">other loader slot (both valid)</text>
+<rect x="355" y="78" width="147.5" height="80" rx="4" fill="#ffffff" stroke="#c8c8c8" stroke-dasharray="3 2"/>
+<text x="363" y="94" font-size="12" font-weight="bold" fill="#aaa">F3</text>
+<text x="363" y="108" font-size="10" fill="#aaa">no function</text>
+<rect x="512.5" y="78" width="147.5" height="80" rx="4" fill="#ffffff" stroke="#c8c8c8" stroke-dasharray="3 2"/>
+<text x="520.5" y="94" font-size="12" font-weight="bold" fill="#aaa">F4</text>
+<text x="520.5" y="108" font-size="10" fill="#aaa">no function</text>
+<rect x="40" y="168" width="147.5" height="36" rx="4" fill="#ffffff" stroke="#c8c8c8" stroke-dasharray="3 2"/>
+<text x="48" y="184" font-size="12" font-weight="bold" fill="#aaa">Mode</text>
+<text x="48" y="198" font-size="10" fill="#aaa">no function</text>
+<rect x="197.5" y="168" width="147.5" height="36" rx="4" fill="#ffffff" stroke="#c8c8c8" stroke-dasharray="3 2"/>
+<text x="205.5" y="184" font-size="12" font-weight="bold" fill="#aaa">CH1/2</text>
+<text x="205.5" y="198" font-size="10" fill="#aaa">no function</text>
+<rect x="355" y="168" width="147.5" height="36" rx="4" fill="#ffffff" stroke="#c8c8c8" stroke-dasharray="3 2"/>
+<text x="363" y="184" font-size="12" font-weight="bold" fill="#aaa">HOR</text>
+<text x="363" y="198" font-size="10" fill="#aaa">no function</text>
+<rect x="512.5" y="168" width="147.5" height="36" rx="4" fill="#ffffff" stroke="#c8c8c8" stroke-dasharray="3 2"/>
+<text x="520.5" y="184" font-size="12" font-weight="bold" fill="#aaa">Back</text>
+<path d="M638 175 h9 a3.5 3.5 0 0 1 0 7 h-9" fill="none" stroke="#555" stroke-width="1.4"/>
+<polygon points="635,175 640,171.5 640,178.5" fill="#555"/>
+<text x="520.5" y="198" font-size="10" fill="#aaa">no function</text>
+<rect x="40" y="214" width="110" height="36" rx="4" fill="#ffffff" stroke="#c8c8c8" stroke-dasharray="3 2"/>
+<text x="48" y="230" font-size="12" font-weight="bold" fill="#aaa">System</text>
+<text x="48" y="244" font-size="10" fill="#aaa">no function</text>
+<rect x="40" y="306" width="110" height="36" rx="4" fill="#ffffff" stroke="#c8c8c8" stroke-dasharray="3 2"/>
+<text x="48" y="322" font-size="12" font-weight="bold" fill="#aaa">Save</text>
+<text x="48" y="336" font-size="10" fill="#aaa">no function</text>
+<rect x="550" y="214" width="110" height="36" rx="4" fill="#ffffff" stroke="#c8c8c8" stroke-dasharray="3 2"/>
+<text x="558" y="230" font-size="12" font-weight="bold" fill="#aaa">Measure / Range</text>
+<text x="558" y="244" font-size="10" fill="#aaa">no function</text>
+<rect x="550" y="306" width="110" height="36" rx="4" fill="#ffffff" stroke="#c8c8c8" stroke-dasharray="3 2"/>
+<text x="558" y="322" font-size="12" font-weight="bold" fill="#aaa">Auto</text>
+<text x="558" y="336" font-size="10" fill="#aaa">no function</text>
+<rect x="290" y="214" width="120" height="36" rx="4" fill="#ffffff" stroke="#c8c8c8" stroke-dasharray="3 2"/>
+<text x="298" y="230" font-size="12" font-weight="bold" fill="#aaa">Up</text>
+<polygon points="394,227 402,227 398,221" fill="#555"/>
+<text x="298" y="244" font-size="10" fill="#aaa">no function</text>
+<rect x="160" y="260" width="120" height="36" rx="4" fill="#ffffff" stroke="#c8c8c8" stroke-dasharray="3 2"/>
+<text x="168" y="276" font-size="12" font-weight="bold" fill="#aaa">Left</text>
+<polygon points="270,267 270,275 264,271" fill="#555"/>
+<text x="168" y="290" font-size="10" fill="#aaa">no function</text>
+<rect x="420" y="260" width="120" height="36" rx="4" fill="#ffffff" stroke="#c8c8c8" stroke-dasharray="3 2"/>
+<text x="428" y="276" font-size="12" font-weight="bold" fill="#aaa">Right</text>
+<polygon points="524,267 524,275 530,271" fill="#555"/>
+<text x="428" y="290" font-size="10" fill="#aaa">no function</text>
+<rect x="290" y="306" width="120" height="36" rx="4" fill="#ffffff" stroke="#c8c8c8" stroke-dasharray="3 2"/>
+<text x="298" y="322" font-size="12" font-weight="bold" fill="#aaa">Down</text>
+<polygon points="394,313 402,313 398,319" fill="#555"/>
+<text x="298" y="336" font-size="10" fill="#aaa">no function</text>
+<rect x="40" y="352" width="110" height="67.5" rx="4" fill="#f2f2f2" stroke="#c8c8c8"/>
+<text x="48" y="368" font-size="12" font-weight="bold" fill="#222">Power</text>
+<text x="48" y="383" font-size="10" fill="#b45309"><tspan font-weight="bold">hold:</tspan> off (about 1 s;</text>
+<text x="48" y="395.5" font-size="10" fill="#b45309">loader screen, stage</text>
+<text x="48" y="408" font-size="10" fill="#b45309">0 halt)</text>
+<rect x="160" y="352" width="380" height="67.5" rx="4" fill="#ffffff" stroke="#c8c8c8" stroke-dasharray="3 2"/>
+<text x="168" y="368" font-size="12" font-weight="bold" fill="#aaa">Trig / Δ</text>
+<text x="168" y="382" font-size="10" fill="#aaa">no function</text>
+<rect x="550" y="352" width="110" height="67.5" rx="4" fill="#ffffff" stroke="#c8c8c8" stroke-dasharray="3 2"/>
+<text x="558" y="368" font-size="12" font-weight="bold" fill="#aaa">Play/Pause</text>
+<text x="558" y="382" font-size="10" fill="#aaa">no function</text>
+<rect x="40" y="435.5" width="14" height="14" rx="3" fill="#dbe9f7" stroke="#c8c8c8"/>
+<text x="60" y="446.5" font-size="10" fill="#555">F1-F4 and arrows</text>
+<rect x="149.04" y="435.5" width="14" height="14" rx="3" fill="#e6e6e6" stroke="#c8c8c8"/>
+<text x="169.04" y="446.5" font-size="10" fill="#555">Play/Pause</text>
+<rect x="231.24" y="435.5" width="14" height="14" rx="3" fill="#f2f2f2" stroke="#c8c8c8"/>
+<text x="251.24" y="446.5" font-size="10" fill="#555">other keys</text>
+<rect x="309.49" y="435.5" width="14" height="14" rx="3" fill="#ffffff" stroke="#c8c8c8" stroke-dasharray="3 2"/>
+<text x="329.49" y="446.5" font-size="10" fill="#555">no function</text>
+<text x="389.91" y="446.5" font-size="10" font-weight="bold" fill="#b45309">hold:</text>
+<text x="419.91" y="446.5" font-size="10" fill="#555">key held (see the text)</text>
+</svg>

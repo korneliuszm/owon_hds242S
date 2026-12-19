@@ -1,0 +1,115 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="700" height="641" font-family="Helvetica, Arial, sans-serif">
+<rect width="100%" height="100%" fill="#ffffff"/>
+<text x="40" y="28" font-size="17" font-weight="bold" fill="#222">Meter screen</text>
+<text x="40" y="49" font-size="11" fill="#555">Tap acts on press (Mode at its release). F1-F4 are OpenOSC's groups. Current is only selected by F3 (A), or F4 (mA) from a</text>
+<text x="40" y="64" font-size="11" fill="#555">current function, never by anything else; F1 and F2 leave it.</text>
+<rect x="40" y="78" width="147.5" height="67.5" rx="4" fill="#dbe9f7" stroke="#c8c8c8"/>
+<text x="48" y="94" font-size="12" font-weight="bold" fill="#222">F1</text>
+<text x="48" y="109" font-size="10" fill="#333">DC V, then AC V, then Hz</text>
+<text x="48" y="121.5" font-size="10" fill="#333">(05 on); again: DC V</text>
+<rect x="197.5" y="78" width="147.5" height="67.5" rx="4" fill="#dbe9f7" stroke="#c8c8c8"/>
+<text x="205.5" y="94" font-size="12" font-weight="bold" fill="#222">F2</text>
+<text x="205.5" y="109" font-size="10" fill="#333">Ω, then continuity, diode,</text>
+<text x="205.5" y="121.5" font-size="10" fill="#333">capacitance</text>
+<rect x="355" y="78" width="147.5" height="67.5" rx="4" fill="#dbe9f7" stroke="#c8c8c8"/>
+<text x="363" y="94" font-size="12" font-weight="bold" fill="#222">F3</text>
+<text x="363" y="109" font-size="10" fill="#333">current: DC A, then AC A</text>
+<rect x="512.5" y="78" width="147.5" height="67.5" rx="4" fill="#dbe9f7" stroke="#c8c8c8"/>
+<text x="520.5" y="94" font-size="12" font-weight="bold" fill="#222">F4</text>
+<text x="520.5" y="109" font-size="10" fill="#333">DC mV, then AC mV</text>
+<text x="520.5" y="121.5" font-size="10" fill="#333">from current: DC mA, then</text>
+<text x="520.5" y="134" font-size="10" fill="#333">AC mA</text>
+<rect x="40" y="155.5" width="147.5" height="55" rx="4" fill="#f2f2f2" stroke="#c8c8c8"/>
+<text x="48" y="171.5" font-size="12" font-weight="bold" fill="#222">Mode</text>
+<text x="48" y="186.5" font-size="10" fill="#333">scope</text>
+<text x="48" y="199" font-size="10" fill="#b45309"><tspan font-weight="bold">hold:</tspan> generator</text>
+<rect x="197.5" y="155.5" width="147.5" height="55" rx="4" fill="#ffffff" stroke="#c8c8c8" stroke-dasharray="3 2"/>
+<text x="205.5" y="171.5" font-size="12" font-weight="bold" fill="#aaa">CH1/2</text>
+<text x="205.5" y="185.5" font-size="10" fill="#aaa">no function</text>
+<rect x="355" y="155.5" width="147.5" height="55" rx="4" fill="#ffffff" stroke="#c8c8c8" stroke-dasharray="3 2"/>
+<text x="363" y="171.5" font-size="12" font-weight="bold" fill="#aaa">HOR</text>
+<text x="363" y="185.5" font-size="10" fill="#aaa">no function</text>
+<rect x="512.5" y="155.5" width="147.5" height="55" rx="4" fill="#f2f2f2" stroke="#c8c8c8"/>
+<text x="520.5" y="171.5" font-size="12" font-weight="bold" fill="#222">Back</text>
+<path d="M638 162.5 h9 a3.5 3.5 0 0 1 0 7 h-9" fill="none" stroke="#555" stroke-width="1.4"/>
+<polygon points="635,162.5 640,159 640,166" fill="#555"/>
+<text x="520.5" y="186.5" font-size="10" fill="#333">clear Min, Max, Avg and the</text>
+<text x="520.5" y="199" font-size="10" fill="#333">trend</text>
+<rect x="40" y="220.5" width="110" height="55" rx="4" fill="#f2f2f2" stroke="#c8c8c8"/>
+<text x="48" y="236.5" font-size="12" font-weight="bold" fill="#222">System</text>
+<text x="48" y="251.5" font-size="10" fill="#333">Settings: Meter,</text>
+<text x="48" y="264" font-size="10" fill="#333">System</text>
+<rect x="40" y="350.5" width="110" height="55" rx="4" fill="#f2f2f2" stroke="#c8c8c8"/>
+<text x="48" y="366.5" font-size="12" font-weight="bold" fill="#222">Save</text>
+<text x="48" y="381.5" font-size="10" fill="#333">screenshot to flash</text>
+<text x="48" y="394" font-size="10" fill="#333">(20 slots)</text>
+<rect x="550" y="220.5" width="110" height="55" rx="4" fill="#f2f2f2" stroke="#c8c8c8"/>
+<text x="558" y="236.5" font-size="12" font-weight="bold" fill="#222">Measure / Range</text>
+<text x="558" y="251.5" font-size="10" fill="#333">range step (manual)</text>
+<rect x="550" y="350.5" width="110" height="55" rx="4" fill="#f2f2f2" stroke="#c8c8c8"/>
+<text x="558" y="366.5" font-size="12" font-weight="bold" fill="#222">Auto</text>
+<text x="558" y="381.5" font-size="10" fill="#333">autorange</text>
+<rect x="290" y="220.5" width="120" height="55" rx="4" fill="#dbe9f7" stroke="#c8c8c8"/>
+<text x="298" y="236.5" font-size="12" font-weight="bold" fill="#222">Up</text>
+<polygon points="394,233.5 402,233.5 398,227.5" fill="#555"/>
+<text x="298" y="251.5" font-size="10" fill="#333">hide the trend (big</text>
+<text x="298" y="264" font-size="10" fill="#333">view)</text>
+<rect x="160" y="285.5" width="120" height="55" rx="4" fill="#dbe9f7" stroke="#c8c8c8"/>
+<text x="168" y="301.5" font-size="12" font-weight="bold" fill="#222">Left</text>
+<polygon points="270,292.5 270,300.5 264,296.5" fill="#555"/>
+<text x="168" y="316.5" font-size="10" fill="#333">trend span shorter</text>
+<rect x="420" y="285.5" width="120" height="55" rx="4" fill="#dbe9f7" stroke="#c8c8c8"/>
+<text x="428" y="301.5" font-size="12" font-weight="bold" fill="#222">Right</text>
+<polygon points="524,292.5 524,300.5 530,296.5" fill="#555"/>
+<text x="428" y="316.5" font-size="10" fill="#333">trend span longer (10</text>
+<text x="428" y="329" font-size="10" fill="#333">s, 1 min, 10 min, 1 h)</text>
+<rect x="290" y="350.5" width="120" height="55" rx="4" fill="#dbe9f7" stroke="#c8c8c8"/>
+<text x="298" y="366.5" font-size="12" font-weight="bold" fill="#222">Down</text>
+<polygon points="394,357.5 402,357.5 398,363.5" fill="#555"/>
+<text x="298" y="381.5" font-size="10" fill="#333">show the trend</text>
+<rect x="40" y="415.5" width="110" height="67.5" rx="4" fill="#f2f2f2" stroke="#c8c8c8"/>
+<text x="48" y="431.5" font-size="12" font-weight="bold" fill="#222">Power</text>
+<text x="48" y="446.5" font-size="10" fill="#b45309"><tspan font-weight="bold">hold:</tspan> off (1 s)</text>
+<rect x="160" y="415.5" width="380" height="67.5" rx="4" fill="#f2f2f2" stroke="#c8c8c8"/>
+<text x="168" y="431.5" font-size="12" font-weight="bold" fill="#222">Trig / Δ</text>
+<text x="168" y="446.5" font-size="10" fill="#333">auto hold on / off</text>
+<text x="168" y="459" font-size="10" fill="#b45309"><tspan font-weight="bold">hold:</tspan> relative on / off (to the reading shown)</text>
+<rect x="550" y="415.5" width="110" height="67.5" rx="4" fill="#e6e6e6" stroke="#c8c8c8"/>
+<text x="558" y="431.5" font-size="12" font-weight="bold" fill="#222">Play/Pause</text>
+<text x="558" y="446.5" font-size="10" fill="#333">freeze the reading</text>
+<text x="558" y="459" font-size="10" fill="#333">on / off; in auto hold:</text>
+<text x="558" y="471.5" font-size="10" fill="#333">let go of it</text>
+<text x="40" y="503" font-size="11" fill="#555">Jacks, left to right as marked on the case</text>
+<circle cx="117.5" cy="527" r="13" fill="#f2f2f2" stroke="#999" stroke-width="1.5"/>
+<circle cx="117.5" cy="527" r="5" fill="#333"/>
+<text x="117.5" y="558" font-size="13" font-weight="bold" text-anchor="middle" fill="#222">A</text>
+<text x="117.5" y="571" font-size="10" text-anchor="middle" fill="#333">MAX 10A</text>
+<text x="117.5" y="583" font-size="10" text-anchor="middle" fill="#333">fused</text>
+<text x="117.5" y="595" font-size="10" text-anchor="middle" fill="#777">DC / AC A</text>
+<circle cx="272.5" cy="527" r="13" fill="#f2f2f2" stroke="#999" stroke-width="1.5"/>
+<circle cx="272.5" cy="527" r="5" fill="#333"/>
+<text x="272.5" y="558" font-size="13" font-weight="bold" text-anchor="middle" fill="#222">mA</text>
+<text x="272.5" y="571" font-size="10" text-anchor="middle" fill="#333">MAX 200mA</text>
+<text x="272.5" y="583" font-size="10" text-anchor="middle" fill="#333">fused</text>
+<text x="272.5" y="595" font-size="10" text-anchor="middle" fill="#777">DC / AC mA</text>
+<circle cx="427.5" cy="527" r="13" fill="#f2f2f2" stroke="#999" stroke-width="1.5"/>
+<circle cx="427.5" cy="527" r="5" fill="#333"/>
+<text x="427.5" y="558" font-size="13" font-weight="bold" text-anchor="middle" fill="#222">COM</text>
+<text x="427.5" y="571" font-size="10" text-anchor="middle" fill="#777">common, all functions</text>
+<circle cx="582.5" cy="527" r="13" fill="#f2f2f2" stroke="#999" stroke-width="1.5"/>
+<circle cx="582.5" cy="527" r="5" fill="#333"/>
+<text x="582.5" y="558" font-size="13" font-weight="bold" text-anchor="middle" fill="#222">VΩ ▶| C</text>
+<text x="582.5" y="571" font-size="10" text-anchor="middle" fill="#333">600V</text>
+<text x="582.5" y="583" font-size="10" text-anchor="middle" fill="#333">CAT III</text>
+<text x="582.5" y="595" font-size="10" text-anchor="middle" fill="#777">V, mV, Ω, diode, F, Hz, °C</text>
+<rect x="40" y="607" width="14" height="14" rx="3" fill="#dbe9f7" stroke="#c8c8c8"/>
+<text x="60" y="618" font-size="10" fill="#555">F1-F4 and arrows</text>
+<rect x="149.04" y="607" width="14" height="14" rx="3" fill="#e6e6e6" stroke="#c8c8c8"/>
+<text x="169.04" y="618" font-size="10" fill="#555">Play/Pause</text>
+<rect x="231.24" y="607" width="14" height="14" rx="3" fill="#f2f2f2" stroke="#c8c8c8"/>
+<text x="251.24" y="618" font-size="10" fill="#555">other keys</text>
+<rect x="309.49" y="607" width="14" height="14" rx="3" fill="#ffffff" stroke="#c8c8c8" stroke-dasharray="3 2"/>
+<text x="329.49" y="618" font-size="10" fill="#555">no function</text>
+<text x="389.91" y="618" font-size="10" font-weight="bold" fill="#b45309">hold:</text>
+<text x="419.91" y="618" font-size="10" fill="#555">key held 1 s</text>
+</svg>

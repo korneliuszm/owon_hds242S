@@ -1,0 +1,43 @@
+// The flasher's SWD code (src/swd/) on a real probe and scope, node-usb's WebUSB standing in for the browser's. Read only:
+// `npm run hw:swd -- info` or `npm run hw:swd -- backup <out.bin>` (writes out.bin and out.json). Never halts the core.
+import { writeFileSync } from 'node:fs';
+import { WebUSB } from 'usb';
+import { Dap } from '../src/swd/dap.ts';
+import { Swd } from '../src/swd/adi.ts';
+import { backup, identify, SWD_HZ } from '../src/swd/gd32.ts';
+import { openProbe, PI_PROBE } from '../src/swd/webusb.ts';
+
+const [cmd, out] = process.argv.slice(2);
+if (cmd !== 'info' && !(cmd === 'backup' && out)) throw new Error('usage: npm run hw:swd -- info | backup <out.bin>');
+
+const usb = new WebUSB({ allowedDevices: [PI_PROBE] }) as unknown as USB;
+const [dev] = await usb.getDevices();
+if (!dev) throw new Error('no debug probe (2E8A:000C) on USB');
+const { transport, name } = await openProbe(dev);
+try {
+  const dap = new Dap(transport);
+  await dap.init();
+  console.log(`probe: ${name} (${dap.product}), packets ${dap.packetSize} B x ${dap.packetCount}`);
+  const sw = new Swd(dap);
+  const hz = Number(process.env.SWD_HZ ?? SWD_HZ); // SWD_HZ=2000000 to try another clock
+  await sw.connect(hz);
+  console.log(`SWD clock ${hz / 1000} kHz`);
+  console.log(`DPIDR 0x${sw.dpidr.toString(16)}, AP IDR 0x${sw.apidr.toString(16)}`);
+  const t = await identify(sw);
+  console.log(`DBGMCU_IDCODE ${t.idcode}, unit ${t.uid}, app range: ${t.app}`);
+  if (cmd === 'backup') {
+    const t0 = Date.now();
+    let shown = -1;
+    const { flash, meta } = await backup(sw, {
+      log: (s) => console.log(s),
+      progress: (_, d, n) => { const p = Math.floor((d * 10) / n); if (p !== shown) { shown = p; console.log(`${p * 10} %`); } },
+    });
+    writeFileSync(out, flash);
+    writeFileSync(out.replace(/\.bin$/, '') + '.json', JSON.stringify(meta, null, 2) + '\n');
+    console.log(`${out}: ${flash.length} bytes in ${((Date.now() - t0) / 1000).toFixed(1)} s, sha256 ${meta.sha256}`);
+  }
+  await dap.disconnect();
+} finally {
+  await transport.close();
+}
+process.exit(0); // node-usb keeps its event loop alive

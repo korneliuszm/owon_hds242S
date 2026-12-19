@@ -1,0 +1,6 @@
+# The host tools over USB and BLE: uv venv && uv pip install -r tools/requirements.txt (libusb from Homebrew or apt)
+numpy
+pyusb
+bleak
+pyserial
+matplotlib

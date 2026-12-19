@@ -1,0 +1,91 @@
+// Stock's whole-record read (08023F00, window 0804160C, blocks 0803EFCC), our code. Writes bypass scope.c's
+// trace, as the screen readout's do; scope_deep_restore() puts the acquisition setup back.
+#include "deepread.h"
+
+#include "board.h"
+#include "fpga.h"
+#include "log.h"
+#include "scope.h"
+
+static int8_t buf[DEEP_BUF_LEN] __attribute__((aligned(8)));  // aligned: lent to the meter's trend outside the scope
+static struct deep_info info;
+
+int8_t *deep_buffer(void) { return buf; }
+
+static void wr32(uint8_t reg, uint32_t v) {  // low half first, as stock's 080153FA
+    fpga_write(reg, (uint16_t)v);
+    fpga_write((uint8_t)(reg + 1), (uint16_t)(v >> 16));
+}
+
+// Stock's 080237F0: poll every pass until 1; the watchdog is fed while waiting
+static bool wait_flag(uint8_t reg, uint32_t *waited) {
+    uint32_t t0 = board_millis();
+    bool ok;
+    while (!(ok = fpga_read(reg) == 1) && board_millis() - t0 < DEEP_TIMEOUT_MS) board_watchdog_feed();
+    *waited = board_millis() - t0;
+    return ok;
+}
+
+int deep_read(int ch, int8_t *dst, unsigned n) {
+    struct scope_window w;
+    scope_window(&w);
+    if (n > w.len) n = w.len;
+    if (n > DEEP_LEN) n = DEEP_LEN;
+    uint8_t src = ch == 2 ? 0x4C : 0x4B;
+    bool ok = false;
+    const char *what = "4E";
+    info.ready_wait_ms = 0;
+    // Stopped while reading: a capture finishing mid-read reset the window after the first block, and the
+    // rest came at the screen's step (edges 25x too close, 2026-11-29). Nested in deep_hold() it is a no-op.
+    bool held = deep_hold();
+
+    fpga_write(0x39, 1);  // deep-read mode
+    if (wait_flag(0x4E, &info.mode_wait_ms)) {
+        what = "3B";
+        wr32(0x22, 0);  // window: no shift, from sample 0, one sample per value, the whole record
+        wr32(0x1C, 0);
+        wr32(0x1E, 1);
+        wr32(0x20, w.len);
+        fpga_write(0x25, 1);
+        if (scope_redraw_needed()) fpga_write(0x11, 1);
+        fpga_write(0x3A, 1);
+        ok = wait_flag(0x3B, &info.ready_wait_ms);
+    }
+    if (ok) {
+        // The first two reads aren't samples; every later read is the next one, so stock's two discards
+        // per block of 600 drop 2 samples each (loopback, 2026-11-30). Blocks only pace the watchdog.
+        (void)fpga_read(src);
+        (void)fpga_read(src);
+        for (unsigned done = 0; done < n;) {
+            unsigned k = n - done < DEEP_BLOCK ? n - done : DEEP_BLOCK;
+            for (unsigned i = 0; i < k; i++) dst[done + i] = (int8_t)(uint8_t)fpga_read(src);
+            done += k;
+            board_watchdog_feed();
+        }
+    }
+    fpga_write(0x39, 0);
+    fpga_write(0x4D, 1);
+    scope_deep_restore();
+    deep_resume(held);
+    if (!ok) {
+        info.timeouts++;
+        log_printf("deep read CH%d: %s not 1 after %lu ms", ch, what,
+                   (unsigned long)(what[1] == 'B' ? info.ready_wait_ms : info.mode_wait_ms));
+        return -1;
+    }
+    info.reads++;
+    return (int)n;
+}
+
+// Stop's and Run's writes as a pause: the screen and the status keep reading running (scope_pause)
+bool deep_hold(void) {
+    info.stopped_for_pair = scope_pause(true);
+    if (!info.stopped_for_pair) return false;
+    uint32_t waited;
+    if (!wait_flag(0x3E, &waited)) log_printf("deep hold: 3E not 1 after %lu ms", (unsigned long)waited);
+    return true;
+}
+
+void deep_resume(bool was_running) {
+    if (was_running) scope_pause(false);
+}

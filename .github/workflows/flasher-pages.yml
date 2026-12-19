@@ -1,0 +1,54 @@
+name: Flasher on GitHub Pages
+
+# The browser flasher (flasher/, docs/web-flasher.md) as a project page. Runs only once the repository is public:
+# it is private for now, and a skipped build skips the deploy.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'flasher/**'
+      - '.github/workflows/flasher-pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.event.repository.visibility == 'public'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: flasher
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the page's build stamp is the last commit that changed flasher/
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: flasher/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run check
+      - run: npm run build -- --base "/${{ github.event.repository.name }}/"
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: flasher/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

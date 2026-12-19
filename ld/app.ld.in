@@ -1,0 +1,67 @@
+/* Main image for the HDS25S GD32F303VE, started by our loader (src/layout.h: APP_LINK_BASE up to the loader slot
+   A). 0x08000000-0x0800C7FF bootloader and
+   0x0807D000-0x0807FFFF per-unit pages are never ours. Preprocessed with layout.h. */
+#include "layout.h"
+/* Cold code (rare or on user action: self calibration, loader updater, thermocouples, meter, generator, menu and power
+   SCPI, Auto Setup, settings; single SLOW functions) comes after every constant, the least rare first, and may run past the fast flash. Code on a data path stays hot:
+   the data flash's reads (dataflash, spi_hw), the logs (mlog, waves: polled every pass, read by the USB drive), CSV text. */
+#define OBJ(f) */f.c.obj
+#define OBJ_TEXT(f) */f.c.obj(.text*)
+#define COLD_FILES(X) X(settings) X(settings_record) X(settings_log) X(dataflash_policy) X(dflash_report) X(dflash_etest) \
+  X(settings_level) X(autoset) X(meter_scpi) X(tcmeter) X(tc) X(selfcal_scpi) X(selfcal_hw) X(selfcal) X(loader_mgr) X(loader_update) \
+  X(refs) X(refs_app) X(clock_scpi) X(genwave) X(gen_scpi) X(power_scpi) X(menu_scpi) X(selfcal_ui) X(usb_info)
+/* Constants the hot code reads per frame, poll or sample: the UI files' own, the fonts, and the timebase, V/div,
+   calibration, CRC, decoder, trim and meter tables (string literals are merged across files: every constant is fast) */
+#define UI_FILES(X) X(widgets) X(scope_screen) X(meter_screen) X(gen_screen) X(menu) X(scope_ui) X(meter_ui) X(gen_ui) \
+  X(modes) X(scope_keys)
+#define OBJ_RODATA(f) */f.c.obj(.rodata*)
+#define HOT_RODATA \
+  */fonts.c.obj(.rodata*) */fonts_text.c.obj(.rodata*) UI_FILES(OBJ_RODATA) */timebase.c.obj(.rodata.tbs*) */scope.c.obj(.rodata.ranges*) \
+  */cal.c.obj(.rodata.bands*) */crc32.c.obj(.rodata.nibble*) */uart.c.obj(.rodata.std*) */ilv.c.obj(.rodata.zero*) \
+  */meter.c.obj(.rodata.patterns*)
+
+MEMORY
+{
+  FLASH (rx)  : ORIGIN = APP_LINK_BASE, LENGTH = APP_LINK_END - APP_LINK_BASE
+  RAM   (rwx) : ORIGIN = RAM_BASE, LENGTH = MAILBOX_ADDR - RAM_BASE
+}
+
+ENTRY(reset_handler)
+_estack = ORIGIN(RAM) + LENGTH(RAM);  /* the top 16 bytes are the mailbox (layout.h MAILBOX) */
+
+SECTIONS
+{
+  .vectors : { KEEP(*(.vectors)) } > FLASH
+  /* The first 256 KB of flash run at full speed, the rest costs a long delay per read (FLASH_ZERO_WAIT_END). So the
+     hot code comes first, then the constants it reads every frame or poll, then the other constants (strings,
+     tables); all of these must be fast. The cold code follows and may run past the boundary (owner, 2026-12-03), the
+     loader blobs last. Lists: docs/development.md "Flash zones". */
+  .text : {
+    *(EXCLUDE_FILE(COLD_FILES(OBJ)) .text*)
+    HOT_RODATA
+    . = ALIGN(4);
+    _hot_end = .;
+    *(EXCLUDE_FILE(*/loader_blobs.c.obj) .rodata*)
+    . = ALIGN(4);
+    _fast_end = .;  /* past here cold code, the loader copy and .data's initial values */
+    COLD_FILES(OBJ_TEXT)
+    *(.slow.text*)  /* single functions marked SLOW (src/hot.h) */
+    . = ALIGN(4);
+    _cold_end = .;
+    *(.rodata*)
+    . = ALIGN(4);
+  } > FLASH
+  .ARM.exidx : { *(.ARM.exidx*) } > FLASH
+
+  /* .bss first so main.c's status sits at 0x20000004 whatever .data holds: SWD tools read it there */
+  .bss (NOLOAD) : { _sbss = .; . += 4; KEEP(*(.bss.status)) *(.bss*) *(COMMON) . = ALIGN(4); _ebss = .; } > RAM
+  ASSERT(status == ORIGIN(RAM) + 4, "status must stay at 0x20000004")
+  _sidata = LOADADDR(.data);
+  .data : { _sdata = .; *(.data*) . = ALIGN(4); _edata = .; } > RAM AT > FLASH
+  _image_end = LOADADDR(.data) + SIZEOF(.data);
+  /* Hot code and every constant in fast flash; cold code and the loader copy (read only to rewrite a slot) may run past */
+  ASSERT(_fast_end <= FLASH_ZERO_WAIT_END, "hot code and constants no longer fit the zero-wait flash: make a file cold (COLD_FILES)")
+  /* Worst-case stack 2016 B (autoset's measure logging, tools/stack_depth.py, 2026-12-10) and 384 B of nested IRQs */
+  _min_stack = 0x1000;
+  ASSERT(_edata + _min_stack <= _estack, "static RAM has grown into the 4 KB stack reservation")
+}

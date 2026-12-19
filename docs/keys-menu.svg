@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="700" height="558" font-family="Helvetica, Arial, sans-serif">
+<rect width="100%" height="100%" fill="#ffffff"/>
+<text x="40" y="28" font-size="17" font-weight="bold" fill="#222">Menus on the scope screen (Settings, Analyze, Measure)</text>
+<text x="40" y="49" font-size="11" fill="#555">Holds do nothing while a menu is open, except Power and Mode. Up and Down repeat when held. Settings and Analyze have</text>
+<text x="40" y="64" font-size="11" fill="#555">jump rows on F1-F3 (their cards say so).</text>
+<rect x="40" y="78" width="147.5" height="80" rx="4" fill="#dbe9f7" stroke="#c8c8c8"/>
+<text x="48" y="94" font-size="12" font-weight="bold" fill="#222">F1</text>
+<text x="48" y="109" font-size="10" fill="#333">row's action: open, next,</text>
+<text x="48" y="121.5" font-size="10" fill="#333">switch, edit, run</text>
+<text x="48" y="134" font-size="10" fill="#333">Settings, Analyze: jump to</text>
+<text x="48" y="146.5" font-size="10" fill="#333">row 1</text>
+<rect x="197.5" y="78" width="147.5" height="80" rx="4" fill="#dbe9f7" stroke="#c8c8c8"/>
+<text x="205.5" y="94" font-size="12" font-weight="bold" fill="#222">F2</text>
+<text x="205.5" y="109" font-size="10" fill="#333">choice back</text>
+<text x="205.5" y="121.5" font-size="10" fill="#333">Settings, Analyze: jump to</text>
+<text x="205.5" y="134" font-size="10" fill="#333">row 2</text>
+<rect x="355" y="78" width="147.5" height="80" rx="4" fill="#dbe9f7" stroke="#c8c8c8"/>
+<text x="363" y="94" font-size="12" font-weight="bold" fill="#222">F3</text>
+<text x="363" y="109" font-size="10" fill="#333">Settings, Analyze: jump to</text>
+<text x="363" y="121.5" font-size="10" fill="#333">row 3</text>
+<rect x="512.5" y="78" width="147.5" height="80" rx="4" fill="#dbe9f7" stroke="#c8c8c8"/>
+<text x="520.5" y="94" font-size="12" font-weight="bold" fill="#222">F4</text>
+<text x="520.5" y="109" font-size="10" fill="#333">leave the page; at the top,</text>
+<text x="520.5" y="121.5" font-size="10" fill="#333">close the menu</text>
+<rect x="40" y="168" width="147.5" height="55" rx="4" fill="#f2f2f2" stroke="#c8c8c8"/>
+<text x="48" y="184" font-size="12" font-weight="bold" fill="#222">Mode</text>
+<text x="48" y="199" font-size="10" fill="#333">meter</text>
+<text x="48" y="211.5" font-size="10" fill="#b45309"><tspan font-weight="bold">hold:</tspan> generator</text>
+<rect x="197.5" y="168" width="147.5" height="55" rx="4" fill="#f2f2f2" stroke="#c8c8c8"/>
+<text x="205.5" y="184" font-size="12" font-weight="bold" fill="#222">CH1/2</text>
+<text x="205.5" y="199" font-size="10" fill="#333">CH2 on / off</text>
+<rect x="355" y="168" width="147.5" height="55" rx="4" fill="#f2f2f2" stroke="#c8c8c8"/>
+<text x="363" y="184" font-size="12" font-weight="bold" fill="#222">HOR</text>
+<text x="363" y="199" font-size="10" fill="#333">next timebase</text>
+<rect x="512.5" y="168" width="147.5" height="55" rx="4" fill="#f2f2f2" stroke="#c8c8c8"/>
+<text x="520.5" y="184" font-size="12" font-weight="bold" fill="#222">Back</text>
+<path d="M638 175 h9 a3.5 3.5 0 0 1 0 7 h-9" fill="none" stroke="#555" stroke-width="1.4"/>
+<polygon points="635,175 640,171.5 640,178.5" fill="#555"/>
+<text x="520.5" y="199" font-size="10" fill="#333">leave the page; at the top,</text>
+<text x="520.5" y="211.5" font-size="10" fill="#333">close the menu</text>
+<rect x="40" y="233" width="110" height="67.5" rx="4" fill="#f2f2f2" stroke="#c8c8c8"/>
+<text x="48" y="249" font-size="12" font-weight="bold" fill="#222">System</text>
+<text x="48" y="264" font-size="10" fill="#333">switch to Settings</text>
+<rect x="40" y="388" width="110" height="67.5" rx="4" fill="#f2f2f2" stroke="#c8c8c8"/>
+<text x="48" y="404" font-size="12" font-weight="bold" fill="#222">Save</text>
+<text x="48" y="419" font-size="10" fill="#333">screenshot to flash</text>
+<text x="48" y="431.5" font-size="10" fill="#333">(20 slots)</text>
+<rect x="550" y="233" width="110" height="67.5" rx="4" fill="#f2f2f2" stroke="#c8c8c8"/>
+<text x="558" y="249" font-size="12" font-weight="bold" fill="#222">Measure / Range</text>
+<text x="558" y="264" font-size="10" fill="#333">switch to Measure</text>
+<rect x="550" y="388" width="110" height="67.5" rx="4" fill="#f2f2f2" stroke="#c8c8c8"/>
+<text x="558" y="404" font-size="12" font-weight="bold" fill="#222">Auto</text>
+<text x="558" y="419" font-size="10" fill="#333">Auto Setup; again:</text>
+<text x="558" y="431.5" font-size="10" fill="#333">cancel</text>
+<rect x="290" y="233" width="120" height="67.5" rx="4" fill="#dbe9f7" stroke="#c8c8c8"/>
+<text x="298" y="249" font-size="12" font-weight="bold" fill="#222">Up</text>
+<polygon points="394,246 402,246 398,240" fill="#555"/>
+<text x="298" y="264" font-size="10" fill="#333">select row above</text>
+<text x="298" y="276.5" font-size="10" fill="#333">(wraps)</text>
+<text x="298" y="289" font-size="10" fill="#b45309"><tspan font-weight="bold">hold:</tspan> repeats</text>
+<rect x="160" y="310.5" width="120" height="67.5" rx="4" fill="#dbe9f7" stroke="#c8c8c8"/>
+<text x="168" y="326.5" font-size="12" font-weight="bold" fill="#222">Left</text>
+<polygon points="270,317.5 270,325.5 264,321.5" fill="#555"/>
+<text x="168" y="341.5" font-size="10" fill="#333">choice back; other</text>
+<text x="168" y="354" font-size="10" fill="#333">rows: leave the page</text>
+<rect x="420" y="310.5" width="120" height="67.5" rx="4" fill="#dbe9f7" stroke="#c8c8c8"/>
+<text x="428" y="326.5" font-size="12" font-weight="bold" fill="#222">Right</text>
+<polygon points="524,317.5 524,325.5 530,321.5" fill="#555"/>
+<text x="428" y="341.5" font-size="10" fill="#333">open page, next</text>
+<text x="428" y="354" font-size="10" fill="#333">choice, flip switch, edit</text>
+<text x="428" y="366.5" font-size="10" fill="#333">number, run</text>
+<rect x="290" y="388" width="120" height="67.5" rx="4" fill="#dbe9f7" stroke="#c8c8c8"/>
+<text x="298" y="404" font-size="12" font-weight="bold" fill="#222">Down</text>
+<polygon points="394,395 402,395 398,401" fill="#555"/>
+<text x="298" y="419" font-size="10" fill="#333">select row below</text>
+<text x="298" y="431.5" font-size="10" fill="#333">(wraps)</text>
+<text x="298" y="444" font-size="10" fill="#b45309"><tspan font-weight="bold">hold:</tspan> repeats</text>
+<rect x="40" y="465.5" width="110" height="42.5" rx="4" fill="#f2f2f2" stroke="#c8c8c8"/>
+<text x="48" y="481.5" font-size="12" font-weight="bold" fill="#222">Power</text>
+<text x="48" y="496.5" font-size="10" fill="#b45309"><tspan font-weight="bold">hold:</tspan> off (1 s)</text>
+<rect x="160" y="465.5" width="380" height="42.5" rx="4" fill="#f2f2f2" stroke="#c8c8c8"/>
+<text x="168" y="481.5" font-size="12" font-weight="bold" fill="#222">Trig / Δ</text>
+<text x="168" y="496.5" font-size="10" fill="#333">trigger edge rising / falling</text>
+<rect x="550" y="465.5" width="110" height="42.5" rx="4" fill="#e6e6e6" stroke="#c8c8c8"/>
+<text x="558" y="481.5" font-size="12" font-weight="bold" fill="#222">Play/Pause</text>
+<text x="558" y="496.5" font-size="10" fill="#333">run / stop</text>
+<rect x="40" y="524" width="14" height="14" rx="3" fill="#dbe9f7" stroke="#c8c8c8"/>
+<text x="60" y="535" font-size="10" fill="#555">F1-F4 and arrows</text>
+<rect x="149.04" y="524" width="14" height="14" rx="3" fill="#e6e6e6" stroke="#c8c8c8"/>
+<text x="169.04" y="535" font-size="10" fill="#555">Play/Pause</text>
+<rect x="231.24" y="524" width="14" height="14" rx="3" fill="#f2f2f2" stroke="#c8c8c8"/>
+<text x="251.24" y="535" font-size="10" fill="#555">other keys</text>
+<rect x="309.49" y="524" width="14" height="14" rx="3" fill="#ffffff" stroke="#c8c8c8" stroke-dasharray="3 2"/>
+<text x="329.49" y="535" font-size="10" fill="#555">no function</text>
+<text x="389.91" y="535" font-size="10" font-weight="bold" fill="#b45309">hold:</text>
+<text x="419.91" y="535" font-size="10" fill="#555">key held 1 s</text>
+</svg>

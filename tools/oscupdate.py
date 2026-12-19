@@ -1,0 +1,471 @@
+#!/usr/bin/env python3
+"""Update FreeHDS's main image through its resident loader (no probe), over USB or BLE.
+
+    python tools/oscupdate.py build/app.bin
+    python tools/oscupdate.py --ble build/app.bin   # through the C3 bridge
+    python tools/oscupdate.py --status [--ble]      # which side answers (main image or loader) and the loader's state
+
+Run with this repo's .venv (pyusb, bleak); the hds25s library is tools/host/.
+
+The running main image is asked into the loader (:SYSTem:LOADer); the loader takes the image in order, writes it
+page by page, checks the CRC over the flash and commits it last, then starts it. A cut-short update leaves no
+commit, so the loader stays in charge (LED blinking) and this can simply be run again, over either link. Holding
+F1 at power-on also keeps the scope in the loader. The first install is over SWD:
+tools/re/mcuflash.py write-app build/install.bin. BLE needs loader 0.2 or later (the first loader listens on USB only).
+
+The loader says where the main image goes with :LOADer:LAYout? (layout V3: linked at 0x0800D000, up to 382 KB,
+loader V21 and later), and the image is checked against it before anything is sent. A loader of layout V2 (48 KB
+slots, loaders up to V20) takes nothing from here: the unit needs the one-time move to V3 first, with the migration
+image M3 built from tag layout-v2-migration (docs/install-recovery.md section 8). A loader that does not answer it is
+of the first layout (tag layout-v1-migration): refused.
+
+Over BLE the scope's UART has no flow control, and a flash erase stalls the MCU long enough to lose bytes, so
+nothing is sent while the loader writes flash. Loader 0.3 takes a window of lines (default 4 KB of image) back to
+back, as writes without response: :LOADer:PUT <offset>,<base64>,<crc32> has no reply, the window's last line is
+:LOADer:PUT?, which writes the complete pages and answers with the bytes received in order. Every line carries
+its CRC-32, so a damaged, lost or repeated line is simply sent again from that count. An older loader (no
+:LOADer:WINdow?) gets one :LOADer:DATA? line (hex) at a time, each answered. --hex forces that.
+"""
+import argparse
+import base64
+import sys
+import time
+import zlib
+from dataclasses import dataclass
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE / "host"))  # the hds25s library
+import hds25s  # noqa: E402
+
+# Repeated from FreeHDS src/layout.h (its tools/check_layout.py compares them): the main image
+# follows stage 0 and ends at loader slot A, below B and the commit page (layout V3)
+STAGE0_BASE = 0x0800C800
+STAGE0_SIZE = 0x800
+COMMIT_PAGE = 0x0807C800
+SLOT_SIZE = 0x8000
+SLOT_B_BASE = COMMIT_PAGE - SLOT_SIZE
+SLOT_A_BASE = SLOT_B_BASE - SLOT_SIZE
+APP_BASE = STAGE0_BASE + STAGE0_SIZE
+APP_MAX = SLOT_A_BASE - APP_BASE
+LAYOUT_NUMBER = 3  # the layout this tool sends to (:LOADer:LAYout?'s third field)
+CHUNK = 112  # bytes per :LOADer:DATA line: header + 224 hex digits (+ CRC over BLE) within 256 characters
+BLE_NAME = "HDS25S"
+BLE_TRIES = 8  # attempts in a row without progress before giving up (BLE)
+BLE_REPLY_MS = 3000  # a DATA? reply: one line out and back, plus a page erase (45 ms typ, 800 ms max)
+WINDOW = 4096  # image bytes sent between acknowledgements; a multiple of FLASH_PAGE, at most the loader's
+FLASH_PAGE = 2048
+# The bridge stays awake 2 s after a write for the reply to start (bridge/main/main.c REPLY_TIMEOUT_MS); the loader answers
+# PUT? after erasing and programming the window's pages, 800 ms each at worst: more than two pages can outlast that.
+BRIDGE_AWAKE_MS = 2000
+PAGE_WORST_MS = 800
+WINDOW_MAX = max(1, BRIDGE_AWAKE_MS // PAGE_WORST_MS) * FLASH_PAGE
+RUN_WAIT_S = 15.0 # after :LOADer:RUN: how long to wait for something other than the loader to answer
+PING = ":LOAD:PUT?"  # asks where the loader stands, writing any complete pages
+# After the last line of a window: the rest of its UART time (up to ~0.5 s), then one erase and program per
+# page (45 ms typ, 800 ms max each: 1.7 s for 4 KB), then the reply.
+BLE_ACK_MS = 8000
+
+
+def connect(timeout_s: float = 10.0) -> hds25s.HDS25S:
+    """The scope once it answers (it re-enumerates after each hand-off)."""
+    end = time.time() + timeout_s
+    while True:
+        try:
+            return hds25s.HDS25S()
+        except hds25s.HDS25SError:
+            if time.time() > end:
+                raise
+            time.sleep(0.3)
+
+
+def idn_retry(s: hds25s.HDS25S, tries: int = 4) -> str:
+    """*IDN? over BLE, where a hand-off may cost the first line (the USART restarts), and a cut-short
+    run's last reply can arrive first (a bare byte count): only a reply with commas is an identity."""
+    for i in range(tries):
+        try:
+            idn = s.idn()
+            if "," in idn:
+                return idn
+        except hds25s.HDS25SError:
+            if i == tries - 1:
+                raise
+        time.sleep(0.5)
+    raise hds25s.HDS25SError("no *IDN? reply (stale replies only)")
+
+
+def idn_is_loader(idn: str) -> bool:
+    return "loader" in idn
+
+
+def is_loader(s: hds25s.HDS25S) -> bool:
+    return idn_is_loader(s.idn())
+
+
+def wait_running(get_idn, wait_s: float = RUN_WAIT_S, sleep=time.sleep, clock=time.monotonic) -> str:
+    """The identity of what answers after :LOADer:RUN, once it is not the loader. get_idn() returns it or raises
+    HDS25SError/TimeoutError (the link is still coming back). The loader still answering at the end means RUN did not
+    start the image: exit with that, nonzero."""
+    end, last = clock() + wait_s, "no answer"
+    while True:
+        try:
+            idn = get_idn()
+            last = idn
+            if not idn_is_loader(idn):
+                return idn
+        except (hds25s.HDS25SError, TimeoutError) as e:
+            last = f"no answer ({e})"
+        if clock() >= end:
+            raise SystemExit(f"the image did not start after :LOADer:RUN: {last}. The loader is still in charge: "
+                             "check `oscupdate.py --status`, run the update again")
+        sleep(0.5)
+
+
+def effective_window(requested: int, loader_limit: int) -> int:
+    """The window to send: whole flash pages, at most the loader's and WINDOW_MAX, at least one page."""
+    return max(FLASH_PAGE, min(requested, loader_limit, WINDOW_MAX) // FLASH_PAGE * FLASH_PAGE)
+
+
+def check(s: hds25s.HDS25S, what: str):
+    err = s.query(":SYSTem:ERRor?")
+    if not err.startswith("0"):
+        status = s.query(":LOADer:STATus?") if is_loader(s) else ""
+        raise SystemExit(f"{what}: {err} {status}")
+
+
+def clear_errors(s: hds25s.HDS25S):
+    for _ in range(16):  # errors left by an earlier, cut-short run
+        if s.query(":SYSTem:ERRor?").startswith("0"):
+            break
+
+
+def into_loader() -> hds25s.HDS25S:
+    s = connect()
+    if is_loader(s):
+        return s
+    print(f"main image: {s.idn()}; into the loader")
+    s.write(":SYSTem:LOADer")
+    s.close()
+    time.sleep(1.0)
+    s = connect()
+    if not is_loader(s):
+        raise SystemExit(f"still the main image after :SYSTem:LOADer: {s.idn()}")
+    return s
+
+
+def into_loader_ble(s: hds25s.HDS25S) -> str:
+    """The same over the bridge: the BLE link stays up, only the scope's side changes."""
+    idn = idn_retry(s)
+    if "loader" in idn:
+        return idn
+    print(f"main image: {idn}; into the loader")
+    s.write(":SYSTem:LOADer")  # no reply, as over USB
+    time.sleep(1.0)
+    idn = idn_retry(s)
+    if "loader" not in idn:
+        raise SystemExit(f"still the main image after :SYSTem:LOADer: {idn}. The installed loader likely "
+                         "predates BLE updates: install the new one by SWD (FreeHDS "
+                         "tools/re/mcuflash.py write-app install.bin)")
+    return idn
+
+
+@dataclass(frozen=True)
+class Layout:
+    """Where a loader puts the main image: its base, the most bytes, the layout number, and whether it writes nothing
+    (a loader started for a rehearsal; the loaders still know that mode)."""
+    number: int
+    base: int
+    max: int
+    dry: bool = False
+
+
+LAYOUT_V3 = Layout(LAYOUT_NUMBER, APP_BASE, APP_MAX)
+
+
+def parse_layout(reply: str) -> Layout:
+    """The reply of :LOADer:LAYout?: <base hex>,<max bytes>,<layout number>,<1 in a rehearsal>."""
+    parts = reply.strip().split(",")
+    return Layout(int(parts[2]), int(parts[0], 16), int(parts[1]), len(parts) > 3 and parts[3] == "1")
+
+
+def loader_layout(s: hds25s.HDS25S, tries: int = 2) -> Layout:
+    """The loader's layout. Asked twice (over BLE a late reply of another query can stand in for it); a loader that
+    never answers is of the first layout (loaders up to V6), which is refused: nothing is sent to it."""
+    for _ in range(tries):
+        try:
+            return parse_layout(s.query(":LOADer:LAYout?"))
+        except (hds25s.HDS25SError, ValueError, IndexError):
+            continue
+    raise SystemExit("the loader does not answer :LOADer:LAYout?: a loader of the first layout (V6 or older), which "
+                     "is no longer supported; install by SWD (FreeHDS tools/re/mcuflash.py write-app)")
+
+
+def vectors_ok(img: bytes, layout: Layout = LAYOUT_V3) -> bool:
+    sp, reset = int.from_bytes(img[0:4], "little"), int.from_bytes(img[4:8], "little")
+    return 0x20000000 < sp <= 0x2000FFF0 and reset & 1 and layout.base <= reset - 1 < layout.base + len(img)
+
+
+def check_image(img: bytes, layout: Layout) -> str | None:
+    """Why IMG does not go to a loader of LAYOUT (None if it does): the layout, its size, the address it is linked at,
+    and a loader that writes nothing."""
+    if layout.dry:
+        return "the loader is in a rehearsal: it writes nothing; power-cycle"
+    if layout.number == 2:
+        return ("the loader serves layout V2 (48 KB loader slots): this unit needs the one-time move to layout V3 "
+                "first with the migration image M3, built from tag layout-v2-migration and sent by that tag's "
+                "tools/oscupdate.py --migrate (FreeHDS docs/install-recovery.md section 8)")
+    if layout != LAYOUT_V3:
+        return (f"the loader serves layout V{layout.number} at {layout.base:#x} ({layout.max} bytes): "
+                f"this tool knows only V{LAYOUT_NUMBER} at {APP_BASE:#x}")
+    if not 8 <= len(img) <= layout.max:
+        return f"{len(img)} bytes; the loader (layout V{layout.number}) takes 8 to {layout.max}"
+    if vectors_ok(img, layout):
+        return None
+    return f"not a main image linked at {layout.base:#x} ({len(img)} bytes): an old build of the first layout?"
+
+
+def data_line(img: bytes, off: int) -> str:
+    """The acknowledged form: offset, hex bytes, CRC-32 of those bytes."""
+    part = img[off:off + CHUNK]
+    return f":LOAD:DATA? {off},{part.hex().upper()},{zlib.crc32(part):08X}"
+
+
+def send_acked(ask, img: bytes, progress=None, tries: int = BLE_TRIES) -> dict:
+    """Sends img with :LOADer:DATA? lines, one at a time. ask(line) -> reply text, or raises TimeoutError.
+    Goes on from whatever count the loader reports; stops after `tries` replies in a row without progress."""
+    off, stalls, stats = 0, 0, {"lines": 0, "resent": 0, "timeouts": 0}
+    while off < len(img):
+        line = data_line(img, off)
+        stats["lines"] += 1
+        try:
+            reply = ask(line).strip()
+        except TimeoutError:
+            reply = None
+            stats["timeouts"] += 1
+        if reply is not None and not reply.isdigit():
+            raise RuntimeError(f"data at {off}: {reply!r}")  # "error": the job failed, BEGin again
+        got = int(reply) if reply is not None else off
+        if got > len(img):
+            raise RuntimeError(f"data at {off}: the loader counts {got} of {len(img)} bytes")
+        if got > off:
+            stalls = 0
+        else:
+            stalls += 1
+            stats["resent"] += 1
+            if stalls >= tries:
+                raise RuntimeError(f"data at {off}: no progress after {tries} tries")
+        off = got  # normally off + CHUNK; after a lost or damaged line, where the loader stands
+        if progress:
+            progress(off)
+    return stats
+
+
+def put_line(img: bytes, off: int, n: int, ack: bool) -> str:
+    """Window form: offset, unpadded base64, CRC-32 of the bytes; PUT? (answered) or PUT (silent)."""
+    part = img[off:off + n]
+    b64 = base64.b64encode(part).decode().rstrip("=")
+    return f":LOAD:PUT{'?' if ack else ''} {off},{b64},{zlib.crc32(part):08X}"
+
+
+def window_lines(img: bytes, off: int, end: int, line_bytes: int) -> list[str]:
+    """Lines for img[off:end]: silent PUT lines, then the last as PUT?."""
+    starts = range(off, end, line_bytes)
+    return [put_line(img, o, min(line_bytes, end - o), o + line_bytes >= end) for o in starts]
+
+
+def send_windowed(ask, img: bytes, window: int, line_bytes: int, progress=None, tries: int = BLE_TRIES) -> dict:
+    """Sends img a window at a time. ask(lines) writes them back to back and returns the reply to the last one
+    (the loader's count), or raises TimeoutError; ask([PING]) just asks. After a timeout it asks where the loader
+    stands, then goes on from whatever count it reports; stops after `tries` replies in a row without progress.
+    A window ends on a multiple of `window`, so a resend after a lost line stays inside the same window."""
+    off, stalls = 0, 0
+    stats = {"lines": 0, "resent": 0, "timeouts": 0, "windows": 0}
+    while off < len(img):
+        end = min(len(img), (off // window + 1) * window)
+        lines = window_lines(img, off, end, line_bytes)
+        stats["lines"] += len(lines)
+        stats["windows"] += 1
+        reply = None
+        for attempt in (lines, [PING]):
+            try:
+                reply = ask(attempt).strip()
+                break
+            except TimeoutError:
+                stats["timeouts"] += 1
+        if reply is not None and not reply.isdigit():
+            raise RuntimeError(f"data at {off}: {reply!r}")  # "error": the job failed, BEGin again
+        got = int(reply) if reply is not None else off
+        if got > len(img):
+            raise RuntimeError(f"data at {off}: the loader counts {got} of {len(img)} bytes")
+        if got > off:
+            stalls = 0
+        else:
+            stalls += 1
+            if stalls >= tries:
+                raise RuntimeError(f"data at {off}: no progress after {tries} tries")
+        if got < end:
+            stats["resent"] += 1  # the rest of this window goes again
+        off = got
+        if progress:
+            progress(off)
+    return stats
+
+
+def loader_window(s: hds25s.HDS25S) -> tuple[int, int] | None:
+    """(window bytes, bytes per PUT line) of a loader 0.3 or later, None for an older one."""
+    try:
+        w, line = (int(x) for x in s.query(":LOADer:WINdow?").split(","))
+    except (hds25s.HDS25SError, ValueError):
+        return None
+    return w, line
+
+
+def update_ble(img: bytes, crc: int, name: str, window: int = WINDOW, hex_mode: bool = False):
+    s = hds25s.HDS25S(ble=name, timeout_ms=BLE_REPLY_MS)
+    try:
+        print(f"loader: {into_loader_ble(s)}")
+        layout = loader_layout(s)
+        refusal = check_image(img, layout)
+        if refusal:
+            raise SystemExit(refusal)
+        limits = None if hex_mode else loader_window(s)
+        clear_errors(s)  # also the -113 of WINdow? on an older loader
+        if limits:
+            wanted = window
+            window = effective_window(window, limits[0])
+            if wanted > WINDOW_MAX and window == WINDOW_MAX:
+                print(f"--window {wanted} clamped to {WINDOW_MAX}: more flash work than the bridge stays awake for "
+                      f"({BRIDGE_AWAKE_MS} ms, {PAGE_WORST_MS} ms a page at worst) loses the acknowledgement")
+            print(f"windows of {window} bytes, {limits[1]} bytes a line (base64)")
+        else:
+            print("one :LOADer:DATA? line at a time (hex)")
+        status = s.query(f":LOADer:BEGin {len(img)},{crc:08X};:SYSTem:ERRor?")  # one line: the erase stalls RX
+        if not status.startswith("0"):
+            raise SystemExit(f"begin: {status} {s.query(':LOADer:STATus?')}")
+        t0, shown, tty = time.time(), [0.0, -1], sys.stdout.isatty()
+
+        def progress(off: int):
+            now, pct = time.time(), off * 100 // len(img)
+            if tty and (now - shown[0] >= 1.0 or off == len(img)) or not tty and pct // 10 > shown[1]:
+                shown[0], shown[1] = now, pct // 10
+                rate = off / max(now - t0, 1e-3)
+                left = (len(img) - off) / rate if rate else 0
+                print(f"\r{pct:3d} %  {rate / 1000:.1f} kB/s  {left:4.0f} s left ",
+                      end="" if tty else "\n", flush=True)
+
+        def ask(line: str) -> str:
+            try:
+                return s.query_raw(line).decode("ascii", "replace")
+            except hds25s.HDS25SError as e:
+                if "no reply" in str(e):
+                    raise TimeoutError from None
+                raise
+
+        def ask_window(lines: list[str]) -> str:
+            s.burst(lines)
+            return s.reply(BLE_ACK_MS).decode("ascii", "replace")  # TimeoutError if none
+
+        try:
+            stats = (send_windowed(ask_window, img, window, limits[1], progress) if limits
+                     else send_acked(ask, img, progress))
+        except RuntimeError as e:
+            print()
+            raise SystemExit(f"{e}; {s.query(':LOADer:STATus?')}. Run again: the loader stays in charge")
+        try:  # the loader's USART0 counters: whether a resend was our receive (framing, overrun) or the radio
+            uart = s.query(":SYSTem:UART:BAUD?")
+            errs = [s.query(":SYSTem:ERRor?") for _ in range(4)]  # a line lost in the line ring is -363 there
+            uart += "; errors " + " | ".join(e for e in errs if not e.startswith("0"))
+        except hds25s.HDS25SError:
+            uart = "?"
+        reply = s.query_raw(":LOADer:END?", timeout_ms=10000).decode().strip()
+        elapsed = time.time() - t0
+        print(f"\rloader UART (rate, bytes, framing, overrun, ...): {uart}")
+        print(f"\r100 %, {len(img)} bytes in {elapsed:.1f} s ({len(img) / elapsed / 1000:.1f} kB/s, "
+              f"{stats['lines']} lines, {stats.get('windows', stats['lines'])} acks, "
+              f"{stats['resent']} resent, {stats['timeouts']} timeouts): {reply}")
+        if reply != "OK":
+            raise SystemExit(f"end: {reply} {s.query(':LOADer:STATus?')}")
+        s.write(":LOADer:RUN")  # no reply: the loader jumps
+        time.sleep(1.5)
+        print(f"running: {wait_running(lambda: idn_retry(s, 1))}")
+    finally:
+        s.close()
+
+
+def update(path: Path, ble: str | None = None, window: int = WINDOW, hex_mode: bool = False):
+    img = path.read_bytes()
+    crc = zlib.crc32(img)
+    if ble:
+        update_ble(img, crc, ble, window, hex_mode)
+        return
+    s = into_loader()
+    print(f"loader: {s.idn()}")
+    layout = loader_layout(s)
+    clear_errors(s)
+    refusal = check_image(img, layout)
+    if refusal:
+        s.close()
+        raise SystemExit(f"{path}: {refusal}")
+    t0 = time.time()
+    s.write(f":LOADer:BEGin {len(img)},{crc:08X}")
+    check(s, "begin")
+    for off in range(0, len(img), CHUNK):
+        s._send(f":LOADer:DATA {off},{img[off:off + CHUNK].hex()}")  # paced by USB flow control
+        if off // CHUNK % 64 == 63:
+            check(s, f"data at {off}")
+            print(f"\r{off * 100 // len(img):3d} %", end="", flush=True)
+    reply = s.query_raw(":LOADer:END?", timeout_ms=10000).decode().strip()
+    elapsed = time.time() - t0
+    print(f"\r100 %, {len(img)} bytes in {elapsed:.1f} s ({len(img) / elapsed / 1000:.1f} kB/s): {reply}")
+    if reply != "OK":
+        check(s, "end")
+        raise SystemExit(f"end: {reply}")
+    s.write(":LOADer:RUN")  # no reply: the loader detaches and jumps
+    s.close()
+    time.sleep(1.0)
+
+    def usb_idn() -> str:
+        t = connect(2.0)
+        try:
+            return t.idn()
+        finally:
+            t.close()
+
+    print(f"running: {wait_running(usb_idn)}")
+
+
+def status(ble: str | None = None):
+    s = hds25s.HDS25S(ble=ble) if ble else connect()
+    try:
+        idn = idn_retry(s) if ble else s.idn()
+        print(idn)
+        if "loader" in idn:
+            lay = loader_layout(s)
+            clear_errors(s)
+            print(f"layout V{lay.number}, main image at {lay.base:#010x}, up to {lay.max} bytes"
+                  + (", REHEARSAL (writes no flash)" if lay.dry else ""))
+            print(s.query(":LOADer:STATus?"))
+    finally:
+        s.close()
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("image", nargs="?", type=Path, help="build/app.bin of FreeHDS")
+    ap.add_argument("--status", action="store_true")
+    ap.add_argument("--ble", action="store_true", help="through the BLE bridge inside the scope")
+    ap.add_argument("--ble-name", default=BLE_NAME, help=f"the bridge's BLE name (default {BLE_NAME})")
+    ap.add_argument("--window", type=int, default=WINDOW, help=f"BLE: image bytes between acks (default {WINDOW}, "
+                    f"a multiple of 2048, at most the loader's and {WINDOW_MAX}: the bridge stays awake 2 s)")
+    ap.add_argument("--hex", action="store_true", help="BLE: one hex :LOADer:DATA? line at a time (any loader)")
+    args = ap.parse_args()
+    ble = args.ble_name if args.ble else None
+    if args.status or not args.image:
+        status(ble)
+    else:
+        update(args.image, ble, args.window, args.hex)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

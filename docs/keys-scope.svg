@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="700" height="658" font-family="Helvetica, Arial, sans-serif">
+<rect width="100%" height="100%" fill="#ffffff"/>
+<text x="40" y="28" font-size="17" font-weight="bold" fill="#222">Scope screen</text>
+<text x="40" y="49" font-size="11" fill="#555">Tap acts on press (Mode at its release). A 1 s hold first takes back what the tap did, then does its own work. Arrow keys</text>
+<text x="40" y="64" font-size="11" fill="#555">repeat after 0.4 s. F1-F4 pick the mode that owns the four arrows.</text>
+<rect x="40" y="78" width="147.5" height="92.5" rx="4" fill="#dbe9f7" stroke="#c8c8c8"/>
+<text x="48" y="94" font-size="12" font-weight="bold" fill="#222">F1</text>
+<text x="48" y="109" font-size="10" fill="#333">Scale mode; again: CH1 /</text>
+<text x="48" y="121.5" font-size="10" fill="#333">CH2</text>
+<text x="48" y="134" font-size="10" fill="#b45309"><tspan font-weight="bold">hold:</tspan> probe 1X, 10X, 100X,</text>
+<text x="48" y="146.5" font-size="10" fill="#b45309">1000X</text>
+<rect x="197.5" y="78" width="147.5" height="92.5" rx="4" fill="#dbe9f7" stroke="#c8c8c8"/>
+<text x="205.5" y="94" font-size="12" font-weight="bold" fill="#222">F2</text>
+<text x="205.5" y="109" font-size="10" fill="#333">Position mode; again: CH1 /</text>
+<text x="205.5" y="121.5" font-size="10" fill="#333">CH2</text>
+<text x="205.5" y="134" font-size="10" fill="#b45309"><tspan font-weight="bold">hold:</tspan> home view: trigger</text>
+<text x="205.5" y="146.5" font-size="10" fill="#b45309">point and positions to 0</text>
+<rect x="355" y="78" width="147.5" height="92.5" rx="4" fill="#dbe9f7" stroke="#c8c8c8"/>
+<text x="363" y="94" font-size="12" font-weight="bold" fill="#222">F3</text>
+<text x="363" y="109" font-size="10" fill="#333">Trigger mode; again: sweep</text>
+<text x="363" y="121.5" font-size="10" fill="#333">Auto, Normal, Single</text>
+<text x="363" y="134" font-size="10" fill="#b45309"><tspan font-weight="bold">hold:</tspan> level to 50 %, trigger</text>
+<text x="363" y="146.5" font-size="10" fill="#b45309">point to centre</text>
+<rect x="512.5" y="78" width="147.5" height="92.5" rx="4" fill="#dbe9f7" stroke="#c8c8c8"/>
+<text x="520.5" y="94" font-size="12" font-weight="bold" fill="#222">F4</text>
+<text x="520.5" y="109" font-size="10" fill="#333">Analyze menu</text>
+<text x="520.5" y="121.5" font-size="10" fill="#333">cursors on: arrows move a</text>
+<text x="520.5" y="134" font-size="10" fill="#333">cursor; again: next line</text>
+<text x="520.5" y="146.5" font-size="10" fill="#b45309"><tspan font-weight="bold">hold:</tspan> cursors on: Analyze</text>
+<text x="520.5" y="159" font-size="10" fill="#b45309">menu</text>
+<rect x="40" y="180.5" width="147.5" height="55" rx="4" fill="#f2f2f2" stroke="#c8c8c8"/>
+<text x="48" y="196.5" font-size="12" font-weight="bold" fill="#222">Mode</text>
+<text x="48" y="211.5" font-size="10" fill="#333">meter</text>
+<text x="48" y="224" font-size="10" fill="#b45309"><tspan font-weight="bold">hold:</tspan> generator</text>
+<rect x="197.5" y="180.5" width="147.5" height="55" rx="4" fill="#f2f2f2" stroke="#c8c8c8"/>
+<text x="205.5" y="196.5" font-size="12" font-weight="bold" fill="#222">CH1/2</text>
+<text x="205.5" y="211.5" font-size="10" fill="#333">CH2 on / off</text>
+<rect x="355" y="180.5" width="147.5" height="55" rx="4" fill="#f2f2f2" stroke="#c8c8c8"/>
+<text x="363" y="196.5" font-size="12" font-weight="bold" fill="#222">HOR</text>
+<text x="363" y="211.5" font-size="10" fill="#333">next timebase</text>
+<rect x="512.5" y="180.5" width="147.5" height="55" rx="4" fill="#f2f2f2" stroke="#c8c8c8"/>
+<text x="520.5" y="196.5" font-size="12" font-weight="bold" fill="#222">Back</text>
+<path d="M638 187.5 h9 a3.5 3.5 0 0 1 0 7 h-9" fill="none" stroke="#555" stroke-width="1.4"/>
+<polygon points="635,187.5 640,184 640,191" fill="#555"/>
+<text x="520.5" y="211.5" font-size="10" fill="#333">closes Auto Setup, then</text>
+<text x="520.5" y="224" font-size="10" fill="#333">cursors, then the toast</text>
+<rect x="40" y="245.5" width="110" height="92.5" rx="4" fill="#f2f2f2" stroke="#c8c8c8"/>
+<text x="48" y="261.5" font-size="12" font-weight="bold" fill="#222">System</text>
+<text x="48" y="276.5" font-size="10" fill="#333">Settings menu</text>
+<rect x="40" y="438" width="110" height="92.5" rx="4" fill="#f2f2f2" stroke="#c8c8c8"/>
+<text x="48" y="454" font-size="12" font-weight="bold" fill="#222">Save</text>
+<text x="48" y="469" font-size="10" fill="#333">screenshot to flash</text>
+<text x="48" y="481.5" font-size="10" fill="#333">(20 slots)</text>
+<rect x="550" y="245.5" width="110" height="92.5" rx="4" fill="#f2f2f2" stroke="#c8c8c8"/>
+<text x="558" y="261.5" font-size="12" font-weight="bold" fill="#222">Measure / Range</text>
+<text x="558" y="276.5" font-size="10" fill="#333">Measure menu</text>
+<rect x="550" y="438" width="110" height="92.5" rx="4" fill="#f2f2f2" stroke="#c8c8c8"/>
+<text x="558" y="454" font-size="12" font-weight="bold" fill="#222">Auto</text>
+<text x="558" y="469" font-size="10" fill="#333">Auto Setup; again:</text>
+<text x="558" y="481.5" font-size="10" fill="#333">cancel</text>
+<rect x="290" y="245.5" width="120" height="92.5" rx="4" fill="#dbe9f7" stroke="#c8c8c8"/>
+<text x="298" y="261.5" font-size="12" font-weight="bold" fill="#222">Up</text>
+<polygon points="394,258.5 402,258.5 398,252.5" fill="#555"/>
+<text x="298" y="276.5" font-size="10" fill="#333">F1 V/div larger</text>
+<text x="298" y="289" font-size="10" fill="#333">F2 position up</text>
+<text x="298" y="301.5" font-size="10" fill="#333">F3 level up</text>
+<text x="298" y="314" font-size="10" fill="#333">F4 V cursor up</text>
+<text x="298" y="326.5" font-size="10" fill="#b45309"><tspan font-weight="bold">hold:</tspan> repeats, faster</text>
+<rect x="160" y="348" width="120" height="80" rx="4" fill="#dbe9f7" stroke="#c8c8c8"/>
+<text x="168" y="364" font-size="12" font-weight="bold" fill="#222">Left</text>
+<polygon points="270,355 270,363 264,359" fill="#555"/>
+<text x="168" y="379" font-size="10" fill="#333">F1 timebase: prev</text>
+<text x="168" y="391.5" font-size="10" fill="#333">F2, F3 trigger pt left</text>
+<text x="168" y="404" font-size="10" fill="#333">F4 T cursor left</text>
+<text x="168" y="416.5" font-size="10" fill="#b45309"><tspan font-weight="bold">hold:</tspan> repeats, faster</text>
+<rect x="420" y="348" width="120" height="80" rx="4" fill="#dbe9f7" stroke="#c8c8c8"/>
+<text x="428" y="364" font-size="12" font-weight="bold" fill="#222">Right</text>
+<polygon points="524,355 524,363 530,359" fill="#555"/>
+<text x="428" y="379" font-size="10" fill="#333">F1 timebase: next</text>
+<text x="428" y="391.5" font-size="10" fill="#333">F2, F3 trigger pt right</text>
+<text x="428" y="404" font-size="10" fill="#333">F4 T cursor right</text>
+<text x="428" y="416.5" font-size="10" fill="#b45309"><tspan font-weight="bold">hold:</tspan> repeats, faster</text>
+<rect x="290" y="438" width="120" height="92.5" rx="4" fill="#dbe9f7" stroke="#c8c8c8"/>
+<text x="298" y="454" font-size="12" font-weight="bold" fill="#222">Down</text>
+<polygon points="394,445 402,445 398,451" fill="#555"/>
+<text x="298" y="469" font-size="10" fill="#333">F1 V/div smaller</text>
+<text x="298" y="481.5" font-size="10" fill="#333">F2 position down</text>
+<text x="298" y="494" font-size="10" fill="#333">F3 level down</text>
+<text x="298" y="506.5" font-size="10" fill="#333">F4 V cursor down</text>
+<text x="298" y="519" font-size="10" fill="#b45309"><tspan font-weight="bold">hold:</tspan> repeats, faster</text>
+<rect x="40" y="540.5" width="110" height="67.5" rx="4" fill="#f2f2f2" stroke="#c8c8c8"/>
+<text x="48" y="556.5" font-size="12" font-weight="bold" fill="#222">Power</text>
+<text x="48" y="571.5" font-size="10" fill="#b45309"><tspan font-weight="bold">hold:</tspan> off (1 s)</text>
+<rect x="160" y="540.5" width="380" height="67.5" rx="4" fill="#f2f2f2" stroke="#c8c8c8"/>
+<text x="168" y="556.5" font-size="12" font-weight="bold" fill="#222">Trig / Δ</text>
+<text x="168" y="571.5" font-size="10" fill="#333">trigger edge rising / falling</text>
+<rect x="550" y="540.5" width="110" height="67.5" rx="4" fill="#e6e6e6" stroke="#c8c8c8"/>
+<text x="558" y="556.5" font-size="12" font-weight="bold" fill="#222">Play/Pause</text>
+<text x="558" y="571.5" font-size="10" fill="#333">run / stop</text>
+<text x="558" y="584" font-size="10" fill="#b45309"><tspan font-weight="bold">hold:</tspan> generator</text>
+<text x="558" y="596.5" font-size="10" fill="#b45309">output on / off</text>
+<rect x="40" y="624" width="14" height="14" rx="3" fill="#dbe9f7" stroke="#c8c8c8"/>
+<text x="60" y="635" font-size="10" fill="#555">F1-F4 and arrows</text>
+<rect x="149.04" y="624" width="14" height="14" rx="3" fill="#e6e6e6" stroke="#c8c8c8"/>
+<text x="169.04" y="635" font-size="10" fill="#555">Play/Pause</text>
+<rect x="231.24" y="624" width="14" height="14" rx="3" fill="#f2f2f2" stroke="#c8c8c8"/>
+<text x="251.24" y="635" font-size="10" fill="#555">other keys</text>
+<rect x="309.49" y="624" width="14" height="14" rx="3" fill="#ffffff" stroke="#c8c8c8" stroke-dasharray="3 2"/>
+<text x="329.49" y="635" font-size="10" fill="#555">no function</text>
+<text x="389.91" y="635" font-size="10" font-weight="bold" fill="#b45309">hold:</text>
+<text x="419.91" y="635" font-size="10" fill="#555">key held 1 s</text>
+</svg>

@@ -1,0 +1,42 @@
+{
+  "name": "freehds-flasher",
+  "version": "0.0.0",
+  "description": "FreeHDS for the Owon HDS25S from the browser: update over USB through its loader, first install, backup and restore with a CMSIS-DAP probe (WebUSB).",
+  "private": true,
+  "license": "GPL-3.0-only AND MIT",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.node.json",
+    "check": "npm run typecheck && node scripts/check-asserts.mjs && node scripts/run-checks.mjs",
+    "check:fwupdate": "node --import ./scripts/ts-resolve.mjs scripts/check-fwupdate.mts",
+    "check:swd": "node --import ./scripts/ts-resolve.mjs scripts/check-swd.mts",
+    "hw:fwupdate": "node --import ./scripts/ts-resolve.mjs scripts/hw-fwupdate.mts",
+    "hw:swd": "node --import ./scripts/ts-resolve.mjs scripts/hw-swd.mts"
+  },
+  "dependencies": {
+    "lucide-react": "^1.78.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "zustand": "^5.1.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "@vitejs/plugin-react": "^6.3.0",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^7.0.2",
+    "usb": "^3.3.1",
+    "vite": "^8.3.8"
+  },
+  "allowScripts": {
+    "fsevents": false
+  }
+}

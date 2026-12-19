@@ -1,0 +1,17 @@
+.DS_Store
+build/
+build-host/
+build-img2/
+.venv/
+__pycache__/
+.claude/
+out
+vendor/
+third_party/
+.cache/
+# The BLE bridge (ESP-IDF): the full config is generated from sdkconfig.defaults (committed)
+bridge/sdkconfig
+bridge/sdkconfig.old
+bridge/build-*/
+# git history bundles taken before a release squash (as ECK)
+/backups/

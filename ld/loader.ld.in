@@ -1,0 +1,30 @@
+/* The resident loader, linked once per slot (LOADER_SLOT 0 = A, 1 = B; src/layout.h). Preprocessed with layout.h.
+   0x08000000-0x0800C7FF bootloader and 0x0807D000-0x0807FFFF per-unit pages are never ours. */
+#include "layout.h"
+#if LOADER_SLOT == 0
+#define SLOT_ORIGIN SLOT_A_BASE
+#else
+#define SLOT_ORIGIN SLOT_B_BASE
+#endif
+MEMORY
+{
+  FLASH (rx)  : ORIGIN = SLOT_ORIGIN, LENGTH = SLOT_IMAGE_MAX  /* the slot's last page is its header */
+  RAM   (rwx) : ORIGIN = RAM_BASE, LENGTH = MAILBOX_ADDR - RAM_BASE
+}
+
+ENTRY(reset_handler)
+_estack = ORIGIN(RAM) + LENGTH(RAM);  /* the top 16 bytes are the mailbox (layout.h MAILBOX) */
+
+SECTIONS
+{
+  /* the version tag at LOADER_TAG_OFF, read by slots.c and the tools (a longer vector table fails the link here) */
+  .vectors : { KEEP(*(.vectors)) . = LOADER_TAG_OFF; KEEP(*(.loader_tag)) } > FLASH
+  .text : { *(.text*) *(.slow.text*) *(.rodata*) . = ALIGN(4); } > FLASH  /* SLOW (src/hot.h) in a shared file */
+  .ARM.exidx : { *(.ARM.exidx*) } > FLASH
+  .bss (NOLOAD) : { _sbss = .; *(.bss*) *(COMMON) . = ALIGN(4); _ebss = .; } > RAM
+  _sidata = LOADADDR(.data);
+  .data : { _sdata = .; *(.data*) . = ALIGN(4); _edata = .; } > RAM AT > FLASH
+  _image_end = LOADADDR(.data) + SIZEOF(.data);
+  _min_stack = 0x800;  /* the loader's own reservation (the main image's ld/app.ld.in keeps 4 KB) */
+  ASSERT(_edata + _min_stack <= _estack, "static RAM has grown into the 2 KB stack reservation")
+}

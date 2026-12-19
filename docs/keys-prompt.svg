@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="700" height="533" font-family="Helvetica, Arial, sans-serif">
+<rect width="100%" height="100%" fill="#ffffff"/>
+<text x="40" y="28" font-size="17" font-weight="bold" fill="#222">Prompts and running jobs (scope screen)</text>
+<text x="40" y="49" font-size="11" fill="#555">Prompts: Self calibration steps, Restore defaults, Reset trims, About, Trim results and refusals. While Auto Setup or Self</text>
+<text x="40" y="64" font-size="11" fill="#555">calibration runs, every other key is ignored (Save works).</text>
+<rect x="40" y="78" width="147.5" height="55" rx="4" fill="#dbe9f7" stroke="#c8c8c8"/>
+<text x="48" y="94" font-size="12" font-weight="bold" fill="#222">F1</text>
+<text x="48" y="109" font-size="10" fill="#333">prompt: yes (start the step,</text>
+<text x="48" y="121.5" font-size="10" fill="#333">restore defaults, reset trims)</text>
+<rect x="197.5" y="78" width="147.5" height="55" rx="4" fill="#dbe9f7" stroke="#c8c8c8"/>
+<text x="205.5" y="94" font-size="12" font-weight="bold" fill="#222">F2</text>
+<text x="205.5" y="109" font-size="10" fill="#333">Self calibration prompt: skip</text>
+<text x="205.5" y="121.5" font-size="10" fill="#333">the step</text>
+<rect x="355" y="78" width="147.5" height="55" rx="4" fill="#dbe9f7" stroke="#c8c8c8"/>
+<text x="363" y="94" font-size="12" font-weight="bold" fill="#222">F3</text>
+<text x="363" y="109" font-size="10" fill="#333">prompt: closes it</text>
+<text x="363" y="121.5" font-size="10" fill="#333">running: ignored</text>
+<rect x="512.5" y="78" width="147.5" height="55" rx="4" fill="#dbe9f7" stroke="#c8c8c8"/>
+<text x="520.5" y="94" font-size="12" font-weight="bold" fill="#222">F4</text>
+<text x="520.5" y="109" font-size="10" fill="#333">prompt: closes it</text>
+<text x="520.5" y="121.5" font-size="10" fill="#333">running: ignored</text>
+<rect x="40" y="143" width="147.5" height="67.5" rx="4" fill="#f2f2f2" stroke="#c8c8c8"/>
+<text x="48" y="159" font-size="12" font-weight="bold" fill="#222">Mode</text>
+<text x="48" y="174" font-size="10" fill="#333">meter; cancels what runs</text>
+<text x="48" y="186.5" font-size="10" fill="#b45309"><tspan font-weight="bold">hold:</tspan> generator; cancels</text>
+<text x="48" y="199" font-size="10" fill="#b45309">what runs</text>
+<rect x="197.5" y="143" width="147.5" height="67.5" rx="4" fill="#f2f2f2" stroke="#c8c8c8"/>
+<text x="205.5" y="159" font-size="12" font-weight="bold" fill="#222">CH1/2</text>
+<text x="205.5" y="174" font-size="10" fill="#333">prompt: closes it</text>
+<text x="205.5" y="186.5" font-size="10" fill="#333">running: ignored</text>
+<rect x="355" y="143" width="147.5" height="67.5" rx="4" fill="#f2f2f2" stroke="#c8c8c8"/>
+<text x="363" y="159" font-size="12" font-weight="bold" fill="#222">HOR</text>
+<text x="363" y="174" font-size="10" fill="#333">prompt: closes it</text>
+<text x="363" y="186.5" font-size="10" fill="#333">running: ignored</text>
+<rect x="512.5" y="143" width="147.5" height="67.5" rx="4" fill="#f2f2f2" stroke="#c8c8c8"/>
+<text x="520.5" y="159" font-size="12" font-weight="bold" fill="#222">Back</text>
+<path d="M638 150 h9 a3.5 3.5 0 0 1 0 7 h-9" fill="none" stroke="#555" stroke-width="1.4"/>
+<polygon points="635,150 640,146.5 640,153.5" fill="#555"/>
+<text x="520.5" y="174" font-size="10" fill="#333">prompt: closes it</text>
+<text x="520.5" y="186.5" font-size="10" fill="#333">running: cancels, settings</text>
+<text x="520.5" y="199" font-size="10" fill="#333">back</text>
+<rect x="40" y="220.5" width="110" height="55" rx="4" fill="#f2f2f2" stroke="#c8c8c8"/>
+<text x="48" y="236.5" font-size="12" font-weight="bold" fill="#222">System</text>
+<text x="48" y="251.5" font-size="10" fill="#333">prompt: closes it</text>
+<text x="48" y="264" font-size="10" fill="#333">running: ignored</text>
+<rect x="40" y="350.5" width="110" height="67.5" rx="4" fill="#f2f2f2" stroke="#c8c8c8"/>
+<text x="48" y="366.5" font-size="12" font-weight="bold" fill="#222">Save</text>
+<text x="48" y="381.5" font-size="10" fill="#333">screenshot to flash</text>
+<text x="48" y="394" font-size="10" fill="#333">(20 slots)</text>
+<rect x="550" y="220.5" width="110" height="55" rx="4" fill="#f2f2f2" stroke="#c8c8c8"/>
+<text x="558" y="236.5" font-size="12" font-weight="bold" fill="#222">Measure / Range</text>
+<text x="558" y="251.5" font-size="10" fill="#333">prompt: closes it</text>
+<text x="558" y="264" font-size="10" fill="#333">running: ignored</text>
+<rect x="550" y="350.5" width="110" height="67.5" rx="4" fill="#f2f2f2" stroke="#c8c8c8"/>
+<text x="558" y="366.5" font-size="12" font-weight="bold" fill="#222">Auto</text>
+<text x="558" y="381.5" font-size="10" fill="#333">prompt: closes it</text>
+<text x="558" y="394" font-size="10" fill="#333">Auto Setup running:</text>
+<text x="558" y="406.5" font-size="10" fill="#333">cancels</text>
+<rect x="290" y="220.5" width="120" height="55" rx="4" fill="#dbe9f7" stroke="#c8c8c8"/>
+<text x="298" y="236.5" font-size="12" font-weight="bold" fill="#222">Up</text>
+<polygon points="394,233.5 402,233.5 398,227.5" fill="#555"/>
+<text x="298" y="251.5" font-size="10" fill="#333">prompt: closes it</text>
+<text x="298" y="264" font-size="10" fill="#333">running: ignored</text>
+<rect x="160" y="285.5" width="120" height="55" rx="4" fill="#dbe9f7" stroke="#c8c8c8"/>
+<text x="168" y="301.5" font-size="12" font-weight="bold" fill="#222">Left</text>
+<polygon points="270,292.5 270,300.5 264,296.5" fill="#555"/>
+<text x="168" y="316.5" font-size="10" fill="#333">prompt: closes it</text>
+<text x="168" y="329" font-size="10" fill="#333">running: ignored</text>
+<rect x="420" y="285.5" width="120" height="55" rx="4" fill="#dbe9f7" stroke="#c8c8c8"/>
+<text x="428" y="301.5" font-size="12" font-weight="bold" fill="#222">Right</text>
+<polygon points="524,292.5 524,300.5 530,296.5" fill="#555"/>
+<text x="428" y="316.5" font-size="10" fill="#333">prompt: closes it</text>
+<text x="428" y="329" font-size="10" fill="#333">running: ignored</text>
+<rect x="290" y="350.5" width="120" height="67.5" rx="4" fill="#dbe9f7" stroke="#c8c8c8"/>
+<text x="298" y="366.5" font-size="12" font-weight="bold" fill="#222">Down</text>
+<polygon points="394,357.5 402,357.5 398,363.5" fill="#555"/>
+<text x="298" y="381.5" font-size="10" fill="#333">prompt: closes it</text>
+<text x="298" y="394" font-size="10" fill="#333">running: ignored</text>
+<rect x="40" y="428" width="110" height="55" rx="4" fill="#f2f2f2" stroke="#c8c8c8"/>
+<text x="48" y="444" font-size="12" font-weight="bold" fill="#222">Power</text>
+<text x="48" y="459" font-size="10" fill="#b45309"><tspan font-weight="bold">hold:</tspan> off (1 s)</text>
+<rect x="160" y="428" width="380" height="55" rx="4" fill="#f2f2f2" stroke="#c8c8c8"/>
+<text x="168" y="444" font-size="12" font-weight="bold" fill="#222">Trig / Δ</text>
+<text x="168" y="459" font-size="10" fill="#333">prompt: closes it</text>
+<text x="168" y="471.5" font-size="10" fill="#333">running: ignored</text>
+<rect x="550" y="428" width="110" height="55" rx="4" fill="#e6e6e6" stroke="#c8c8c8"/>
+<text x="558" y="444" font-size="12" font-weight="bold" fill="#222">Play/Pause</text>
+<text x="558" y="459" font-size="10" fill="#333">prompt: closes it</text>
+<text x="558" y="471.5" font-size="10" fill="#333">running: ignored</text>
+<rect x="40" y="499" width="14" height="14" rx="3" fill="#dbe9f7" stroke="#c8c8c8"/>
+<text x="60" y="510" font-size="10" fill="#555">F1-F4 and arrows</text>
+<rect x="149.04" y="499" width="14" height="14" rx="3" fill="#e6e6e6" stroke="#c8c8c8"/>
+<text x="169.04" y="510" font-size="10" fill="#555">Play/Pause</text>
+<rect x="231.24" y="499" width="14" height="14" rx="3" fill="#f2f2f2" stroke="#c8c8c8"/>
+<text x="251.24" y="510" font-size="10" fill="#555">other keys</text>
+<rect x="309.49" y="499" width="14" height="14" rx="3" fill="#ffffff" stroke="#c8c8c8" stroke-dasharray="3 2"/>
+<text x="329.49" y="510" font-size="10" fill="#555">no function</text>
+<text x="389.91" y="510" font-size="10" font-weight="bold" fill="#b45309">hold:</text>
+<text x="419.91" y="510" font-size="10" fill="#555">key held 1 s</text>
+</svg>

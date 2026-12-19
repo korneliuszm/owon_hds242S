@@ -1,0 +1,34 @@
+// Deep-memory read: the whole acquisition record of one channel, as stock's CSV export reads it (08023F00).
+// Sequence and evidence: docs/re/fpga-registers.md, "Whole record". Not in stock's SCPI.
+#ifndef DEEPREAD_H
+#define DEEPREAD_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#define DEEP_LEN 8000U   // values per channel: stock's 8K record (reg 0x1A, table 08046A9C)
+#define DEEP_BUF_LEN (DEEP_LEN + 64U)  // 64 more: a streamed reply's unsent rest plus the next channel's whole record (zoyi_scpi.c)
+#define DEEP_BLOCK 600U  // reads between watchdog feeds (stock's block, 0803EFCC; its discards are left out)
+#define DEEP_TIMEOUT_MS 1000U  // per ready flag (0x4E, 0x3B), as stock's 080237F0
+
+struct deep_info {
+    uint32_t reads, timeouts;  // records read, given up
+    uint32_t mode_wait_ms, ready_wait_ms;  // last waits for 0x4E and 0x3B
+    bool stopped_for_pair;     // the last pair read stopped a running acquisition and restarted it
+};
+
+// n (<= DEEP_LEN) values of CH1 or CH2, signed counts (25 per division, as the screen readout).
+// Returns n, or -1 if a ready flag didn't come; the acquisition setup is restored either way.
+int deep_read(int ch, int8_t *dst, unsigned n);
+
+// Before reading both channels of one record: pauses a running acquisition (true if it did; false when stopped or
+// already paused), so both reads see the same record. deep_resume(true) restarts it.
+bool deep_hold(void);
+void deep_resume(bool was_running);
+
+// The one record buffer (DEEP_LEN bytes), all in main context: deep reads and decodes (scope screen, not while
+// usb_tx_busy()), any one USB reply sent from it, and the meter's trend at its end while the meter screen is up.
+int8_t *deep_buffer(void);
+#define DEEP_REPLY_CAP 4096U  // replies allowed off the scope screen stay below this: the trend sits above
+
+#endif

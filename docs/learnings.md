@@ -1,0 +1,275 @@
+# Learnings
+
+Lessons from building and testing the firmware, each with its scope and reason; moved out of `AGENTS.md` on 2026-11-30 to
+keep that file short. Read the entries whose scope covers the code you change; record new ones here and delete those whose
+reason no longer holds.
+
+- **OpenOSC's `WAV:SEQ?` names the record a session holds; it is no capture counter** (scope: `zoyi_scpi.c` waveform
+  reads, any host that pairs channels; 2026-12-11): OpenOSC's panel finds a new record by a repeated `WAV:PRE?` on CH1
+  (which lets its record go) and pairs CH1 and CH2 by equal numbers from two `WAV:DATA?` reads. Ours counted reads and
+  restarted the acquisition between them, so the Bode sweep never saw the number move nor a pair match. Port a waveform
+  command from OpenOSC's lease (`scpi/engine.cpp` `frame()`, `scpi/waveform.cpp`), not from its manual's one line.
+- **A USB link wakes the main loop only on an LF, a '#' or a nearly full buffer** (scope: `scpi_chan.c` `chan_rx`,
+  `chan_idle`; 2026-12-11): a short block with no LF in its bytes sat unread, so its 3 s timeout (counted only once the
+  block has begun) never started. A '#' wakes it too; a new reason to step a channel goes there.
+- **Flow thresholds scale with the line rate** (scope: `bridge/main/flow.h`, `test_flow_link.c`; 2026-12-03): at 1.5 Mbaud a
+  lost XOFF repeated only after 250 ms let 37 KB through, past the headroom and the driver's ring, and the simulation lost
+  16 KB. An XOFF the FIFO keeps rising after is resent after 20 ms, and the headroom grew to 6 KB. Recheck both at any new rate.
+- **A faster line needs a longer line queue where lines come back to back** (scope: `line_rx.h`, the loader; 2026-12-03):
+  at 1.5 Mbaud an update line arrives in 1.7 ms, faster than the loader decodes one, and its 3-line queue dropped lines
+  (`-363`) while the byte counters stayed clean. The loader got 32 slots (RAM the main image reuses).
+  The main image had no RAM for more: there a full queue leaves the rest in the 2 KB DMA ring (`uart_rx.c` `room`), and a
+  wrap behind held bytes is remembered (`held_wrap`) so it isn't counted as a lap (`test_uart_rx` `test_hold_back`).
+- **A Bluetooth client left connected breaks a USB update** (scope: `oscupdate.py`, the shared error queue; 2026-12-03): the
+  web panel of the time polled the loader over the bridge, and its `-113` errors made the USB update stop twice. Any BLE
+  client that polls does the same: disconnect other links.
+- **A streamed reply's unsent rest is kept in front of its next piece** (scope: `scpi_out_t.more` producers, `uart_scpi.c`
+  `UART_REFILL_AT`, the record buffer's slack; 2026-12-03): USART0 refilled with 192 bytes unsent, and `WAV:FRAM?`'s
+  second channel (a whole 8000-byte record) did not fit behind them in the record buffer's 64 spare bytes, so BLE got a
+  short block. The refill is at 56 bytes now, and `zoyi_scpi.c` asserts the slack covers it.
+- **A record read blanks the scope's own trace for a moment; stream the screen readout instead** (scope: `deepread.c`
+  readers while running: `WAV:DATA?`, `WAV:FRAM?`, `WAV:MEAS?`, decode; 2026-12-03): each new record stops the acquisition and
+  restarts it with a full setup (since 2026-12-11 at the end of a host's lease), and the trace on the LCD flickers at the read rate; a client's 20 reads a second (our former panel's)
+  left it blank (owner, watching the screen at 2, 5, 10, 20 reads/s), while the screen readout at 600 a second left it
+  solid. A live client reads `WAV:VIEW?`; records only stopped or on demand.
+- **A menu setter may ignore a value without saying so; SCPI checks the readback** (scope: `menu_scpi.c` `<menu>:CONT`,
+  any SCPI write through `scope_ui_set_setting`; 2026-12-03): the V/div row's names run 10 mV-10 kV at the probe tip and
+  `sk_range_to` drops one outside the probe's ten, so `CHAN1:CONT SCALE,18` at 1X answered OK and changed nothing (found
+  on the scope; the host fake took every value). A write whose readback differs answers `-222`.
+- **Linker `.` inside an output section counts from the section's start** (scope: `ld/*.ld.in`; 2026-11-30): `. = MAX(., 0x08040100)`
+  moved the location counter 134 MB (the value is read as an offset). A section that must lie beyond an address is an
+  output section of its own with the address as its start (`.name MAX(., ADDRESS) : {...}`).
+  `objcopy -O binary` fills gaps between sections with 0, so stage 0 is converted with `--gap-fill 0xFF`.
+- **`tools/oslayout.py` reads `#define`s with `[ \t]+`, never `\s+`** (scope: its regex; 2026-11-30): a bare `#define GUARD` followed
+  by a line swallowed the next `#define` as its value, and a layout constant vanished.
+
+- **At 100 ns/div and faster the screen readout is 300 values, not 300 pairs** (scope: `scope_read_screen`,
+  `screenfreq.c`, anything splitting the reply; 2026-11-30): `20` = 300 gives one value per column and the other
+  300 reads repeat them. The display itself was right all along (a 40 MHz sine: 48 periods at 100 ns/div, 4.8 at
+  10 ns), so the "twice the labelled time" came from splitting the reply into (max, min) pairs. Check a timebase
+  claim on a `shot` before changing registers. The counter's periods and span are in interpolated samples there and
+  flicker between two values; `scope_measure` adds the screen's own period.
+- **Our generator is locked to the ADC clock, so it can't give a finer edge by folding** (scope: bandwidth and rise
+  time tests on the loopback; 2026-11-30): every edge of every record had the same phase against the sample grid
+  (lock 0.99-1.00). A rise time needs an unrelated source or a model fit (`bwcheck.py edges`). The generator's
+  fastest edge is `gen_uart`'s hard step: 7.6 ns, the output stage's own (square engine 25 ns; pulse and square from
+  10 kHz 18-20 ns, 10 ns at 5 MHz; the owner's bench script `genref.py edges`/`shapes`, 2026-12-02). Its sine is
+  flat within 0.5 dB to 10 MHz and has spurs worse than -37 dB above 25 MHz (DDS table at 3-6 points a cycle):
+  `GEN_FREQ_MAX_HZ` is 25 MHz (stock 10: -1.6 dB there, spurs under -36 dB); results in the owner's bench notes, `hds25s/results/bandwidth.md`.
+- **A frequency from one timebase can be an alias** (scope: `autoset.c`; 2026-11-30): 1 ms/div (500 kS/s) read
+  40 MHz as 416 Hz and every check at that rate agreed. Auto Setup surveys at 100 ns and 2 us/div first, where a
+  period shows twice on the screen.
+
+- **The 250 MS/s interleave image is the gain difference stock leaves, and `5A` trims it** (scope: `ilv.c`, `scope.c`
+  `fe_trim`, `fe_interleave`; 2026-11-30): stock corrects the second ADC half once per unit (`B3` one record pair,
+  position only, whole counts; `5A` one record word; `D0` the factory menu's "clock phase"), not per range, and leaves 1.2-1.5 %
+  of gain on 10-500 mV (image -42..-44 dB). `ilv_cal` adds per-range `db3` and `d5a` on top (0.14 % a step, linear), zero =
+  stock's registers (`scope_boot_check.py` 0 differences); this unit's `d5a` brought the image to -62..-70 dB
+  (the owner's bench notes, `results/interleave.md`, `ilvcheck.py`). The loopback's generator is locked to the ADC clock and its DAC
+  image at 125 MHz - f looks exactly like a gain error, so gain is judged at 0.2 MHz, never by the 10 MHz line alone.
+- **A record's odd samples are not always the same converter** (scope: any analysis of the 250 MS/s deep record;
+  2026-11-30): the record starts at the trigger sample, which is either half's; the same signal gave +1.45 % and -1.45 %
+  gain difference in different records. Never average odd-minus-even over records without aligning them
+  (`ilvcheck.py` drops the first sample of those on the other converter). Register trims need no parity. A software
+  correction of the record (offset and gain of one half) was built and dropped: a quarter-count offset rounds away on 8-bit
+  samples, and it needed a per-record guess of the parity (`docs/internals.md`, "Not done").
+- **Self calibration measures the image as |I|^2/|T|^2 of a tone that is one period of the record** (scope: `selfcal.c`;
+  2026-11-30, built on a model, not yet on the scope): 31.25 kHz at 250 MS/s is 1/8000 of the rate, so the 8000-sample deep
+  record holds one period and the tone, the image bin, the mean and the offset line are exactly orthogonal; the ratio does not
+  depend on which half starts the record, and a low tone keeps the generator's DAC image (the same bin, 0.025 % of the tone)
+  below one `5A` step. Its zero trims live in the four bytes per range that `struct ilv_trim` had reserved, so the settings
+  record kept its 112 bytes and its `VERSION`; an older record reads zero trims (`tests/test_ilv.c`).
+- **A deep read restarts the acquisition, so the next record is not fresh** (scope: `selfcal.c`, any code that reads records
+  back to back; hardware test 2026-11-30): a second read right after the first, or after a range or DAC change, returned a
+  half-refilled record (12 counts peak-peak on a quiet 10 mV input). Self calibration waits 0.4 s (10 ms/div) between records
+  and judges each alone. Gen Out is not 0 V when off (-8.7 counts at 10 mV/div into CH1): a zero step must have it
+  unconnected, a terminator or a probe tip on its ground clip.
+- **Frequency counter reads are filtered by agreement** (scope: `scope_measure`, `ctrfilter.c`; 2026-11-30): the (periods,
+  span) pair was far off in 12 of 30 reads at 30 MHz and 500 ns/div, so the largest group of reads within 3 % wins (3-5 reads of
+  the last second at the same settings). It can't fix a pair that is wrong in most reads; test with `freqrep.py`.
+- **A settings read must not need the record's exact length** (scope: `settings.c`, `settings_log.c`; owner, 2026-11-30):
+  `slog_read` wanted the exact size, so a build that knew 112 bytes dropped a 120-byte record (the stored interleave
+  trims with it) after a flash of another branch. Now `slog_read_any` + `slog_merge` take what the record holds (48, 112,
+  120, or longer from a newer build), block by block. `ilv` (record 48 to 112) and `tc` (112 to 120) are blocks; a branch
+  that adds length adds a block, one that uses reserved bytes adds none (self-calibration's unit tag in `ilv`). `SLOG_MAX`
+  was 128 until 2026-12-04 and is 256 since (the voltage warning's block at 128): builds before that skip a longer
+  record as damaged, so a downgrade loads the last record of 128 bytes or less still in the ring (or the defaults).
+  They number their records past the short ones only: the scan takes a valid record in the newest unit before the
+  other unit's (`ring_downgrade` in `test_settings_log`; review 2026-12-04). Not covered: a unit this build began with
+  a long record is ignored by an older build, which numbers below it; back here that unit's stale settings win until
+  the ring moves on.
+- **Don't lower `SF_MIN_COLS_PAIRS` below 8** (scope: `screenfreq.h`; 2026-11-30): a crossing count under about 4
+  columns aliases (a 40 MHz sine at 200 ns/div, 3.1 columns, reads 4-5 columns), and the screen's period overrides the
+  counter when they differ, so the wrong value would win. 30 MHz at 200 ns/div (4.2 columns) stays with the counter.
+
+- **CMake adds `-O3` after the toolchain's flags, so a "release `-Os`" in the toolchain file never applied** (scope:
+  `cmake/arm-none-eabi.cmake`, `CMakeLists.txt`; 2026-11-30): stage 0 still builds at `-O3` (its hash is the installed
+  binary; the loaders went `-Os` with V18, 2026-12-10), the main image at `-Os` since the trimming pass (261,292 to 173,136 B with the loader
+  patch); every file `-Os` since 2026-12-10 (the handoff's detach timed by the cycle counter, loader V22; per-function
+  `optimize("O3")` dropped: it does not inline across and won back little): see `docs/development.md` "Build". Check an
+  optimisation change with `tools/regtrace.py old.elf new.elf` (scope and ui scenarios), `tools/stack_depth.py` and the
+  logged `ui: draw` / `status.loops` on the scope.
+- **The main image holds slot B's loader only as a patch on slot A's** (scope: `loader_blobs.c`, `loader_update.c`,
+  `tools/mkslots.py`): the links differ in about 400 address bytes. Keep `mkslots.py`'s check that the patch rebuilds B;
+  `tests/test_loader_update.c` and `test_loader_mgr.c` compare the written slot with B's image byte for byte.
+- **Host tests must build warning-free with GCC as well as Apple clang** (scope: `tests/`): CI builds them with
+  GCC on Linux, which flags sign comparisons and possible `snprintf` truncation that clang accepts (first CI run,
+  2026-11-30). Check before pushing: `cmake -S tests -B <dir> -DCMAKE_C_COMPILER=/opt/homebrew/bin/gcc-16`, build.
+- **CI stays minimal; the full checks run locally before a release** (owner, 2026-11-30): CI only builds the host
+  tests and runs those not labelled `full`. Label a new test `full` (in `tests/CMakeLists.txt`) when it is slow or
+  needs the dump, and run `tools/release_check.sh` before tagging a release.
+
+- **newlib-nano's `memset` and `memcpy` are byte loops** (scope: the main image; 2026-11-30): 4 instructions a byte made `gfx_clear` and
+  the grid fill about 4 ms of the 6.6 ms first redraw (and why `-O3` on the widgets changed nothing). `fastmem.c` overrides
+  `memset` (main image only; built with `-ffreestanding -fno-tree-loop-distribute-patterns`, or GCC turns the loops back into
+  a call to itself). `memcpy` is still the byte loop. Find such costs with `tools/drawprof.py` before guessing.
+- **A change to code the loaders compile is a loader change: bump `LOADER_VERSION`** (scope: `ui/gfx.c`, `lcd.c`, `fonts.c`,
+  `widgets.c`, `usb.c`, `scpi.c`, `uart_*`, `flash*.c`, ...; review 2026-11-30): loader updates are automatic, keep a spare slot
+  and a rollback key, so batch such changes into one version rather than fork the code with ifdefs (the `GFX_FAST` and
+  `LCD_DMA` forks were dropped in V11). Check `loader_a.bin`'s hash when a change should leave the loaders alone.
+- **RAM: check `arm-none-eabi-size` before adding buffers** (scope: all statics). Since the screen is drawn in bands
+  (2026-12-03, `frame.c`: a 7,680-byte band instead of the 38,400-byte frame) about 31 KB are free above the stack
+  reservation; the deep read's 8000-byte record is the largest buffer. The history below is from the 38.4 KB frame. Worst stack case by call graph: 1,060 B in main
+  (a decode query) plus 352 B for SysTick and one peripheral IRQ (equal priorities, `IRQ_PRIO`: they no longer
+  nest; 608 B if they did), so `ld/app.ld` asserts 2 KB stays free (2026-11-30; since C1 the settings paths through the data flash,
+  the boot copy and a save, are about 1.1 KB by the frame list (`tools/stack_depth.py` does not follow function pointers),
+  still below 2 KB with the 352 B of interrupts; keep them in frames of their own and read records in pieces). The `ram-savings` work (2026-11-30) took static RAM from 61,576
+  to 55,496 B, about 7.8 KB above the reservation, with no change on screen or over SCPI: the record buffer
+  also holds every long USB reply (screen header and data included), the meter's trend and the second decode
+  channel's bits (ownership in `deepread.h`); screens keep a hash of the last drawn view, not a copy; SCPI
+  tables are `static const`; lines parse in place in `usb.c`'s `rx_buf`. Later features took most of that back (USART0's SCPI, the
+  composite USB, decode results, thermocouple mode: 544 B above the reservation on 2026-11-30); the write trace then left the
+  scope's builds (1,016 B, 1,560 B above). The candidates left, with bytes and risk: `docs/internals.md` "Static RAM".
+  The deepest chain by `tools/stack_depth.py` is now 1,432 B (Auto Setup's read to `log_printf`) plus 304 B of USB interrupt.
+- **A screen's paint runs once per band: keep it pure** (scope: `frame.c`, every paint passed to `frame_send`, `src/ui/`;
+  2026-12-03): it draws from the view struct and menu only, starts with `gfx_clear`, changes no state and reads no FPGA
+  register, or the bands of one frame disagree. Cost grows with work done before the clip rejects it (the generator's
+  64-bit layout arithmetic runs five times); skip what lies outside the band early (`gfx.c` does for glyph rows, text
+  lines and lines). `test_ui_bands` compares every preview screen band by band with the whole frame.
+
+- **SCPI over USART0 cost 1,792 B of static RAM** (scope: `uart_scpi.c`, 2026-11-30): the line ring 1,028 B (as the
+  loader's), a 512-byte reply buffer (USB's size, so the same replies fit in place) and a 256-byte TX ring; headroom
+  above the stack reservation is about 5.9 KB. The ring and the shared `line_rx.c` came from the loader without
+  changing its binary (checked: `loader_a.bin` hash identical), so no `LOADER_VERSION` bump. A screenshot over BLE
+  (a PNG since 2026-11-30, 2-10 KB) takes under a second and holds USB and screen redraws off meanwhile.
+- **Horizontal position: stock's float steps decide the last count** (scope: `timebase.c` `timebase_trigger`,
+  `timebase_pan`; 2026-11-30): `f0` is the nominal samples per column (rate x time per column: 2.5 at 500 ns with two
+  channels, where `1E` is 3), `f4` its f32 inverse; products go through `volatile` floats so the Cortex-M4's fused
+  multiply-add cannot change them; the stopped window start is computed in double and rounded to f32 once (all
+  f32 gave 998 where stock gives 999). `tests/hpos_cases.h` is emulated stock, not the scope: regenerate it with
+  `tools/gen_hpos_cases.py` only after changing its case lists. 4K isn't modelled (stock halves the rate there).
+- **A tap acts on press; a hold or a repeat is a later event from `keyev.c`, and the hold takes back what its tap did**
+  (scope: `keyev.c`, `main.c` `key_event`, `scope_keys.c` `sk_hold`, `scope_ui.c` `scope_ui_hold`; owner's OpenOSC key
+  scheme, 2026-11-30). `keys.c` reports the key down at every 20 ms scan (so release is seen; it only looked as if it
+  could not because `main.c` never used it), and the owner wanted no delay on taps. Hold is 1 s (OpenOSC's), arrows
+  repeat after 0.4 s every 80 ms and have no hold. F1 (channel), F2 (channel), F3 (sweep), F4 (cursor line) and Play
+  (Run/Stop) change something on their tap, so the hold restores it first. A release needs 30 ms of the key not being
+  seen (a missed scan is not one); a press that only woke the dimmed screen is cancelled for hold and repeat. The old
+  "same arrow within 0.4 s doubles the step" is replaced by the repeat count (`sk_step`). Untested on the scope (host
+  tests only): check with `:SYSTem:KEY F1,1200`, `RIGHT,1000` and the real keys.
+- **Auto Setup measures, so it waits and is bounded** (scope: `autoset.c`; owner, 2026-11-30): a round is a change,
+  then the window's time twice over (0.3-2.5 s) before max, min and frequency are read, at most 8 rounds and 15 s;
+  it never touches positions, coupling, edge or CH2 on/off, makes at most one attenuator change per channel and round
+  and restores V/div, timebase and sweep when cancelled or without a signal. Its tests use a model of the measurement
+  registers (periods and span from the timebase's window), which is only as good as that model: the FPGA's own
+  counts at slow or fast timebases and in roll mode (100 ms/div and slower) are not checked on the scope.
+- **The power key's hold ends in the dark, the other shutdowns lit** (scope: `main.c` `power_off`, `powermgr_blank`; owner, 2026-11-30,
+  OpenOSC #245): backlight reg `0xAD` = 0 (stock's own value when its backlight timer runs out) once the hold box is full, then the
+  settings write; auto off and the battery cut-out keep their "Powering off" / "Battery low" box as a warning. No shutdown is refused
+  after that point, so nothing relights. Duty 0 being fully dark is from stock's code, not yet seen on the scope.
+- **One progress bar in the firmware** (scope: `ui_progress_bar`, `ui_progress_box` in `src/ui/widgets.c`; owner,
+  2026-11-30): the power-off box, Auto Setup and the loader's update box use it, so every progress indication,
+  including any new one, must too, with the same look.
+- **A new settings field may take spare bytes without a `VERSION` bump** only if older records read it as its
+  default (scope: `struct settings`; the horizontal position took the last four, 0 = centre, as `trig_ac` did):
+  the layout is byte-identical, so the rule above (a changed layout gives the defaults) is not touched.
+- **`usb_clock_init()` leaves USBDPSC bit 2 (RCU_CFG0 bit 31) alone** (scope: `usb.c`), as GD's driver did and
+  the library swap kept. Were the bootloader ever to set it, USBD would not get 48 MHz; it hasn't so far.
+- **Main image and loader share one USB VID:PID; change them together, with a `LOADER_VERSION` bump** (scope: `usb.h`,
+  the flasher's `webusb.ts`, host tools' ID lists; 2026-12-11): a browser's WebUSB grant is per VID:PID, so an update
+  that hands over to a loader on other IDs needs a second permission prompt mid-update. The loader only takes new IDs
+  when its version rises (an equal one is never rewritten): V24 had OpenOSC's 0483:572A, V25 is back on 1209:0002, and
+  a V24 left in the spare slot stays there until a later loader replaces it (the tools no longer look for 0483:572A).
+- **Keep `scpi.c` free of `strtod`/`strtol`/`printf`** (scope: `scpi.c`): newlib's `strtod` pulled in its stdio
+  syscall stubs and their link warnings (2026-11-29). It parses and formats numbers itself; the host test checks
+  both against the host's libc.
+- **The trigger level is kept in microvolts, as stock keeps it** (scope: `scope.c`, `cal_trig*`, `oscfmt_level`,
+  `scope_set_trigger_uv`; 2026-11-30): a count is 0.4 mV at 10 mV/div, so whole mV lost counts (3 mV asked at 10 mV/div
+  is 7 counts and 2.80 mV, which 20 mV/div turns into 3 counts). Stock's level text has three significant digits
+  (`0.00mV`, `2.80mV`, `20.0mV`, `480mV`, `1.40V`, `12.0V`), emulated; tests: `test_scpi.c`, `test_scope_vdiv.c levels`.
+  Negative levels reply garbage in stock below 1 V (`4295V` for -5 mV): not copied.
+- **The saved trigger level is a count, not mV** (scope: `settings_level.c`, `struct settings` `trig_mv`; 2026-11-30): the
+  int16 of mV at the tip overflowed past 10 V and made the whole record invalid at the next boot. It now holds
+  `0x4000 + 128 + counts` of the source's V/div (exact, whatever the probe); older records (|mV| <= 10000, below
+  0x4000) still load. `tests/test_settings_level.c` round-trips every probe and range.
+- **Keep float steps in `cal.c` as written, and build its host test with `-ffp-contract=off`** (scope: `cal.c`,
+  `tests/CMakeLists.txt`, `scope_boot_check.py`): the values must be bit-exact with stock's single-precision
+  steps, and a fused multiply-add (clang on arm64 contracts by default) changes the last bit (2026-11-29).
+- **The FPGA colours its layer from the palette registers** (scope: `gfx_palette`, `lcd_palette`): the scope
+  screen's screenshots showed the CH1 trace in `C2` and the grid in `C7` and `CD`, exact stock values. Keep those,
+  and `C3` (likely the CH2 trace), at stock's values; `test_ui` checks them (2026-11-29). Palette and reasons:
+  `docs/internals.md` "UI toolkit". Other registers may colour FPGA features not used yet (reference waveforms, XY).
+- **`lcd_init()` sends the panel driver's setup at every boot** (scope: `lcd.c`, reg `0xFC`): stock's app sends
+  48 register writes to the LCD panel's driver before its first frame (`080410A0`), the bootloader none, so a
+  power-up into our images left the panel on its defaults. Seen then: lower contrast and a faint ghost of image
+  2's digits that the FPGA read-back didn't show (owner, 2026-11-29; whether the setup cures both is to be
+  confirmed by eye). A flash by probe resets only the core, so the panel keeps its earlier setup: power-cycle
+  before judging the picture. Details: `docs/re/bringup-notes.md` section 6.
+- **Copy stock's per-pass FPGA writes, and test after a power cycle** (scope: `scope_poll`, anything stock's
+  loop rewrites; `out/firmware/emu-idle.log`). FPGA registers survive `mcuflash.py`'s core reset, so
+  values stock left behind hide missing writes: without D6-D9 a sine read 3-7x its frequency only after a power
+  cycle (2026-11-29). ADC0 setup hid the same way.
+- **Screen read-back: after `A0` = 1, wait for `A4` to drop before waiting for it to rise** (scope:
+  `debug_scpi.c` `shot_read`). Polled at once, `A4` still showed the last load, and five of 40 blocks came back
+  as the previous block's pixels; SWD (`fpgashot.py`) is too slow to see this. Also send no LCD frame during a
+  shot (2026-11-30).
+- **Check screen geometry and stock's read sequences against read-back data, not the code's intent** (scope:
+  `scope_screen.h` centre and cursor columns, `deepread.c`, `scope_window`). On 2026-11-30 the screen centre was
+  1 px off the FPGA's grid, the deep read's per-block discards dropped samples, and the window start missed
+  by 7 columns; the owner's bench script `deepcheck.py` and screenshots over USB settled each in minutes. Menu ops also
+  got id 0 for submenu rows, which `op_enabled` refused: give the toolkit's own checks the fake's real rules.
+- **A read while running is another acquisition than the drawn one** (scope: `deepread.c`, `decode_scpi.c`, anything
+  that matches a record to the screen): every read or stop restarts it, so a signal with several trigger edges lands
+  on another edge than the display shows. Check alignment stopped, or with one trigger edge per repeat
+  (`docs/internals.md` "Deep read and decode alignment", 2026-11-30).
+- **Stock's measurement replies are its screen text converted back** (scope: `oscfmt_measure`): hence 4
+  significant digits, a leading space on frequency and times, and times in picoseconds only in stock's us
+  display range (0802E608 multiplies the shown number by 1e3/1e6/1e9 for ms/us/ns). Ours are picoseconds
+  throughout, which is what `tools/host/hds25s.py` assumes (2026-11-29).
+
+- **A settings ring numbers its records past every header it holds, torn ones included** (scope: `settings_log.c` rings,
+  C1; found by the double-cut import test, 2026-11-30): the scan reads only the two units whose first record has the
+  highest sequence, so a new record that ties with a torn one's number (the torn header survives a cut) can fall out
+  of them and the unit boots with older settings. `tests/test_settings_log.c` `ring_torn_numbers` holds it.
+- **The data flash is probed by JEDEC `C8 40 17` and written only after a read-back of the superblock** (scope:
+  `dataflash.c`): another ID, an empty bus, a region that is not blank or not ours, or a program that does not read
+  back (block protect) writes nothing, and the settings are then not kept; `:DEBug:DFLASH?` shows the state, the
+  status registers, the write times and the CRC-32 of the newest record in the ring.
+  No SPI timing is measured on the scope yet (`docs/todo.md`, C1 checks).
+- **zoyi_gui decodes the screenshot with `QImage::fromData(data, "BMP")`, which rejects a PNG** (scope: `DISP:DATA?`; 2026-11-30,
+  checked with PyQt 5.15: a PNG with a BMP hint gives a null image): the app needs a BMP, so `DISP:DATA?` is not built on `DISP:DATA? PNG`'s
+  PNG. A 4-bit top-down BMP of the screen (38,518 bytes, rows streamed in blocks of 6) would do it.
+- **`fsck_msdos -n` and `diskutil mount readOnly` on a raw image check a synthesised FAT** (scope: `vfat.c`; 2026-11-30): `hdiutil attach
+  -imagekey diskimage-class=CRawDiskImage -nomount` on `build-host/vfat-out/full.img`, then those two; the scope is not needed.
+- **Check trigger positions with an edge taken at the trigger level, one edge a record** (scope: the owner's bench script `tbcheck.py`,
+  `WAV:PRE`, `scope_window`; 2026-12-02): a sine's nearest crossing hides whole periods (the record was 250 samples off
+  and passed), and the middle of what the screen shows moves when a slow edge is only partly on it (20 columns at 5 ns/div).
+- **The FPGA reads the fine delay `24` as 8 bits** (scope: `record_trigger` in `scope.c`, `cal.c`; 2026-12-02): a negative
+  value moves the record's trigger by `24 & 0xFF` samples, and which timebases have it depends on the position and the
+  unit's calibration, so a table per timebase fitted at one position fails at others. Fit records against the registers.
+- **A record in flash needs a check written in its own program step, after its data** (scope: `mlog.c` rows, and any
+  appended record; 2026-12-03): "value first, time last" was not enough, since a cut can tear any bytes of one program
+  (the fake chip's scatter model) and a partly programmed time still reads as a plausible one. A CRC word programmed
+  second makes a torn row read as torn, so the log ends at its last whole row.
+- **Write the buzzer register (FPGA `AB`) = 1 only when it is off** (scope: `beep.c`, any new sound; 2026-12-07, heard on
+  the unit): a second 1 while it sounds restarts the sound, so a held tone renewed per meter frame came out as a beep,
+  then the tone. `beep_play` skips the write while on. U15 itself is silent in the diode test.
+- **Judge an old layout's slot by its own size** (scope: `tools/re/mcuflash.py` `_slot_ok`, `flasher/src/swd/gd32.ts`
+  `slotOk`, any future migration image; 2026-12-10): with V3's 32 KB slots the tools' check of a V1 `install.bin` read
+  the header at V3's offset inside V1's 48 KB slot and would have called a V1 image unknown. The header is the slice's
+  last page, and M3 compiled `slots.c` again with V2's `SLOT_SIZE` rather than copying it (`slots_v2.c`, tag
+  `layout-v2-migration`).
+- **Where an old slot stops being valid depends on the new loader's size** (scope: any future layout migration; M3's
+  `test_migrate`, tag `layout-v2-migration`; 2026-12-10): V3 slot A's header erase kills V2's B' at once, but V2's A' lasts until slot A's image pages reach A''s
+  header, 14 KB in: the real 23 KB loader gets there, the tests' 3 KB fake does not. Either way the V2 stage 0 boots
+  something (A', or M3 itself), so the tests accept both.
