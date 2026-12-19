@@ -17,11 +17,22 @@ TARGET_USER="${SUDO_USER:-$USER}"
 
 echo "== apt packages"
 $SUDO apt-get update
-$SUDO apt-get install -y \
-    openocd flashrom usbutils xxd \
-    gcc-arm-none-eabi binutils-arm-none-eabi libnewlib-arm-none-eabi gdb-multiarch \
-    cmake ninja-build git python3 python3-venv python3-pip \
-    libxrender1 libxrandr2 libxfixes3 libxcursor1 libfreetype6 libfontconfig1 libsm6 libice6
+REQUIRED=(openocd flashrom usbutils git python3)
+# Names differ between Debian and Ubuntu releases: install what this system has.
+OPTIONAL=(xxd gcc-arm-none-eabi binutils-arm-none-eabi libnewlib-arm-none-eabi
+          libstdc++-arm-none-eabi-newlib gdb-multiarch cmake ninja-build python3-venv python3-pip
+          libxrender1 libxrandr2 libxfixes3 libxcursor1 libfreetype6 libfontconfig1 libsm6 libice6)
+PKGS=("${REQUIRED[@]}")
+SKIPPED=()
+for p in "${OPTIONAL[@]}"; do
+    if apt-cache policy "$p" 2>/dev/null | grep -q 'Candidate: [^(]'; then
+        PKGS+=("$p")
+    else
+        SKIPPED+=("$p")
+    fi
+done
+$SUDO apt-get install -y "${PKGS[@]}"
+[ ${#SKIPPED[@]} -gt 0 ] && echo "Not available here, skipped: ${SKIPPED[*]}"
 
 echo "== SEGGER J-Link"
 # SEGGER's licence must be accepted on their site, so the .deb is not downloaded here.
@@ -56,7 +67,7 @@ echo "== check"
 command -v JLinkExe >/dev/null && echo "JLinkExe : $(command -v JLinkExe)" || echo "JLinkExe : missing"
 echo "openocd  : $(openocd --version 2>&1 | head -n1)"
 echo "flashrom : $(flashrom --version 2>/dev/null | head -n1)"
-echo "arm gcc  : $(arm-none-eabi-gcc --version | head -n1)"
+echo "arm gcc  : $(arm-none-eabi-gcc --version 2>/dev/null | head -n1 || echo missing)"
 lsusb | grep -qi '1366:' && echo "J-Link connected" || echo "J-Link not connected"
 lsusb | grep -qi '1a86:5512' && echo "CH341A connected" || echo "CH341A not connected"
 
