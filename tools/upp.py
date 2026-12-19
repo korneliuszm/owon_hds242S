@@ -24,6 +24,7 @@ address is not in the package.
 Usage:
   upp.py info   Scope.upp
   upp.py unpack Scope.upp OUTDIR
+  upp.py pack   OUT.upp VERSION MODEL fpga.bit mcu.bin [txt.bin]
 """
 import os
 import struct
@@ -95,6 +96,26 @@ def describe(info) -> str:
     return "\n".join(out)
 
 
+def encode(plain: bytes) -> bytes:
+    return bytes((b + KEY[i & 7]) & 0xFF for i, b in enumerate(plain))
+
+
+def pack(version: str, model: str, sections: dict) -> bytes:
+    """sections: {slot: bytes}. Returns the obfuscated package."""
+    hdr = bytearray(HDR_SIZE)
+    hdr[0x04:0x14] = version.encode("ascii").ljust(16, b"\0")[:16]
+    hdr[0x14:0x20] = MAGIC.ljust(12, b"\0")
+    hdr[0xA0:0xC8] = model.encode("ascii").ljust(0x28, b"\0")[:0x28]
+    body = b""
+    for slot in sorted(sections):
+        data = sections[slot]
+        struct.pack_into("<4I", hdr, 0x20 + 16 * slot, 1, HDR_SIZE + len(body), len(data), crc32(data))
+        body += data
+    plain = bytes(hdr) + body
+    plain = struct.pack("<I", crc32(plain[4:])) + plain[4:]
+    return encode(plain)
+
+
 def main(argv):
     if len(argv) == 3 and argv[1] == "info":
         print(describe(parse(open(argv[2], "rb").read())[1]))
@@ -107,6 +128,14 @@ def main(argv):
             with open(os.path.join(argv[3], s["name"]), "wb") as f:
                 f.write(s["data"])
         print(describe(info))
+    elif len(argv) in (7, 8) and argv[1] == "pack":
+        secs = {0: open(argv[5], "rb").read(), 4: open(argv[6], "rb").read()}
+        if len(argv) == 8:
+            secs[1] = open(argv[7], "rb").read()
+        raw = pack(argv[3], argv[4], secs)
+        with open(argv[2], "wb") as f:
+            f.write(raw)
+        print(describe(parse(raw)[1]))
     else:
         print(__doc__)
         return 2
