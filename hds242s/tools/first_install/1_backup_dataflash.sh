@@ -4,6 +4,6 @@
 source "$(dirname "$0")/common.sh"
 need arm-none-eabi-as
 cd "$HERE"
-python3 tools/re/spiflash.py --interface "$IFACE" dump spi0
+python3 tools/re/spiflash.py --interface "$IFACE" --speed "$SPEED" dump spi0
 ls -l out/firmware/dataflash.bin && cp out/firmware/dataflash.bin hds242s_v12.1_dataflash.bin
 echo "OK: hds242s_v12.1_dataflash.bin (send it over)"

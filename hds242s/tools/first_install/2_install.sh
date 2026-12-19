@@ -4,4 +4,4 @@
 source "$(dirname "$0")/common.sh"
 cd "$HERE"
 check_sum install.bin "$(cut -d' ' -f1 install.bin.sha256)"
-python3 tools/re/mcuflash.py --interface "$IFACE" write-app install.bin
+python3 tools/re/mcuflash.py --interface "$IFACE" --speed "$SPEED" write-app install.bin
