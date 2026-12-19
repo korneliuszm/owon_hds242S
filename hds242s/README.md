@@ -39,4 +39,10 @@ The tools read the same choice from the environment: `FREEHDS_BOARD=HDS242S_V12 
 
 - Step 1 (differences) and step 2 (layout and build) done, 2026-12-19. The V12 build boots in the emulator
   from stage 0 through the loader to the main image's idle loop, sending the panel setup to register `0xFD`.
-- Not tried on hardware yet. Not ported: the browser flasher (`flasher/`, it refuses a V12 unit).
+- Step 3 (first install over SWD) prepared, 2026-12-19: `tools/first_install/` (data-flash backup, `write-app`,
+  and the way back, `mcuflash.py restore-app` with the full 1 MB dump: bank 0's app range only, after checking that
+  bank 1 still matches the dump). Bundle for the owner: `tools/first_install/make_bundle.sh OUTDIR`. The V12.1
+  bootloader jumps to `0x0800D000` after checking only that the stack word points into RAM (`0x08000D78`, called
+  from `0x08004800` when no upgrade is flagged at `0x080FC008`). Both scripts ran against a simulated OpenOCD on
+  the dump (install, then restore byte for byte); not run on hardware yet.
+- Not ported: the browser flasher (`flasher/`, it refuses a V12 unit).

@@ -15,7 +15,8 @@
   hold-power:             with the power key held, halt the MCU and drive PA1 (power hold) high.
 
 FREEHDS_BOARD=HDS242S_V12 selects the newer HDS242S board: app range 0x0800D000-0x0807FFFF (flash bank 0), the
-record at 0x080FD000, restore-app refused (stock V12 reaches into bank 1).
+record at 0x080FD000, restore-app takes the full 1 MB dump and writes bank 0's app range only, after checking that
+bank 1 (stock's application tail, up to 0x080FBFFF) still matches it.
 
 Refuses any page outside 0x0800C800-0x0807CFFF: the Owon bootloader and the per-unit pages
 (0x0807D000-0x0807FFFF) are never written (docs/install-recovery.md). Layout V3 (src/layout.h): write-app takes
@@ -42,6 +43,7 @@ SLOT_SIZE = 0x8000
 COMMIT_PAGE = 0x0807C800
 REC_MODEL = 0x0807D83C
 FLASH_SIZE = 0x80000
+OWON_PAGES = 0x0807D000
 BOARD = os.environ.get("FREEHDS_BOARD", "HDS25S")
 if BOARD == "HDS242S_V12":  # the newer HDS242S board (src/layout.h): its bootloader jumps to 0x0800D000, ours ends
     APP_START, APP_END = 0x0800D000, 0x08080000  # with flash bank 0; Owon's pages from 0x080FC000 are never written
@@ -49,6 +51,7 @@ if BOARD == "HDS242S_V12":  # the newer HDS242S board (src/layout.h): its bootlo
     COMMIT_PAGE = 0x0807F800
     REC_MODEL = 0x080FD03C
     FLASH_SIZE = 0x100000
+    OWON_PAGES = 0x080FC000  # flag page, unit record, calibration: never written
 elif BOARD != "HDS25S":
     raise SystemExit(f"FREEHDS_BOARD={BOARD}: HDS25S or HDS242S_V12")
 SLOT_B_BASE = COMMIT_PAGE - SLOT_SIZE
@@ -185,12 +188,8 @@ def openocd(interface: str, script: str) -> subprocess.CompletedProcess:
 
 def restore_app(args) -> int:
     full = Path(args.image).read_bytes()
-    if BOARD == "HDS242S_V12":  # stock V12 reaches past bank 0, which this tool never writes
-        print("refused on the HDS242S V12 board: restore stock with the rebuilt Scope.upp (hds242s/docs/) or a full "
-              "J-Link loadbin of the 1 MB dump")
-        return 2
     if len(full) != FLASH_SIZE:
-        print(f"refused: {args.image} is {len(full)} bytes, expected a full 512 KB dump")
+        print(f"refused: {args.image} is {len(full)} bytes, expected a full {FLASH_SIZE // 1024} KB dump")
         return 2
     app = full[APP_START - FLASH:APP_END - FLASH]
     OUT.mkdir(parents=True, exist_ok=True)
@@ -200,12 +199,22 @@ def restore_app(args) -> int:
 
     # 1. Read what is there now; resume the firmware untouched. Skipped with --no-precheck (app known broken:
     # resuming it would run the bootloader, which drops the power hold).
+    # HDS242S V12: stock's application runs on into flash bank 1 (0x08080000 up), which this tool never writes, so
+    # its tail must still be the dump's: the precheck reads bank 1 up to Owon's pages and refuses when it differs.
+    rest = OUT / "bank1_before.bin"
+    rest_lo, rest_hi = APP_END, OWON_PAGES
     if not args.no_precheck:
+        extra = f"dump_image {{{rest}}} {rest_lo:#x} {rest_hi - rest_lo:#x}\n" if rest_hi > rest_lo else ""
+        rest.unlink(missing_ok=True)
         proc = openocd(args.interface,
-                       pre + f"dump_image {{{before}}} {APP_START:#x} {size:#x}\nresume\nshutdown\n")
-        if proc.returncode or not before.exists():
+                       pre + f"dump_image {{{before}}} {APP_START:#x} {size:#x}\n{extra}resume\nshutdown\n")
+        if proc.returncode or not before.exists() or (extra and not rest.exists()):
             print("FAIL: could not read the app range")
             return 1
+        if extra and rest.read_bytes() != full[rest_lo - FLASH:rest_hi - FLASH]:
+            print(f"refused: {rest_lo:#010x}-{rest_hi - 1:#010x} (flash bank 1, never written by this tool) differs "
+                  f"from {args.image}: not the dump of this unit, or bank 1 was changed by other means")
+            return 2
         same = before.read_bytes() == app
         print(f"app range now {'matches' if same else 'DIFFERS FROM'} {args.image}")
         if not same and not args.force:
@@ -213,6 +222,9 @@ def restore_app(args) -> int:
             return 1
     elif not args.force:
         print("refused: --no-precheck needs --force")
+        return 2
+    elif rest_hi > rest_lo:
+        print("refused on the HDS242S V12 board: bank 1 must be checked against the dump first (no --no-precheck)")
         return 2
 
     return program_app(args, app)

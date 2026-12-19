@@ -86,6 +86,7 @@ class CheckInstall(unittest.TestCase):
         self.assertTrue(M.check_install(bytes(install())[:-16]))                  # no commit record
         self.assertTrue(M.check_install(b""))
 
+    @unittest.skipIf(M.BOARD != "HDS25S", "layout V1 existed only on the HDS25S board")
     def test_first_layout_is_refused_and_named(self):
         v1 = install_v1()
         self.assertEqual(len(v1), len(install()))  # the same size: only the contents tell
@@ -119,11 +120,18 @@ class CheckInstall(unittest.TestCase):
         self.assertEqual(M.APP_BASE, M.STAGE0_BASE + M.STAGE0_SIZE)
         self.assertEqual(M.APP_BASE + M.APP_MAX, M.SLOT_A_BASE)
         self.assertEqual(M.SLOT_B_BASE + M.SLOT_SIZE, M.COMMIT_PAGE)
-        self.assertEqual((M.SLOT_A_BASE, M.SLOT_B_BASE), (0x0806C800, 0x08074800))
         self.assertEqual(M.APP_START, M.STAGE0_BASE)
-        self.assertEqual(M.FLASH_END, 0x0807D000)  # Owon's per-unit pages start here: never written
-        self.assertEqual(M.APP_MAX, 0x5F800)
-        self.assertEqual(M.V1_APP_MAX, 0x56800)
+        if M.BOARD == "HDS242S_V12":
+            self.assertEqual((M.SLOT_A_BASE, M.SLOT_B_BASE), (0x0806F800, 0x08077800))
+            self.assertEqual(M.FLASH_END, 0x08080000)  # the end of flash bank 0
+            self.assertEqual(M.OWON_PAGES, 0x080FC000)  # Owon's flag page, record and calibration: never written
+            self.assertEqual(M.FLASH_SIZE, 0x100000)
+        else:
+            self.assertEqual((M.SLOT_A_BASE, M.SLOT_B_BASE), (0x0806C800, 0x08074800))
+            self.assertEqual(M.FLASH_END, 0x0807D000)  # Owon's per-unit pages start here: never written
+            self.assertEqual(M.OWON_PAGES, M.FLASH_END)  # nothing between: restore-app checks no other range
+            self.assertEqual(M.APP_MAX, 0x5F800)
+            self.assertEqual(M.V1_APP_MAX, 0x56800)
 
 
 class Model(unittest.TestCase):
@@ -176,9 +184,9 @@ class WriteStage0(unittest.TestCase):
                 for o in range(0, M.STAGE0_SIZE, 2)}
         self.assertEqual(dict(writes), {a: v for a, v in want.items() if v != 0xFFFF})
         self.assertEqual(script.count("page_erase"), 2)  # the proc's definition and its one call
-        self.assertIn("page_erase 0x800c800", script)
+        self.assertIn(f"page_erase {M.STAGE0_BASE:#x}", script)
         self.assertNotIn("flash write_bank", script)  # no ascending bulk write: the stack word must come last
-        self.assertLess(script.index("hold_power\nreset halt"), script.index("page_erase 0x800c800"))
+        self.assertLess(script.index("hold_power\nreset halt"), script.index(f"page_erase {M.STAGE0_BASE:#x}"))
         # the stack word is the last write, its high half the very last
         self.assertEqual(writes[-1], (M.STAGE0_BASE + 2, 0x2000))
         self.assertEqual(writes[-2], (M.STAGE0_BASE, 0xFFF0))
