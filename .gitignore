@@ -1,0 +1,5 @@
+# Owon firmware and dumps stay out of git
+*.upp
+*.bin
+*.bit
+out/

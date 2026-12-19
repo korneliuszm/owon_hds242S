@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""Owon HDS200-series update package (Scope.upp) reader.
+
+Format, as documented by dbscrN/OWON-HDS2102S-Custom-Firmware and FreeHDS and
+re-implemented here from that description:
+
+  Every byte of the file has KEY[offset % 8] added to it (mod 256).
+  After removing it:
+    0x00  u32   CRC32 (zlib) of bytes 0x04..end
+    0x04  char  version, e.g. "V8.8.2"   (16 bytes, NUL padded)
+    0x14  char  "UpgradePack"            (12 bytes)
+    0x20  entry 0 -> Anlogic FPGA bitstream  (0x40 bytes)
+    0x60  entry 1 -> MCU application         (0x40 bytes)
+    0xA0  char  model tag, e.g. "HDS2102S_LS" (0x28 bytes)
+    0xC8  section data
+  entry: u32 type, u32 offset, u32 size, u32 CRC32(section), rest zero
+
+The MCU application is linked at 0x0800C800; Owon's bootloader below that
+address is not in the package.
+
+Usage:
+  upp.py info   Scope.upp
+  upp.py unpack Scope.upp OUTDIR
+"""
+import os
+import struct
+import sys
+import zlib
+
+KEY = bytes.fromhex("949490A191899192")
+HDR_SIZE = 0xC8
+ENTRIES = ((0x20, "fpga.bit"), (0x60, "mcu.bin"))
+MCU_BASE = 0x0800C800
+MAGIC = b"UpgradePack"
+
+
+def decode(raw: bytes) -> bytes:
+    return bytes((b - KEY[i & 7]) & 0xFF for i, b in enumerate(raw))
+
+
+def crc32(b: bytes) -> int:
+    return zlib.crc32(b) & 0xFFFFFFFF
+
+
+def cstr(b: bytes) -> str:
+    return b.split(b"\0", 1)[0].decode("ascii", "replace")
+
+
+def parse(raw: bytes):
+    d = decode(raw)
+    if d[0x14:0x14 + len(MAGIC)] != MAGIC:
+        raise SystemExit("not an Owon UpgradePack (magic mismatch)")
+    stored = struct.unpack_from("<I", d, 0)[0]
+    info = {
+        "version": cstr(d[0x04:0x14]),
+        "model": cstr(d[0xA0:0xC8]),
+        "file_crc": stored,
+        "file_crc_ok": stored == crc32(d[4:]),
+        "sections": [],
+    }
+    for off, name in ENTRIES:
+        typ, s_off, size, c = struct.unpack_from("<4I", d, off)
+        body = d[s_off:s_off + size]
+        info["sections"].append({
+            "name": name, "type": typ, "offset": s_off, "size": size,
+            "crc": c, "crc_ok": len(body) == size and c == crc32(body),
+            "data": body,
+        })
+    return d, info
+
+
+def describe(info) -> str:
+    out = [
+        f"version : {info['version']}",
+        f"model   : {info['model']}",
+        f"file crc: {info['file_crc']:08X} {'OK' if info['file_crc_ok'] else 'BAD'}",
+    ]
+    for s in info["sections"]:
+        out.append(f"  {s['name']:<8} type={s['type']} off=0x{s['offset']:06X} "
+                   f"size={s['size']} crc={s['crc']:08X} {'OK' if s['crc_ok'] else 'BAD'}")
+    fpga = info["sections"][0]["data"]
+    sync = fpga.find(bytes.fromhex("CC55AA33"))
+    out.append(f"fpga    : sync word {'at 0x%X' % sync if sync >= 0 else 'not found'}")
+    mcu = info["sections"][1]["data"]
+    sp, rst = struct.unpack_from("<2I", mcu, 0)
+    out.append(f"mcu     : 0x{MCU_BASE:08X}..0x{MCU_BASE + len(mcu):08X} "
+               f"SP=0x{sp:08X} reset=0x{rst:08X}")
+    return "\n".join(out)
+
+
+def main(argv):
+    if len(argv) == 3 and argv[1] == "info":
+        print(describe(parse(open(argv[2], "rb").read())[1]))
+    elif len(argv) == 4 and argv[1] == "unpack":
+        d, info = parse(open(argv[2], "rb").read())
+        os.makedirs(argv[3], exist_ok=True)
+        with open(os.path.join(argv[3], "header.bin"), "wb") as f:
+            f.write(d[:HDR_SIZE])
+        for s in info["sections"]:
+            with open(os.path.join(argv[3], s["name"]), "wb") as f:
+                f.write(s["data"])
+        print(describe(info))
+    else:
+        print(__doc__)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
