@@ -224,8 +224,8 @@ static void usb_start(void) {
     loader_mgr_register();  // :SYSTem:LOADer:UPDate|SLOTs?, :DEBug:LOADer:CUT
 #ifdef USB_COMPOSITE  // the drive and the serial port: usb_comp.c, docs/internals.md "Composite USB"
     usb_info_init(model.name, VERSION);
-    _Static_assert(FLASH_END + 12288U == 0x08080000U, "CAL.BIN is the per-unit pages up to the end of flash");
-    struct usbfs_cfg drive = {.cal = (const uint8_t *)FLASH_END, .info = usb_info_text, .settings = settings_text,
+    _Static_assert(CALBIN_SIZE == 12288U && CALBIN_BASE >= OWON_PAGES_BASE, "CAL.BIN (VFAT_CAL_SIZE): Owon's pages, read only");
+    struct usbfs_cfg drive = {.cal = (const uint8_t *)CALBIN_BASE, .info = usb_info_text, .settings = settings_text,
                               .refresh = usb_info_refresh, .volume_id = 2166136261U};
     for (const char *c = usb_serial(); *c; c++) drive.volume_id = (drive.volume_id ^ (uint8_t)*c) * 16777619U;  // FNV-1a of the serial
     usb_composite_files(&drive);

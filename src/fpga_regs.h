@@ -12,7 +12,11 @@ enum {
     FPGA_BUZZER = 0xAB,
     FPGA_BACKLIGHT = 0xAD,  // duty, at most 1000
     FPGA_PALETTE = 0xC0,    // 0xC0 + n: RGB565 colour of pixel value n + 3 (0xCD: FPGA layer only)
+#ifdef BOARD_HDS242S_V12
+    FPGA_PANEL = 0xFD,      // the V12 FPGA image moved the panel bridge (index table entry 0xC6)
+#else
     FPGA_PANEL = 0xFC,      // serial bridge to the LCD panel's driver (likely): (register << 8) | value
+#endif
 };
 
 #endif

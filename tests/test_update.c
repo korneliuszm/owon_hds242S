@@ -474,13 +474,19 @@ static void send_image(const uint8_t *img, size_t n) {  // the acknowledged one-
     }
 }
 
+#ifdef BOARD_HDS242S_V12
+#define LAYOUT_REPLY "0800D800,401408,3,"  // the V12 board: the image after stage 0 at 0x0800D000, up to slot A
+#else
+#define LAYOUT_REPLY "0800D000,391168,3,"  // V3: the image at 0x0800D000, up to slot A
+#endif
+
 static void test_layout_and_rehearsal(void) {
-    CHECK(replies(":LOADer:LAYout?", "0800D000,391168,3,0"));  // V3: the image at 0x0800D000, up to slot A
+    CHECK(replies(":LOADer:LAYout?", LAYOUT_REPLY "0"));
     static uint8_t before[sizeof mem];
     size_t n = 60001;
     uint8_t *img = make_image(n);
     update_set_dry_run(true);
-    CHECK(update_dry_run() && replies(":LOADer:LAYout?", "0800D000,391168,3,1"));
+    CHECK(update_dry_run() && replies(":LOADer:LAYout?", LAYOUT_REPLY "1"));
     // a good image: counted and checked as real, nothing erased or programmed, the commit page as it was
     memset(mem, 0xFF, sizeof mem);
     memcpy(before, mem, sizeof mem);
@@ -529,7 +535,7 @@ static void test_layout_and_rehearsal(void) {
     while (scpi_error_pop()) {
     }
     update_set_dry_run(false);
-    CHECK(replies(":LOADer:LAYout?", "0800D000,391168,3,0"));
+    CHECK(replies(":LOADer:LAYout?", LAYOUT_REPLY "0"));
     // and out of the rehearsal an update writes as before
     begin(img, n);
     send_image(img, n);

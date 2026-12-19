@@ -14,12 +14,16 @@
                           layout-v2-migration).
   hold-power:             with the power key held, halt the MCU and drive PA1 (power hold) high.
 
+FREEHDS_BOARD=HDS242S_V12 selects the newer HDS242S board: app range 0x0800D000-0x0807FFFF (flash bank 0), the
+record at 0x080FD000, restore-app refused (stock V12 reaches into bank 1).
+
 Refuses any page outside 0x0800C800-0x0807CFFF: the Owon bootloader and the per-unit pages
 (0x0807D000-0x0807FFFF) are never written (docs/install-recovery.md). Layout V3 (src/layout.h): write-app takes
 only a V3 install.bin; the V1 constants (V1_*) stay only so an install.bin of the first layout is refused by name.
 """
 import argparse
 import hashlib
+import os
 import struct
 import subprocess
 import sys
@@ -36,6 +40,17 @@ STAGE0_BASE = 0x0800C800
 STAGE0_SIZE = 0x800
 SLOT_SIZE = 0x8000
 COMMIT_PAGE = 0x0807C800
+REC_MODEL = 0x0807D83C
+FLASH_SIZE = 0x80000
+BOARD = os.environ.get("FREEHDS_BOARD", "HDS25S")
+if BOARD == "HDS242S_V12":  # the newer HDS242S board (src/layout.h): its bootloader jumps to 0x0800D000, ours ends
+    APP_START, APP_END = 0x0800D000, 0x08080000  # with flash bank 0; Owon's pages from 0x080FC000 are never written
+    STAGE0_BASE = 0x0800D000
+    COMMIT_PAGE = 0x0807F800
+    REC_MODEL = 0x080FD03C
+    FLASH_SIZE = 0x100000
+elif BOARD != "HDS25S":
+    raise SystemExit(f"FREEHDS_BOARD={BOARD}: HDS25S or HDS242S_V12")
 SLOT_B_BASE = COMMIT_PAGE - SLOT_SIZE
 SLOT_A_BASE = SLOT_B_BASE - SLOT_SIZE
 SLOT_IMAGE_MAX = SLOT_SIZE - 0x800
@@ -61,7 +76,6 @@ V1_APP_MAX = V1_SETTINGS_BASE - V1_APP_BASE
 # slot B, so write-app and selftest's page below erase them: a unit that never ran C1 starts at defaults
 # The boards FreeHDS runs on, by the model string in the unit's record (the same rule as src/model.c; repeated in
 # flasher/src/swd/gd32.ts, tools/check_layout.py compares them)
-REC_MODEL = 0x0807D83C
 MODEL_RE = "^HDS2(-25-2|-25|42|52|72)S?_1$"
 PAGE = 0x800
 CHUNK = 0x8000  # programmed per algorithm run; the watchdog is fed between chunks (19 s timeout)
@@ -171,7 +185,11 @@ def openocd(interface: str, script: str) -> subprocess.CompletedProcess:
 
 def restore_app(args) -> int:
     full = Path(args.image).read_bytes()
-    if len(full) != 0x80000:
+    if BOARD == "HDS242S_V12":  # stock V12 reaches past bank 0, which this tool never writes
+        print("refused on the HDS242S V12 board: restore stock with the rebuilt Scope.upp (hds242s/docs/) or a full "
+              "J-Link loadbin of the 1 MB dump")
+        return 2
+    if len(full) != FLASH_SIZE:
         print(f"refused: {args.image} is {len(full)} bytes, expected a full 512 KB dump")
         return 2
     app = full[APP_START - FLASH:APP_END - FLASH]

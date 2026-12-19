@@ -1,5 +1,5 @@
 /* Stage 0: the page Owon's bootloader jumps to (src/layout.h STAGE0_BASE, one page). Preprocessed with layout.h.
-   0x08000000-0x0800C7FF bootloader and 0x0807D000-0x0807FFFF per-unit pages are never ours. */
+   Owon's bootloader below STAGE0_BASE and the per-unit pages from OWON_PAGES_BASE are never ours. */
 #include "layout.h"
 MEMORY
 {

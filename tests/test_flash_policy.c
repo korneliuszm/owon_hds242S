@@ -1,11 +1,10 @@
 // flash_policy.c: every address of the part against each image's rule (layout V3). Never written, by anyone: Owon's
-// bootloader, the per-unit pages from FLASH_END; the loader writes the main image and the commit record and never a
+// bootloader, the per-unit pages from OWON_PAGES_BASE (layout.h FLASH_TOP is the end of the part); the loader writes the main image and the commit record and never a
 // slot; the main image only the one slot it has armed; stage 0 by no image (only over SWD).
 #include "flash_policy.h"
 #include "slot_fixtures.h"
 
 #define BOOT_START 0x08000000U
-#define FLASH_TOP 0x08080000U
 
 static bool in(uint32_t a, uint32_t lo, uint32_t hi) { return a >= lo && a < hi; }
 
@@ -38,7 +37,9 @@ int main(void) {
     CHECK(flash_policy_app(SLOT_A_BASE, 2, 0) && !flash_policy_app(SLOT_A_BASE, 2, 1));
     CHECK(flash_policy_app(SLOT_B_BASE, 2, 1) && !flash_policy_app(SLOT_B_BASE, 2, 0));
     CHECK(!flash_policy_app(SLOT_A_BASE, 2, 2) && !flash_policy_app(SLOT_A_BASE, 2, -2));
-    CHECK(!flash_policy_app(0x0807D000U, 2, 0) && !flash_policy_app(0x0807F800U, 2, 1));
+    CHECK(!flash_policy_app(OWON_PAGES_BASE, 2, 0) && !flash_policy_app(OWON_REC_ADDR, 2, 1));
+    CHECK(!flash_policy_loader(OWON_PAGES_BASE, 2) && !flash_policy_loader(FLASH_TOP - 2U, 2));
+    CHECK(!flash_policy_app(0x0807D000U, 2, 0) && !flash_policy_loader(0x080FD000U, 2));
     printf("%s\n", fails ? "flash_policy: FAILED" : "flash_policy: OK");
     return fails != 0;
 }

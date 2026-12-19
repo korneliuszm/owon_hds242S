@@ -17,7 +17,7 @@
 #include "textwin.h"
 
 struct usbfs_cfg {
-    const uint8_t *cal;                // VFAT_CAL_SIZE bytes: 0x0807D000, read only
+    const uint8_t *cal;                // VFAT_CAL_SIZE bytes from CALBIN_BASE, read only
     void (*info)(struct tw *w);        // INFO.TXT's text
     void (*settings)(struct tw *w);    // SETTINGS.TXT's text
     void (*refresh)(void);             // at each new snapshot (may be NULL)

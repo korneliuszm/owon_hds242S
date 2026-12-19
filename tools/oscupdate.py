@@ -28,6 +28,7 @@ its CRC-32, so a damaged, lost or repeated line is simply sent again from that c
 """
 import argparse
 import base64
+import os
 import sys
 import time
 import zlib
@@ -43,6 +44,10 @@ import hds25s  # noqa: E402
 STAGE0_BASE = 0x0800C800
 STAGE0_SIZE = 0x800
 COMMIT_PAGE = 0x0807C800
+BOARD = os.environ.get("FREEHDS_BOARD", "HDS25S")
+if BOARD == "HDS242S_V12":  # the newer HDS242S board (src/layout.h): stage 0 where its bootloader jumps
+    STAGE0_BASE = 0x0800D000
+    COMMIT_PAGE = 0x0807F800
 SLOT_SIZE = 0x8000
 SLOT_B_BASE = COMMIT_PAGE - SLOT_SIZE
 SLOT_A_BASE = SLOT_B_BASE - SLOT_SIZE

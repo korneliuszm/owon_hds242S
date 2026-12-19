@@ -117,11 +117,17 @@ class Emu:
         self.log, self.uart_tx, self.frame, self.nframes = [], bytearray(), [], 0
         self.fpga = Fpga()
         self.gpio_out = {}
+        self.special = {}  # PRIMASK, BASEPRI, CONTROL... for the M-profile msr/mrs above
         self.rx_byte = None
         self.key_code = 0x3FF
         self.stop_reason = None
         self.adc = 0xD00  # battery: 0xC00 shows "Low Battery"
-        img = (FW / "hds242s_v12.1_mcu_flash.bin").read_bytes()
+        img = Path(os.environ["HDS_IMAGE"]).read_bytes() if os.environ.get("HDS_IMAGE") else \
+            (FW / "hds242s_v12.1_mcu_flash.bin").read_bytes()
+        if os.environ.get("HDS_IMAGE"):  # another program at APP (FreeHDS): its own SysTick and USART0 handlers
+            global SYSTICK, USART0_IRQ
+            SYSTICK = struct.unpack_from("<I", img, APP - FLASH + 15 * 4)[0] & ~1
+            USART0_IRQ = struct.unpack_from("<I", img, APP - FLASH + (16 + 37) * 4)[0] & ~1
         df = FW / "dataflash.bin"
         self.spi0 = SpiFlash(df.read_bytes() if df.exists() else b"\xFF" * 0x800000, (0xC8, 0x40, 0x17))
         ff = FW / "hds242s_v12.1_fpga_flash.bin"
@@ -282,9 +288,45 @@ class Emu:
         saved = self.next_tick, self.until
         self.next_tick, self.until = 1 << 62, MAGIC
         self.want = None
-        uc.emu_start(handler | 1, MAGIC)
+        start = handler | 1
+        while True:
+            try:
+                uc.emu_start(start, MAGIC)
+                break
+            except UcError:
+                pc = uc.reg_read(UC_ARM_REG_PC)
+                if not self.m_profile_insn(pc):
+                    raise
+                start = (pc + 4) | 1
         self.next_tick, self.until = saved
         uc.context_restore(ctx)
+
+    def m_profile_insn(self, pc):
+        """Do an M-profile msr/mrs of a special register at pc (not in Unicorn's A core): MSP is SP, PRIMASK,
+        BASEPRI, CONTROL... are kept in self.special. True if it was one."""
+        uc = self.uc
+        hw1, hw2 = struct.unpack("<HH", uc.mem_read(pc, 4))
+        if (hw1 & 0xFFF0) == 0xF380 and (hw2 & 0xFF00) == 0x8800:  # msr <sysm>, rn
+            v = uc.reg_read(UC_ARM_REG_R0 + (hw1 & 0xF))
+            if hw2 & 0xFF == 0x08:
+                uc.reg_write(UC_ARM_REG_SP, v)
+            else:
+                self.special[hw2 & 0xFF] = v
+            return True
+        if hw1 == 0xF3EF and (hw2 & 0xF000) == 0x8000:  # mrs rd, <sysm>
+            sysm, rd = hw2 & 0xFF, (hw2 >> 8) & 0xF
+            uc.reg_write(UC_ARM_REG_R0 + rd, uc.reg_read(UC_ARM_REG_SP) if sysm == 0x08 else self.special.get(sysm, 0))
+            return True
+        return False
+
+    def vector(self, n, stock):
+        """The handler for exception n: stock's address, or with HDS_IMAGE from the table VTOR points at."""
+        if not os.environ.get("HDS_IMAGE"):
+            return stock
+        if n == 15 and (struct.unpack("<I", self.uc.mem_read(0xE000E010, 4))[0] & 3) != 3:
+            return None  # SysTick not counting with its interrupt on yet
+        vtor = struct.unpack("<I", self.uc.mem_read(0xE000ED08, 4))[0] or APP
+        return struct.unpack("<I", self.uc.mem_read(vtor + 4 * n, 4))[0] & ~1
 
     def run(self, max_ticks, until=None, idle_ticks=None):
         """Run until `until` is reached, max_ticks pass, or no FPGA/UART activity for idle_ticks."""
@@ -298,7 +340,12 @@ class Emu:
             try:
                 uc.emu_start(self.pc | 1, 0xFFFFFFFE)
             except UcError as e:
-                self.stop_reason = self.stop_reason or "%s at pc %08X" % (e, uc.reg_read(UC_ARM_REG_PC))
+                pc = uc.reg_read(UC_ARM_REG_PC)
+                hw1, hw2 = struct.unpack("<HH", uc.mem_read(pc, 4))
+                if self.m_profile_insn(pc):
+                    self.pc = pc + 4
+                    continue
+                self.stop_reason = self.stop_reason or "%s at pc %08X" % (e, pc)
                 break
             self.pc = uc.reg_read(UC_ARM_REG_PC)
             if self.want == "until":
@@ -306,7 +353,9 @@ class Emu:
             if self.want == "tick":
                 self.ticks += 1
                 self.next_tick = self.blocks + self.tick_blocks
-                self.call_irq(SYSTICK)
+                h = self.vector(15, SYSTICK)
+                if h is not None:
+                    self.call_irq(h)
                 if self.key_code is not None and self.force_key:
                     uc.mem_write(KEY_RESULT, struct.pack("<H", self.key_code))
                 if len(self.log) != last_len:
@@ -328,7 +377,7 @@ class Emu:
         """Feed one SCPI line through the USART0 receive interrupt, then let the main loop run."""
         for ch in text.encode() + b"\n":
             self.rx_byte = ch
-            self.call_irq(USART0_IRQ)
+            self.call_irq(self.vector(16 + 37, USART0_IRQ))
         return self.settle(settle)
 
     def key(self, number, settle=30):

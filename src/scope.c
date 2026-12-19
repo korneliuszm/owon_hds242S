@@ -459,9 +459,9 @@ void scope_init(void) {
     cal.d0 = cal.ok ? CAL_REC[REC_D0] : FB_D0;
     info.fallbacks = (cal.tdelay_ok ? 0U : SCOPE_FB_SHIFT) | (cal.ok ? 0U : SCOPE_FB_RECORD);
     if (bad) {
-        log_printf("cal record 0x0807D800: check %X, FALLBACK to stock's values on this unit for those parts", bad);
+        log_printf("cal record 0x%08lX: check %X, FALLBACK to stock's values on this unit for those parts", (unsigned long)REC_BASE, bad);
     } else {
-        log_printf("cal record 0x0807D800 plausible: values from it");
+        log_printf("cal record 0x%08lX plausible: values from it", (unsigned long)REC_BASE);
     }
     struct acq a;
     acq_of(TB_BOOT, 0, &a);

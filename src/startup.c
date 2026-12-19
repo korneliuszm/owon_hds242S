@@ -1,4 +1,4 @@
-// Reset and vector table, shared by the loader at 0x0800C800 (Owon's bootloader jumps there) and the main image.
+// Reset and vector table, shared by stage 0 at STAGE0_BASE (Owon's bootloader jumps there), the loaders and the main image.
 #include <stdint.h>
 #include "gd32f303.h"
 

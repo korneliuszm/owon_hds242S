@@ -8,6 +8,7 @@ bridge/main/link_baud.h must be the same, one both clocks make within 0.3 %.
     tools/check_layout.py
 """
 import ast
+import os
 import re
 import sys
 from pathlib import Path
@@ -20,7 +21,15 @@ ROOT = Path(__file__).resolve().parent.parent
 def assignments(path: Path) -> dict:
     """Module-level NAME = value (and tuple) assignments of upper-case names, evaluated in order."""
     ns: dict = {}
-    for node in ast.parse(path.read_text()).body:
+    board = os.environ.get("FREEHDS_BOARD", "HDS25S")
+    body = list(ast.parse(path.read_text()).body)
+    while body:
+        node = body.pop(0)
+        if isinstance(node, ast.If):  # `if BOARD == "...":` branches (mcuflash.py): the board's own
+            src = ast.unparse(node.test)
+            if "BOARD ==" in src:
+                body[:0] = node.body if f"'{board}'" in src or f'"{board}"' in src else node.orelse
+            continue
         if not isinstance(node, ast.Assign):
             continue
         try:
@@ -67,6 +76,9 @@ def main() -> int:
             bad += 1
     # The browser flasher's USB updater and SWD installer (TypeScript): `export const NAME = <number>;`
     for ts, least in (("flasher/src/fw/update.ts", 5), ("flasher/src/swd/gd32.ts", 20)):
+        if os.environ.get("FREEHDS_BOARD", "HDS25S") != "HDS25S":  # the flasher serves the HDS25S layout only; on
+            print(f"{ts}: not ported to this board (it refuses the unit: no model at its record address)")
+            continue  # another board its record read finds no model, so it refuses the unit
         theirs = {m[1]: int(m[2], 0) for m in re.finditer(r"^export const ([A-Z0-9_]+) = (0x[0-9a-fA-F]+|\d+);",
                                                           (ROOT / ts).read_text(), re.M)}
         shared = sorted(set(theirs) & set(layout))

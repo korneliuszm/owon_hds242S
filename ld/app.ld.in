@@ -1,6 +1,6 @@
 /* Main image for the HDS25S GD32F303VE, started by our loader (src/layout.h: APP_LINK_BASE up to the loader slot
-   A). 0x08000000-0x0800C7FF bootloader and
-   0x0807D000-0x0807FFFF per-unit pages are never ours. Preprocessed with layout.h. */
+   A). Owon's bootloader below STAGE0_BASE and
+   the per-unit pages from OWON_PAGES_BASE are never ours. Preprocessed with layout.h. */
 #include "layout.h"
 /* Cold code (rare or on user action: self calibration, loader updater, thermocouples, meter, generator, menu and power
    SCPI, Auto Setup, settings; single SLOW functions) comes after every constant, the least rare first, and may run past the fast flash. Code on a data path stays hot:

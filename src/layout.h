@@ -14,11 +14,29 @@
 #define RAM_BASE UL(0x20000000)
 #define MAILBOX_ADDR UL(0x2000FFF0)  // 16 bytes above every stack, kept across a jump
 
+// The board (cmake -DFREEHDS_BOARD=...): HDS25S and the V8 HDS200 boards by default, or BOARD_HDS242S_V12, the newer
+// HDS242S board (GD32F303VGT6, 1 MB, stock V11/V12: hds242s/docs/port-v12-differences.md). Its bootloader jumps to
+// 0x0800D000 and its per-unit pages sit at the top of the 1 MB. Everything of ours stays in flash bank 0 (the first
+// 512 KB), the only bank flash.c drives. tools/oslayout.py reads the branch FREEHDS_BOARD names.
+#ifdef BOARD_HDS242S_V12
+#define STAGE0_BASE UL(0x0800D000)      // where the V12 bootloader jumps
+#define COMMIT_PAGE UL(0x0807F800)      // the last page of bank 0
+#define OWON_PAGES_BASE UL(0x080FC000)  // Owon's upgrade flag page, then the unit record and calibration: never ours
+#define OWON_REC_ADDR UL(0x080FD000)    // the unit record (model at +0x3C)
+#define FLASH_TOP UL(0x08100000)
+#else
+#define STAGE0_BASE UL(0x0800C800)      // stage 0: changed only over SWD (one page)
+#define COMMIT_PAGE UL(0x0807C800)      // commit record, written last by an update (the same page since V1)
+#define OWON_PAGES_BASE UL(0x0807D000)  // Owon's per-unit pages (upgrade flag, record, calibration): never ours
+#define OWON_REC_ADDR UL(0x0807D800)
+#define FLASH_TOP UL(0x08080000)
+#endif
+#define CALBIN_SIZE UL(12288)           // CAL.BIN on the drive: the last 12 KB of flash, read only
+#define CALBIN_BASE (FLASH_TOP - CALBIN_SIZE)
+
 // Layout V3 (docs/plan-layout-v3.md): stage 0, then the main image in the zero-wait flash, then the two loader slots
 // below the commit page. Owon's bootloader jumps to STAGE0_BASE; page-aligned, in this order:
-#define STAGE0_BASE UL(0x0800C800)  // stage 0: changed only over SWD (one page)
 #define STAGE0_SIZE FLASH_PAGE
-#define COMMIT_PAGE UL(0x0807C800)  // commit record, written last by an update (the same page since V1)
 #define SLOT_SIZE UL(0x8000)        // a loader slot (32 KB, 48 KB in V2): image pages, then the header page
 #define SLOT_B_BASE (COMMIT_PAGE - SLOT_SIZE)
 #define SLOT_A_BASE (SLOT_B_BASE - SLOT_SIZE)
@@ -27,7 +45,7 @@
 #define SLOT_IMAGE_MAX (SLOT_SIZE - FLASH_PAGE)  // the header page is the slot's last
 #define SLOT_HEADER_OFF SLOT_IMAGE_MAX
 #define LOADER_TAG_OFF UL(0x100)    // a loader image's tag sits here, after its vector table (ld/loader.ld)
-#define FLASH_END (COMMIT_PAGE + FLASH_PAGE)  // Owon's per-unit pages follow: never ours
+#define FLASH_END (COMMIT_PAGE + FLASH_PAGE)  // the end of ours (on the V8 boards Owon's per-unit pages follow)
 // GD32F30x: only the first 256 KB of flash run without wait states, reads beyond cost a long delay (manual 2.1)
 #define FLASH_ZERO_WAIT_END UL(0x08040000)
 
@@ -50,6 +68,7 @@
 #endif
 
 _Static_assert(STAGE0_BASE % FLASH_PAGE == 0 && SLOT_SIZE % FLASH_PAGE == 0 && APP_BASE % FLASH_PAGE == 0, "pages");
+_Static_assert(FLASH_END <= OWON_PAGES_BASE && FLASH_END <= UL(0x08080000), "ours: bank 0, below Owon's pages");
 
 // 16 bytes above both stacks, kept across a jump: [0] MAILBOX_LOADER or _UART, [1] its complement
 #define MAILBOX ((volatile uint32_t *)MAILBOX_ADDR)

@@ -13,6 +13,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 import mkinstall  # noqa: E402
 import oslayout as L  # noqa: E402
+V12 = L.board_defines() == {"BOARD_HDS242S_V12"}
 
 
 def loader(slot: int, version: int = 4, size: int = 3000) -> bytes:
@@ -58,7 +59,9 @@ class Layout(unittest.TestCase):
         self.assertEqual(at(L.APP_BASE, 9000), app())
         self.assertEqual(at(L.COMMIT_PAGE, 16), L.commit_record(app()))
         self.assertEqual(at(L.SLOT_A_BASE - 8, 8), b"\xff" * 8)
-        self.assertEqual(len(out), 458768)  # as in layout V1: the same bytes from stage 0 to the commit record
+        self.assertEqual(len(out), L.COMMIT_PAGE + 16 - L.STAGE0_BASE)  # stage 0 to the commit record
+        if not V12:
+            self.assertEqual(len(out), 458768)  # as in layout V1: the same bytes from stage 0 to the commit record
 
     def test_header_format(self):
         h = struct.unpack("<5I", L.slot_header(7, b"abc"))
@@ -67,16 +70,22 @@ class Layout(unittest.TestCase):
         self.assertEqual(h[4], ~(h[0] ^ h[1] ^ h[2] ^ h[3]) & 0xFFFFFFFF)
 
     def test_geometry(self):
-        self.assertEqual(L.STAGE0_BASE, 0x0800C800)  # where Owon's bootloader jumps
+        if V12:  # the newer HDS242S board: its bootloader jumps to 0x0800D000, ours stays in bank 0
+            self.assertEqual(L.STAGE0_BASE, 0x0800D000)
+            self.assertEqual(L.APP_MAX, 0x62000)
+            self.assertEqual(L.SLOT_BASES, (0x0806F800, 0x08077800))
+        else:
+            self.assertEqual(L.STAGE0_BASE, 0x0800C800)  # where Owon's bootloader jumps
+            self.assertEqual(L.APP_MAX, 0x5F800)
+            self.assertEqual(L.SLOT_BASES, (0x0806C800, 0x08074800))
         self.assertEqual(L.APP_BASE, L.STAGE0_BASE + L.STAGE0_SIZE)  # the main image right after stage 0 (V2 on)
-        self.assertEqual(L.APP_MAX, 0x5F800)
-        self.assertEqual(L.SLOT_BASES, (0x0806C800, 0x08074800))
         self.assertEqual(L.SLOT_SIZE, 0x8000)  # V3: 32 KB slots (48 KB in V2)
         self.assertEqual(L.SLOT_BASES[0], L.APP_BASE + L.APP_MAX)
         self.assertEqual(L.SLOT_BASES[1], L.SLOT_BASES[0] + L.SLOT_SIZE)
         self.assertEqual(L.SLOT_BASES[1] + L.SLOT_SIZE, L.COMMIT_PAGE)  # slot B ends at the commit page
         self.assertEqual(L.SLOT_HEADER_OFF + L.FLASH_PAGE, L.SLOT_SIZE)
-        self.assertEqual(L.FLASH_END, 0x0807D000)  # the per-unit pages follow
+        self.assertEqual(L.FLASH_END, 0x08080000 if V12 else 0x0807D000)  # bank 0 ends / the per-unit pages follow
+        self.assertLessEqual(L.FLASH_END, L.OWON_PAGES_BASE)
         for a in (L.STAGE0_BASE, *L.SLOT_BASES, L.APP_BASE, L.COMMIT_PAGE):
             self.assertEqual(a % L.FLASH_PAGE, 0)
         self.assertFalse(hasattr(L, "SETTINGS_BASE"))  # the settings pages are gone from V2

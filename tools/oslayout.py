@@ -2,6 +2,7 @@
 
     import oslayout as L;  L.APP_BASE, L.slot_header(version, image), L.vectors_ok(img, base) ...
 """
+import os
 import re
 import struct
 import zlib
@@ -10,11 +11,45 @@ from pathlib import Path
 LAYOUT_H = Path(__file__).resolve().parent.parent / "src" / "layout.h"
 
 
-def parse(path: Path = LAYOUT_H) -> dict:
-    """Every object-like #define that evaluates to an integer, with UL(x) as x and earlier names substituted. Where a
-    name is defined twice (under #ifdef) the first definition counts."""
+BOARDS = {"HDS25S": (), "HDS242S_V12": ("BOARD_HDS242S_V12",)}
+
+
+def board_defines(board: str | None = None) -> set:
+    """The macros of a board (FREEHDS_BOARD, as CMake passes it; default HDS25S)."""
+    board = board or os.environ.get("FREEHDS_BOARD") or "HDS25S"
+    if board not in BOARDS:
+        raise SystemExit(f"FREEHDS_BOARD={board}: one of {', '.join(BOARDS)}")
+    return set(BOARDS[board])
+
+
+def _active_lines(text: str, defined: set) -> list:
+    """The lines a C preprocessor keeps for #ifdef/#ifndef/#else/#endif on the board's macros; any other #if counts as
+    taken, as before (the header's other conditionals guard C-only parts)."""
+    out, stack = [], []
+    for line in text.splitlines():
+        m = re.match(r"\s*#\s*(ifdef|ifndef|if|else|endif)\b\s*(\w*)", line)
+        if m:
+            kind, name = m.groups()
+            if kind in ("ifdef", "ifndef") and name.startswith("BOARD_"):
+                stack.append((name in defined) == (kind == "ifdef"))
+            elif kind in ("ifdef", "ifndef", "if"):
+                stack.append(True)
+            elif kind == "else":
+                stack[-1] = not stack[-1] if stack else True
+            elif stack:
+                stack.pop()
+            continue
+        if all(stack):
+            out.append(line)
+    return out
+
+
+def parse(path: Path = LAYOUT_H, board: str | None = None) -> dict:
+    """Every object-like #define that evaluates to an integer, with UL(x) as x and earlier names substituted, in the
+    board's #ifdef BOARD_* branches. Where a name is still defined twice the first definition counts."""
     defs = {}
-    for m in re.finditer(r"^#define[ \t]+(\w+)[ \t]+(.+?)[ \t]*(?://.*)?$", path.read_text(), re.M):
+    text = "\n".join(_active_lines(path.read_text(), board_defines(board)))
+    for m in re.finditer(r"^#define[ \t]+(\w+)[ \t]+(.+?)[ \t]*(?://.*)?$", text, re.M):
         defs.setdefault(m.group(1), m.group(2))
     values: dict = {}
     for _ in range(len(defs)):  # repeat until the dependencies resolve

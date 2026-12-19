@@ -59,11 +59,23 @@ option(METER_NOTES "Show the meter's SETTLING, FAILED and MISMATCH notes (off: n
 option(BATTERY_PB0 "Build with PB0 read as the charger input" ON)
 # SPI0 (data flash) clock divider: 4 = 30 MHz (default), 8 = 15 MHz, the fallback (src/spi_hw.h)
 set(DATAFLASH_SCK_DIV 4 CACHE STRING "SPI0 prescaler of the data flash: 4 (30 MHz) or 8 (15 MHz)")
+# The board: HDS25S (and the V8 HDS200 boards), or HDS242S_V12, the newer 1 MB board (src/layout.h, hds242s/docs/)
+set(FREEHDS_BOARD HDS25S CACHE STRING "Board: HDS25S or HDS242S_V12")
+set_property(CACHE FREEHDS_BOARD PROPERTY STRINGS HDS25S HDS242S_V12)
+if(FREEHDS_BOARD STREQUAL "HDS242S_V12")
+  set(BOARD_DEFS -DBOARD_HDS242S_V12)
+  add_compile_definitions(BOARD_HDS242S_V12)
+elseif(NOT FREEHDS_BOARD STREQUAL "HDS25S")
+  message(FATAL_ERROR "FREEHDS_BOARD=${FREEHDS_BOARD}: HDS25S or HDS242S_V12")
+endif()
+# The Python tools read layout.h's branch for this board
+set(BOARD_ENV ${CMAKE_COMMAND} -E env FREEHDS_BOARD=${FREEHDS_BOARD})
+
 # Linker scripts are preprocessed with src/layout.h, the one place the flash addresses live
 function(preprocess_ld in out)
   cmake_parse_arguments(P "" "" "DEFS" ${ARGN})
   add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/${out}
-    COMMAND ${CMAKE_C_COMPILER} -E -P -x c -DLINKER_SCRIPT ${P_DEFS} -I${CMAKE_SOURCE_DIR}/src
+    COMMAND ${CMAKE_C_COMPILER} -E -P -x c -DLINKER_SCRIPT ${BOARD_DEFS} ${P_DEFS} -I${CMAKE_SOURCE_DIR}/src
       ${CMAKE_SOURCE_DIR}/ld/${in} -o ${CMAKE_BINARY_DIR}/${out}
     DEPENDS ${CMAKE_SOURCE_DIR}/ld/${in} ${CMAKE_SOURCE_DIR}/src/layout.h VERBATIM)
   add_custom_target(${out}_target DEPENDS ${CMAKE_BINARY_DIR}/${out})
@@ -119,7 +131,7 @@ add_loader(loader_b 1)
 
 # The main image carries both links, to write the slot stage 0 is not using (src/loader_mgr.c)
 add_custom_command(OUTPUT loader_blobs.c
-  COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/mkslots.py loader_a.bin loader_b.bin loader_blobs.c
+  COMMAND ${BOARD_ENV} ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/mkslots.py loader_a.bin loader_b.bin loader_blobs.c
   DEPENDS loader_a loader_b ${CMAKE_SOURCE_DIR}/tools/mkslots.py ${CMAKE_SOURCE_DIR}/tools/oslayout.py)
 add_custom_target(loader_blobs DEPENDS ${CMAKE_BINARY_DIR}/loader_blobs.c)
 set_source_files_properties(${CMAKE_BINARY_DIR}/loader_blobs.c PROPERTIES GENERATED TRUE)
@@ -175,7 +187,7 @@ set_source_files_properties(src/fastmem.c PROPERTIES COMPILE_OPTIONS "-ffreestan
 add_app(app COMPOSITE)
 
 add_custom_command(OUTPUT install.bin
-  COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/mkinstall.py stage0.bin loader_a.bin loader_b.bin app.bin
+  COMMAND ${BOARD_ENV} ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/mkinstall.py stage0.bin loader_a.bin loader_b.bin app.bin
     install.bin
   DEPENDS stage0 loader_a loader_b app ${CMAKE_SOURCE_DIR}/tools/mkinstall.py ${CMAKE_SOURCE_DIR}/tools/oslayout.py)
 add_custom_target(install_image ALL DEPENDS install.bin)

@@ -33,7 +33,7 @@ enum {
 #define VFAT_INFO_SIZE 1024U
 #define VFAT_SETTINGS_SIZE 1024U
 #define VFAT_LOG_SIZE 2048U
-#define VFAT_CAL_SIZE 12288U  // 0x0807D000-0x0807FFFF
+#define VFAT_CAL_SIZE 12288U  // CALBIN_BASE-FLASH_TOP (layout.h)
 
 // The files of one mount. The four fixed ones always exist; meter log i when mseq[i] is not 0 and it has a size
 // (METER<mseq mod 1000>.CSV); shot i when seq[i] is not 0 (SHOT<seq mod 10000>.PNG, maybe empty), and its

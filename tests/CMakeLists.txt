@@ -7,6 +7,13 @@ enable_testing()
 set(HOST_FLAGS -Wall -Wextra -Werror -fsanitize=address,undefined -ffp-contract=off)
 # Every target: optimised (the suite runs in less than half the time, review section 5), and a sanitizer report fails
 add_compile_options(-O2 -fno-sanitize-recover=all)
+# The board, as in the firmware build (src/layout.h): -DFREEHDS_BOARD=HDS242S_V12 tests the newer HDS242S board
+set(FREEHDS_BOARD HDS25S CACHE STRING "Board: HDS25S or HDS242S_V12")
+if(FREEHDS_BOARD STREQUAL "HDS242S_V12")
+  add_compile_definitions(BOARD_HDS242S_V12)
+elseif(NOT FREEHDS_BOARD STREQUAL "HDS25S")
+  message(FATAL_ERROR "FREEHDS_BOARD=${FREEHDS_BOARD}: HDS25S or HDS242S_V12")
+endif()
 link_libraries(m)  # every test: Linux (CI) needs libm named, macOS links it anyway
 
 add_executable(test_scpi test_scpi.c stock_fmt.c ../src/scpi.c ../src/oscfmt.c)
@@ -279,7 +286,7 @@ endforeach()
 
 # loader_mgr.c: the main image's slot update policy, on a fake flash and the real mkslots.py's blobs
 add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/fake_blobs.c ${CMAKE_CURRENT_BINARY_DIR}/fake_b.bin
-  COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/make_fake_blobs.py ${CMAKE_CURRENT_BINARY_DIR}/fake_blobs.c
+  COMMAND ${CMAKE_COMMAND} -E env FREEHDS_BOARD=${FREEHDS_BOARD} ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/make_fake_blobs.py ${CMAKE_CURRENT_BINARY_DIR}/fake_blobs.c
     ${CMAKE_CURRENT_BINARY_DIR}/fake_b.bin
   DEPENDS make_fake_blobs.py ../tools/mkslots.py ../tools/oslayout.py ../src/layout.h)
 add_custom_target(fake_blobs_gen DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/fake_blobs.c ${CMAKE_CURRENT_BINARY_DIR}/fake_b.bin)
@@ -633,3 +640,7 @@ if(TARGET ui_preview)
   list(APPEND FULL_TESTS ui_preview ui_preview_png ui_bands)
 endif()
 set_tests_properties(${FULL_TESTS} PROPERTIES LABELS full)
+
+# Every test (the Python ones read src/layout.h through tools/oslayout.py) sees the board
+get_property(ALL_TESTS DIRECTORY PROPERTY TESTS)
+set_tests_properties(${ALL_TESTS} PROPERTIES ENVIRONMENT_MODIFICATION "FREEHDS_BOARD=set:${FREEHDS_BOARD}")
