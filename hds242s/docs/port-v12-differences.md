@@ -82,3 +82,7 @@ in 7 of 7 tries after 1-14 ms (500 us/div 7-9 ms). `3B` does fall after `3A` = 1
 earlier "always 1" was SWD's slowness. FreeHDS on V12 now repeats `11` = 1 every ms while waiting for `4E`
 (`src/deepread.c` `wait_mode`). With that done over SWD, the scope's decoder read a CH341's "FreeHDS 0123" at 9600
 and 115200 baud (auto baud), no timeouts, about 48 polls a second. Slower timebases than index `0x11` are unchecked.
+
+Slow timebases: the wait for `4E` lasts about one record (5 ms/div 73 ms, 50 ms/div about 800 ms; from 100 ms/div past
+the 1 s limit). On V12 decode skips records over 350 ms with "too slow" (`src/decode_scpi.c`), and the scope screen
+leaves at least twice a capture's time free before the next (`src/scope_ui.c`).

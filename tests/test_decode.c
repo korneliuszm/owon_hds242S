@@ -123,6 +123,31 @@ static void test_uart_basic(void) {
           (res.item[1].flags & DEC_F_FRAMING) && res.item[2].value == 'B' && !res.item[2].flags);
 }
 
+// A stream sent back to back (no idle a frame long) that the record cuts at any point: decoding syncs on a real start
+// bit, so every byte shown is right and consecutive (owner's CH341, 2026-12-20: "95 95 21 11 4D" before "0123")
+static void test_uart_stream_cut(void) {
+    static const uint8_t txt[] = "FreeHDS 0123\r\n";
+    static int8_t big[2 * N];
+    const unsigned len = sizeof txt - 1;
+    const float spb = 10.4f;  // 9600 baud at 100 kS/s
+    int bad = 0;
+    for (unsigned cut = 0; cut < 200; cut += 7) {
+        struct synth y;
+        synth_init(&y, big, 2 * N, -40, 40, 0, 0);
+        for (unsigned i = 0; i < 2 * N / 80; i++) synth_uart(&y, spb, txt[i % len], 8, 0, 1);
+        memcpy(raw, big + 300 + cut, N);
+        struct dig d = to_dig(raw, bits, false);
+        uart_decode(&d, spb, &F8N1, &res);
+        bool ok = false;
+        for (unsigned k = 0; k < len && !ok; k++) {  // the first byte shown may be any of the text's
+            ok = res.n > 50;
+            for (unsigned i = 0; ok && i < res.n; i++) ok = !res.item[i].flags && res.item[i].value == txt[(k + i) % len];
+        }
+        bad += !ok;
+    }
+    CHECK(bad == 0);
+}
+
 // Smallest samples per bit (in 0.5 steps) that decodes every frame, set baud or detected
 static float min_spb(float edge_frac, int noise, bool detect) {
     for (float spb = 2.0f; spb <= 16.0f; spb += 0.5f) {
@@ -804,6 +829,7 @@ static void test_visible(void) {
 int main(void) {
     test_levels();
     test_uart_basic();
+    test_uart_stream_cut();
     test_uart_limits();
     test_autobaud();
     test_i2c();

@@ -177,6 +177,17 @@ static enum decode_state run_pair(void) {
     return DECODE_OK;
 }
 
+#ifdef BOARD_HDS242S_V12
+// HDS242S V12: a deep read waits about one record's time for the FPGA (4E), up to its 1 s limit (hds242s/docs/). A
+// record longer than this is "too slow" without reading: at 50 ms/div (0.8 s records, 10 kS/s) every capture held
+// the scope 0.8 s for nothing, and from 100 ms/div timed out.
+#define DECODE_RECORD_MAX_MS 350U
+static bool too_slow(const struct scope_window *w) {
+    if (w->rate_hz <= 0) return true;
+    return (double)(w->len < DEEP_LEN ? w->len : DEEP_LEN) * 1000.0 / w->rate_hz > (double)DECODE_RECORD_MAX_MS;
+}
+#endif
+
 int decode_capture(void) {
     if (usb_tx_busy() || closed()) {  // the reply may still be going out of deep_buffer(), or it is lent
         st.state = DECODE_BUSY;
@@ -192,6 +203,13 @@ int decode_capture(void) {
     st.baud = 0;
     memset(st.lv, 0, sizeof st.lv);  // a one-channel decode left the second channel's levels from an earlier pair
     st.captures++;
+#ifdef DECODE_RECORD_MAX_MS
+    if (cfg.proto != DECODE_OFF && too_slow(&w)) {  // the read would only hold the scope up: "too slow" at once
+        st.state = DECODE_SLOW;
+        fresh = true;
+        return -1;
+    }
+#endif
     st.state = cfg.proto == DECODE_OFF ? DECODE_NONE : decode_has_baud(cfg.proto) ? run_serial()
                : decode_single(cfg.proto) ? run_single()
                                           : run_pair();

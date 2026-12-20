@@ -9,6 +9,13 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
 - USART0's receive pin (PA10) has its pull-up on in the main image: on a unit without the BLE bridge (the HDS242S tried
   first) a floating line could read noise as commands, or as XOFF, which pauses replies to the bridge. With a bridge
   fitted nothing changes: it drives the line. The loaders keep it floating (unchanged, so no loader update).
+- UART decode of a stream sent back to back (no idle a frame long in the record) syncs on a real start bit: it takes
+  the first falling edge within three frames from which four frames in a row end in valid stop bits. Before, a record
+  starting inside a character showed a few wrong bytes, some unflagged.
+- HDS242S V12 board (`FREEHDS_BOARD=HDS242S_V12`): the screen keeps within its FPGA's 8192-run frame store (a solid
+  measurement strip, a leaner meter trend, a test of every preview screen); deep reads repeat `11` = 1 while waiting for
+  `4E` (decode timed out); decode is "too slow" without reading for records over 350 ms, and spaces its captures by
+  three times their time. Notes in `hds242s/docs/port-v12-differences.md`.
 
 ## 0.19.0 (2026-12-12)
 

@@ -477,6 +477,19 @@ int main(void) {
     rate = 20000000;
     CHECK_STR(dec("WS2812"), "1:FF8000 2:000010");
     CHECK_Q(":DECode:RESult?", "OK,WS2812,2,20000000,0,-33,33,0,0,0");
+
+#ifdef BOARD_HDS242S_V12
+    // V12: a record over 350 ms (8000 samples at 10 kSa/s: 0.8 s, 50 ms/div) is too slow without a read, as the read
+    // would hold the scope that long; 20 ms/div's 320 ms still reads
+    rate = 10000;
+    unsigned was = reads;
+    CHECK_STR(dec("IR"), "NONE");
+    CHECK(reads == was);
+    CHECK_Q(":DECode:RESult?", "SLOW,IR,0,10000,0,0,0,0,0,0");
+    rate = 25000;
+    dec("IR");
+    CHECK(reads > was);
+#endif
     rate = 500000;
 
     // The strip's labels: DEC:DATA?'s text without marks (errors are drawn red), I2C without S, ACK and P

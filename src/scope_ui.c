@@ -51,6 +51,7 @@ static ui_scope_view_t view;
 static uint64_t shown;  // gfx_view_hash of the view last drawn
 static bool force = true;
 static uint32_t last_draw, last_check, last_meas, last_decode, toast_until;
+static uint32_t decode_gap = DECODE_MS;  // between decode captures (V12: grows with their time)
 static uint32_t cards_start;  // the F-key or arrow that brought the cards up
 static bool cards_on;         // a latch, not a deadline (no wrap); fill() copies it into the view it clears
 #define CARDS_MS 4000U
@@ -1044,8 +1045,17 @@ bool scope_ui_poll(uint32_t now) {
         dec_running = si.running;
         last_decode = 0;
     }
-    if (decode_proto() != DECODE_OFF && (now - last_decode >= DECODE_MS || last_decode == 0)) {
+    if (decode_proto() != DECODE_OFF && (now - last_decode >= decode_gap || last_decode == 0)) {
+#ifdef BOARD_HDS242S_V12
+        uint32_t t0 = board_millis();
+#endif
         decode_capture();  // the result (or why none) shows in the next fill
+#ifdef BOARD_HDS242S_V12
+        // A capture holds the loop about a record's time there (deepread.c): at least twice that free before the
+        // next (the gap counts from its start), so keys and the screen keep most of the time at 10-20 ms/div
+        uint32_t took = board_millis() - t0;
+        decode_gap = DECODE_MS > 3U * took ? DECODE_MS : 3U * took;
+#endif
         last_decode = now ? now : 1;
     }
     if (view.toast[0] && (int32_t)(now - toast_until) >= 0) {
