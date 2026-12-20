@@ -6,6 +6,14 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
 
 ## Unreleased
 
+- FFT view on the scope (HDS242S V12 only; owner, 2026-12-20): Analyze > FFT > Show draws the spectrum of CH1 or CH2
+  in place of the waveform, from a 1K, 2K or 4K point record read about 2.5 times a second while running, or once on
+  Stop and on a setting change. Hann, Blackman or rectangular window, dBV (10 dB/div) or linear Vrms, a top level in
+  Auto or from a list, a frequency marker (on the peak, or moved by Left/Right) and the peak read out. Real FFT in float
+  with no libm; its 22 KB work area sits in the upper RAM bank (`.fftram`). No stored settings yet. `:FFT:*` commands:
+  `DISP`, `SOUR`, `WIND`, `POIN`, `UNIT`, `REF`, `RANG`, `MARK` and the queries `:FFT:PEAK?` (Hz, dBV, Vrms),
+  `:FFT:MARK:DATA?` and `:FFT:INFO?`. Checked on the unit: a 10 kHz sine reads 10.008 kHz, and the level follows the
+  generator within 1 % of the scope's own RMS.
 - USART0's receive pin (PA10) has its pull-up on in the main image: on a unit without the BLE bridge (the HDS242S tried
   first) a floating line could read noise as commands, or as XOFF, which pauses replies to the bridge. With a bridge
   fitted nothing changes: it drives the line. The loaders keep it floating (unchanged, so no loader update).

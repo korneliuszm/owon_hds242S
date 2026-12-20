@@ -197,13 +197,14 @@ static void fft_plot(const ui_fft_t *f) {
     }
     gfx_text(px + 3, py + 2, f->top, &font_small, UI_MUTED);
     gfx_text_box(px, py + 2, UI_FFT_COLS - 3, fh, f->step, &font_small, UI_MUTED, GFX_RIGHT);
+    if (f->cur < UI_FFT_COLS) {
+        // dotted, drawn first so the spectrum stays on top; lean frames keep only the marker's stem
+        for (int y = 0; y < (gfx_lean ? 8 : UI_FFT_H); y += 3) gfx_pixel(px + f->cur, py + y, UI_PINK);
+        gfx_fill(px + f->cur - 2, py, 5, 2, UI_PINK);
+    }
     int prev = -1, foot = py + UI_FFT_H;
     for (int c = 0; c < UI_FFT_COLS; c++) {
-        int h = f->h[c];
-        if (!h) {
-            prev = -1;
-            continue;
-        }
+        int h = f->h[c] ? f->h[c] : 1;  // below the floor: the line runs along the foot
         int top = py + UI_FFT_H - h, lo = top, hi = top;
         if (prev >= 0 && prev < top) lo = prev + 1 < top ? prev + 1 : top;  // the line reaches the column before
         if (prev > top) hi = prev - 1;
@@ -220,10 +221,6 @@ static void fft_plot(const ui_fft_t *f) {
         lx = lx < px ? px : lx + lw > px + UI_FFT_COLS ? px + UI_FFT_COLS - lw : lx;
         gfx_fill(lx - 1, ly, lw + 2, lh, UI_BG);
         gfx_text(lx, ly, f->axis[i], &font_small, UI_MUTED);
-    }
-    if (f->cur < UI_FFT_COLS) {
-        gfx_vline(px + f->cur, py, UI_FFT_H, UI_PINK);
-        gfx_fill(px + f->cur - 2, py, 5, 2, UI_PINK);
     }
 }
 #endif

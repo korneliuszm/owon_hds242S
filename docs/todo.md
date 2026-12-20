@@ -133,7 +133,7 @@ overnight-run validation and the checks done since are in git history (tag `v0.9
 A portable scope: Bode, X-Y, math, masks and the pulse-width or runt trigger are of little use here (owner). Logging on
 the USB drive is built (item 10 above).
 
-- **An FFT on the scope, to try (owner, 2026-12-05; replaces "of little use" for FFT).** Fyfar's OpenOSC Panel has one
+- **An FFT on the scope: built 2026-12-20 for the HDS242S V12 (`src/fft.c`, `src/fft_app.c`; [scpi.md](scpi.md#fft)); still open: stored settings, THD readout, `WAV:SPEC?`, other models. Original plan (owner, 2026-12-05):** Fyfar's OpenOSC Panel has one
   (its `src/views/ScopeFft.tsx`); this is for use away from a computer. Plan: a full-screen MCU-drawn view (the FPGA
   draws the trace; we can only overlay), from a record read a few times a second or on Single (a read stops the
   acquisition, so not at screen rate); float real FFT (Cortex-M4F at 120 MHz: about 5 ms for 4096 points, unverified

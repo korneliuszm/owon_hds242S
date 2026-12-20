@@ -11,6 +11,7 @@
 #include "res.h"
 #include "scope.h"
 #include "scope_keys.h"
+#include "usb.h"
 
 #define FFT_MS 400U
 #define FROM_BOOT_MS 4000U       // as the decode captures: no record read in the first seconds
@@ -144,7 +145,8 @@ static void heights_now(void) {
 // ---- capture ----
 
 static bool may_read(void) {
-    return board_millis() >= FROM_BOOT_MS && decode_scpi_ready() && res_decode_may_run() && !scope_relay_pulsing();
+    // a USB reply may still be streaming out of the record buffer (decode_scpi.c checks the same)
+    return board_millis() >= FROM_BOOT_MS && !usb_tx_busy() && decode_scpi_ready() && res_decode_may_run() && !scope_relay_pulsing();
 }
 
 static void capture(void) {

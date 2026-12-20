@@ -297,6 +297,10 @@ restart Arb plays its library shape.
 | F4, Play/Pause, Auto | Output on / off |
 | Mode | The scope (at the key's release); held: the meter |
 
+## FFT
+
+On the HDS242S (V12 board) **Analyze > FFT > Show** replaces the waveform with a spectrum of CH1 or CH2: 0 Hz to half the sample rate across 300 columns, a 7-division plot of 10 dB each (or linear volts). Settings: source, window (Hann, Blackman, rectangular), points (1K, 2K, 4K), unit, and the top level (Auto, or a fixed dBV or volts). The pink marker sits on the peak and its frequency and level show at the top right; Left/Right move it, Up/Down change the top level. F1-F3 hand the arrows back to the menu. Back closes the view. The spectrum refreshes about twice a second while running, once when stopped. Timebases of 20 ms/div and slower have no record to read ("too slow"). Settings are not kept over power-off. Commands: [scpi.md](scpi.md#fft).
+
 ## Serial decode
 
 Not in stock. System > Decode chooses the protocol (Off, UART, I2C, SPI, RS-232, RS-485, LIN, CAN, Modbus, 1-Wire, MDIO, IR, WS2812), its source channel (UART or RS-232

@@ -269,6 +269,22 @@ that we have not built `-241`.
 | `DEC:CAN:SOUR CHAN1\|CHAN2\|DIFF`, `DEC:CAN:BITR <5000-1000000>\|AUTO`, `DEC:CAN:SAMP <10-90>`, `?` | Classical CAN (ISO 11898-1): a transceiver's RXD on one channel (default; it sets `DEC:UART:SOUR` too), or `DIFF` CANH on CH1 minus CANL on CH2, as RS-485's. Bit rate (default `AUTO`: found from the shortest pulses, then the nearest usual rate within 3 %; its own setting, not UART's baud) and sample point in % (default 75). Each frame after 7 recessive bits is read from its SOF, resynchronised on every edge, destuffed and its CRC-15 checked. `DEC:DATA?` text: `ID123` or `ID1ABCDEF0` (29 bits), `R` a remote frame, `FD123` a CAN FD frame, `!` a stuff error, a recessive res bit or a data phase under 4 samples a bit (the frame ends there); data `48`; `CK1A2B` the CRC (`?` it, or FD's stuff count, wrong; `-` not acknowledged; `!` a form error). The data column holds the ID or CRC in hex, flags bit 7 a 29-bit ID, bit 8 an FD frame, bit 9 its BRS, bits 12-15 the DLC. Kept over power-off: the source and bit rate (System > Decode > Input, Bit rate); not kept: the sample point. No `DEC:CAN:THR` |
 | `DEC:CAN:FD:BITR <5000-10000000>`, `DEC:CAN:FD:SAMP <10-90>`, `?` | CAN FD's data phase (frames with BRS, from BRS's sample point to the CRC delimiter's): rate (default 2000000) and sample point (default 75). As OpenOSC, a data rate below a set `DEC:CAN:BITR`, or a nominal rate above the data rate, is `-221`. FD frames are read whatever the setting: up to 64 bytes, the stuff count (Gray code and parity) and CRC-17 or CRC-21 checked. `BITR AUTO` finds Classical CAN's rate: on an FD bus the shortest pulses are data bits, so set the nominal rate. Not kept over power-off |
 
+## FFT
+
+Ours (OpenOSC's `WAV:SPEC?` stays unsupported): the scope's own spectrum view, HDS242S V12 builds only (`-113` elsewhere).
+The record is read by `deep_read` while the view is shown; replies are `9.91e+37` until a spectrum exists.
+
+| Command | Reply / effect |
+|---|---|
+| `:FFT:DISPlay ON\|OFF`, `?` | The view on the scope screen (Analyze > FFT > Show) |
+| `:FFT:SOURce CHANnel1\|CHANnel2`, `:FFT:WINDow HANN\|BLACKMAN\|RECT`, `:FFT:UNIT DB\|LINEAR` | Channel, window, vertical unit |
+| `:FFT:POINts 1024\|2048\|4096` | Record length used |
+| `:FFT:REFerence AUTO\|<dBV>`, `:FFT:RANGe AUTO\|<V>` | The plot's top level in dB mode (+40...-40 dBV list) or linear mode (10 V...1 mV list) |
+| `:FFT:MARKer PEAK\|MANUAL` | The frequency marker follows the peak, or stays where Left/Right put it |
+| `:FFT:PEAK?` | `Hz,dBV,Vrms` of the strongest bin above DC, refined by a parabola |
+| `:FFT:MARKer:DATA?` | `Hz,dBV,Vrms` at the marker |
+| `:FFT:INFO?` | `state,points,sample rate` (state `OK`, `NONE`, `SLOW` for timebases of 20 ms/div and slower, `CHOFF`, `FAILED`) |
+
 ## Self calibration
 
 `src/selfcal_scpi.c`: the two steps of Settings > System > Self calibration (user guide), without their prompts. The caller
