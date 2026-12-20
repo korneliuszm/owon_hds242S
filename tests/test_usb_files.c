@@ -95,7 +95,12 @@ static void pass(void);
 // --- the firmware's side -------------------------------------------------------------------------------------------
 static uint8_t cal[VFAT_CAL_SIZE];
 static void txt_info(struct tw *w) { tw_kv(w, "device", "test"); tw_kvu(w, "n", 12345); }
-static void txt_settings(struct tw *w) { tw_kv(w, "timebase", "1.0ms"); tw_kvi(w, "x", -7); }
+static void txt_settings(struct tw *w) {
+    tw_kv(w, "timebase", "1.0ms");
+    tw_kvi(w, "x", -7);
+    for (unsigned i = 0; i < 60; i++) tw_kvu(w, "a_long_settings_key", 100000U + i);  // more text than the scope writes
+    tw_kv(w, "colours", "high_contrast");
+}
 static unsigned refreshes;
 static void refresh(void) { refreshes++; }
 static uint8_t buf[MSC_BUF];
@@ -267,7 +272,9 @@ int main(void) {
     uint32_t size;
     CHECK(read_file("INFO.TXT", file, &size) && size == 1024 && memcmp(file, "device=test\nn=12345\n", 20) == 0);
     CHECK(file[1022] == ' ' && file[1023] == '\n');
-    CHECK(read_file("SETTINGS.TXT", file, &size) && size == 1024 && memcmp(file, "timebase=1.0ms\nx=-7\n", 20) == 0);
+    CHECK(read_file("SETTINGS.TXT", file, &size) && size == 2048 && memcmp(file, "timebase=1.0ms\nx=-7\n", 20) == 0);
+    file[size] = 0;
+    CHECK(strstr((char *)file, "\ncolours=high_contrast\n") && file[2046] == ' ' && file[2047] == '\n');  // the last line is whole
     CHECK(read_file("CAL.BIN", file, &size) && size == 12288 && memcmp(file, cal, sizeof cal) == 0);
     CHECK(read_file("LOG.TXT", file, &size) && size == 2048 && strstr((char *)file, "first line") && strstr((char *)file, "second line"));
     CHECK(file[2047] == '\n' && file[2046] == ' ');

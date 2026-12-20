@@ -31,7 +31,7 @@ enum {
 };
 
 #define VFAT_INFO_SIZE 1024U
-#define VFAT_SETTINGS_SIZE 1024U
+#define VFAT_SETTINGS_SIZE 2048U  // about 1,040 bytes of text (settings_text), with room for more keys
 #define VFAT_LOG_SIZE 2048U
 #define VFAT_CAL_SIZE 12288U  // CALBIN_BASE-FLASH_TOP (layout.h)
 
