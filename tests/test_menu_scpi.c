@@ -7,6 +7,9 @@
 #include "modes.h"
 #include "scope_ui.h"
 #include "scpi.h"
+#ifdef BOARD_HDS242S_V12
+#include "fft_app.h"
+#endif
 #include "ui/menu_scope.h"
 
 static int checks, fails;
@@ -89,6 +92,11 @@ bool logs_app_set_meter_log(bool on, uint32_t now) {
 unsigned logs_app_interval(void) { return log_interval; }
 void logs_app_set_interval(unsigned i) { log_interval = i; }
 
+#ifdef BOARD_HDS242S_V12
+static struct fft_info fake_fft;
+void fft_app_info(struct fft_info *i) { *i = fake_fft; }
+#endif
+
 static char tb[512];
 static const char *q(const char *line) {
     static char lb[SCPI_LINE_MAX + 1];
@@ -105,6 +113,35 @@ int main(void) {
     scpi_init("TEST", "0");
     menu_scpi_register();
     CHECK(rows_get == scope_ui_setting && rows_set == scope_ui_set_setting);
+
+#ifdef BOARD_HDS242S_V12
+    // the FFT view's rows and queries
+    q(":FFT:DISP ON"), q(":FFT:SOUR CHAN2"), q(":FFT:WIND BLAC"), q(":FFT:UNIT LIN"), q(":FFT:MARK CURS");
+    CHECK(store[UI_FFT_SHOW & 0xFF] == 1 && store[UI_FFT_SOURCE & 0xFF] == 1 && store[UI_FFT_WINDOW & 0xFF] == 1);
+    CHECK(store[UI_FFT_UNIT & 0xFF] == 1 && store[UI_FFT_MARKER & 0xFF] == 1);
+    CHECK(!strcmp(q(":FFT:WIND?"), "BLAC") && !strcmp(q(":FFT:UNIT?"), "LIN") && !strcmp(q(":FFT:DISP?"), "1"));
+    q(":FFT:POIN 2048");
+    CHECK(store[UI_FFT_POINTS & 0xFF] == 1 && !strcmp(q(":FFT:POIN?"), "2048"));
+    q(":FFT:POIN 1000");
+    CHECK(err() == -222);
+    q(":FFT:REF 20");
+    CHECK(store[UI_FFT_REF & 0xFF] == 3);
+    q(":FFT:REF -40");
+    CHECK(store[UI_FFT_REF & 0xFF] == 9);
+    q(":FFT:REF 15");
+    CHECK(err() == -222);
+    q(":FFT:RANG 0.5");
+    CHECK(store[UI_FFT_RANGE & 0xFF] == 5);
+    q(":FFT:RANG AUTO");
+    CHECK(store[UI_FFT_RANGE & 0xFF] == 0);
+    fake_fft = (struct fft_info){.state = FFT_OK, .n = 4096, .rate_hz = 1e6f, .peak_ok = true, .peak_hz = 1000.5f,
+                                 .peak_db = -9.5f, .peak_v = 0.335f, .cur_hz = 2000, .cur_db = -20, .cur_v = 0.1f};
+    CHECK(!strcmp(q(":FFT:PEAK?"), "1.000500e+03,-9.50000e+00,3.35000e-01"));
+    CHECK(!strcmp(q(":FFT:MARK:DATA?"), "2.000000e+03,-2.00000e+01,1.00000e-01"));
+    CHECK(!strcmp(q(":FFT:INFO?"), "OK,4096,1.000000e+06"));
+    fake_fft.state = FFT_SLOW;
+    CHECK(!strncmp(q(":FFT:PEAK?"), "9.91e+37", 8) && !strncmp(q(":FFT:INFO?"), "SLOW,", 5));
+#endif
 
     // our own rows
     q(":ACQ:TYPE PEAK");

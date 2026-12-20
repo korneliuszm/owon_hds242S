@@ -24,6 +24,9 @@ MEMORY
 {
   FLASH (rx)  : ORIGIN = APP_LINK_BASE, LENGTH = APP_LINK_END - APP_LINK_BASE
   RAM   (rwx) : ORIGIN = RAM_BASE, LENGTH = MAILBOX_ADDR - RAM_BASE
+#ifdef BOARD_HDS242S_V12
+  RAM2  (rw)  : ORIGIN = 0x20010000, LENGTH = 0x8000  /* the GD32F303VG's other 32 KB of its 96: work area of the FFT view only */
+#endif
 }
 
 ENTRY(reset_handler)
@@ -56,6 +59,9 @@ SECTIONS
   /* .bss first so main.c's status sits at 0x20000004 whatever .data holds: SWD tools read it there */
   .bss (NOLOAD) : { _sbss = .; . += 4; KEEP(*(.bss.status)) *(.bss*) *(COMMON) . = ALIGN(4); _ebss = .; } > RAM
   ASSERT(status == ORIGIN(RAM) + 4, "status must stay at 0x20000004")
+#ifdef BOARD_HDS242S_V12
+  .fftram (NOLOAD) : { *(.fftram*) } > RAM2
+#endif
   _sidata = LOADADDR(.data);
   .data : { _sdata = .; *(.data*) . = ALIGN(4); _edata = .; } > RAM AT > FLASH
   _image_end = LOADADDR(.data) + SIZEOF(.data);

@@ -644,3 +644,11 @@ set_tests_properties(${FULL_TESTS} PROPERTIES LABELS full)
 # Every test (the Python ones read src/layout.h through tools/oslayout.py) sees the board
 get_property(ALL_TESTS DIRECTORY PROPERTY TESTS)
 set_tests_properties(${ALL_TESTS} PROPERTIES ENVIRONMENT_MODIFICATION "FREEHDS_BOARD=set:${FREEHDS_BOARD}")
+
+# fft.c against a direct DFT (the scope's FFT view)
+add_executable(test_fft test_fft.c ../src/fft.c ../src/genwave.c)
+target_include_directories(test_fft PRIVATE ../src)
+target_compile_options(test_fft PRIVATE ${HOST_FLAGS})
+target_link_options(test_fft PRIVATE -fsanitize=address,undefined)
+set_target_properties(test_fft PROPERTIES C_STANDARD 11)
+add_test(NAME fft COMMAND test_fft)

@@ -174,6 +174,60 @@ static void decode_table(const ui_scope_view_t *v) {
     }
 }
 
+#ifdef BOARD_HDS242S_V12
+// The FFT view: the grid replaced by a plot of 7 divisions between a readout row and a frequency axis. Entries (the V12
+// FPGA's run budget) stay low: horizontal lines only, the curve joined column to column, filled below it unless lean.
+static void fft_plot(const ui_fft_t *f) {
+    const int x = UI_GRID_X, w = UI_GRID_W, y = UI_GRID_Y, px = x + 1, py = y + 13, fh = font_small.height;
+    gfx_fill(x, y, w, UI_GRID_H, UI_BG);
+    if (!gfx_rows_visible(y, UI_GRID_H)) return;
+    uint8_t col = ui_channel_colour(f->ch);
+    char tag[8] = {'C', 'H', (char)('0' + f->ch), 0};
+    int tx = ui_tag(x + 2, y + 1, fh, tag, &font_small, col, UI_BLACK) + 4;
+    gfx_text(tx, y + 1, f->tag, &font_small, UI_MUTED);
+    gfx_text_box(x, y + 1, w - 3, fh, f->marker, &font_small, f->manual ? UI_PINK : UI_TEXT, GFX_RIGHT);
+    for (int i = 0; i <= 7; i++) gfx_hline(px, py + i * 25, UI_FFT_COLS, UI_FRAME);
+    static const int ax[5] = {0, 75, 150, 225, 300};  // the frequency axis on the plot's foot, over a backing (the cards cover the rows below)
+    int lh = fh + 1, ly = py + UI_FFT_H - lh - 1;
+    if (f->state != 1) {
+        static const char *const msg[] = {"Reading...", "", "Timebase too slow", "Channel is off", "Read failed"};
+        const char *m = msg[f->state < 5 ? f->state : 4];
+        gfx_text_box(px, py, UI_FFT_COLS, UI_FFT_H, m, &font_small, UI_TEXT, GFX_CENTRE);
+        return;
+    }
+    gfx_text(px + 3, py + 2, f->top, &font_small, UI_MUTED);
+    gfx_text_box(px, py + 2, UI_FFT_COLS - 3, fh, f->step, &font_small, UI_MUTED, GFX_RIGHT);
+    int prev = -1, foot = py + UI_FFT_H;
+    for (int c = 0; c < UI_FFT_COLS; c++) {
+        int h = f->h[c];
+        if (!h) {
+            prev = -1;
+            continue;
+        }
+        int top = py + UI_FFT_H - h, lo = top, hi = top;
+        if (prev >= 0 && prev < top) lo = prev + 1 < top ? prev + 1 : top;  // the line reaches the column before
+        if (prev > top) hi = prev - 1;
+        if (gfx_lean) {
+            gfx_pixel(px + c, top, col);
+        } else {
+            gfx_vline(px + c, lo, hi - lo + 1, col);
+            if (hi + 1 < foot) gfx_vline(px + c, hi + 1, foot - hi - 1, UI_PANEL);
+        }
+        prev = top;
+    }
+    for (int i = 0; i < 5; i++) {
+        int lw = gfx_text_width(f->axis[i], &font_small), lx = px + ax[i] - lw / 2;
+        lx = lx < px ? px : lx + lw > px + UI_FFT_COLS ? px + UI_FFT_COLS - lw : lx;
+        gfx_fill(lx - 1, ly, lw + 2, lh, UI_BG);
+        gfx_text(lx, ly, f->axis[i], &font_small, UI_MUTED);
+    }
+    if (f->cur < UI_FFT_COLS) {
+        gfx_vline(px + f->cur, py, UI_FFT_H, UI_PINK);
+        gfx_fill(px + f->cur - 2, py, 5, 2, UI_PINK);
+    }
+}
+#endif
+
 static void vdots(int x, int y, int h, int step, uint8_t c) {
     for (int i = 0; i < h; i += step) gfx_pixel(x, y + i, c);
 }
@@ -413,28 +467,36 @@ void ui_scope_draw(const ui_scope_view_t *v, const ui_menu_t *menu) {
         gfx_text(x, ty, v->trig_level, &font_small, tc);
         gfx_clip_set(was);
     }
-    if (v->refs && !gfx_lean) references(v);
+    bool fft_on = false;
+#ifdef BOARD_HDS242S_V12
+    fft_on = v->fft.on;
+#endif
+    if (v->refs && !gfx_lean && !fft_on) references(v);
 
     markers(v);
-    if (!v->trig_hidden) position_marker(v->trig_x, ui_channel_colour(v->trig_ch));
-    if (v->cursors) cursor_lines(v);
+    if (!v->trig_hidden && !fft_on) position_marker(v->trig_x, ui_channel_colour(v->trig_ch));
+    if (v->cursors && !fft_on) cursor_lines(v);
 
     // The strips stack up from the cards (over the grid's last rows), over the decode strip when it is shown
     int bottom = UI_KEYS_Y - 1, dec_y = bottom - 14;
     if (v->decode[0] && !v->dec_table) bottom = dec_y;
     // No strips under a menu (they would show between it and its card keys) or the decode table (the toast then sits low)
-    bool menu_open = menu && ui_menu_is_open(menu), strips = !menu_open && !(v->decode[0] && v->dec_table) && !gfx_lean;
+    bool menu_open = menu && ui_menu_is_open(menu), strips = !menu_open && !(v->decode[0] && v->dec_table) && !gfx_lean && !fft_on;
     if (gfx_lean && (v->msg_title || v->prog_title[0])) menu_open = false;  // lean: the box alone, not the menu under it
     if (v->readouts && v->nmeas && strips) meas_strips(v, &bottom);
-    if (v->cursors) {
+    if (v->cursors && !fft_on) {
         if (strips) cursor_strip(v, &bottom);
         cursor_tags(v);
     }
-    if (v->cal_fb) {  // the record looked wrong: the grid's top right, clear of the V tags (the T tags move down)
+    if (v->cal_fb && !fft_on) {  // the record looked wrong: the grid's top right, clear of the V tags (the T tags move down)
         ui_tag(UI_GRID_X + UI_GRID_W - 3 - (gfx_text_width("CAL", &font_small) + 6), UI_GRID_Y + 3, 11, "CAL", &font_small,
                UI_RED, UI_WHITE);
     }
-    if (v->decode[0] && v->dec_table && !gfx_lean) decode_table(v);
+    if (fft_on) {
+#ifdef BOARD_HDS242S_V12
+        fft_plot(&v->fft);
+#endif
+    } else if (v->decode[0] && v->dec_table && !gfx_lean) decode_table(v);
     else if (v->decode[0] && !gfx_lean) decode_strip(v, dec_y);
 
     if (menu_open) {

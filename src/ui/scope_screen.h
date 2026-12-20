@@ -49,6 +49,25 @@ typedef struct {
     bool error;     // framing, parity or a missing ACK: drawn red
 } ui_dec_row_t;
 
+#ifdef BOARD_HDS242S_V12
+#define UI_FFT_COLS 300  // spectrum columns; the plot is that wide, 7 divisions (10 dB each) tall
+#define UI_FFT_H 175
+// The FFT view over the grid (the traces hidden): the spectrum as column heights from the plot's foot, the marker, labels
+typedef struct {
+    bool on;
+    uint8_t state;     // 0 reading, 1 spectrum, 2 timebase too slow, 3 channel off, 4 read failed
+    uint8_t ch;        // 1 or 2: the trace's colour
+    uint8_t manual;    // the marker is the cursor the arrows move (else the peak)
+    uint16_t cur;      // the marker's column
+    uint8_t h[UI_FFT_COLS];
+    char tag[20];      // "4096 Hann"
+    char marker[26];   // "1.002kHz -9.1dBV"
+    char top[10];      // the plot's top level, "+20dBV", "500mV"
+    char step[10];     // "10dB/div"
+    char axis[5][9];   // frequency labels, left to right
+} ui_fft_t;
+#endif
+
 // Plain data, no pointers into itself, so views compare by their bytes (gfx_view_hash; clear it before filling)
 typedef struct {
     bool running;
@@ -114,6 +133,9 @@ typedef struct {
     float ref_gain[4];       // a reference's counts c are drawn at ref_to + (c - ref_from) * ref_gain (Follow scale)
     int16_t ref_from[4], ref_to[4];
     uint32_t ref_sig;        // changes when a reference's points do: the view then differs
+#ifdef BOARD_HDS242S_V12
+    ui_fft_t fft;
+#endif
 } ui_scope_view_t;
 
 #define UI_CURSOR_COLS 300  // time cursors' last column (x = UI_GRID_X + column), 25 per division

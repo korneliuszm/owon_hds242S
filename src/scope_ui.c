@@ -14,6 +14,9 @@
 #include "gen_ui.h"
 #include "genwave.h"
 #include "hot.h"
+#ifdef BOARD_HDS242S_V12
+#include "fft_app.h"
+#endif
 #include "ui/gen_screen.h"
 #include "keys.h"
 #include "lcd.h"
@@ -70,6 +73,13 @@ static void cards_key(int key, uint32_t now) {
     }
 }
 static bool dec_running = true;
+#ifdef BOARD_HDS242S_V12
+static bool fft_keys(void);
+static bool fft_focus;  // the FFT view is shown and owns the arrows (F1-F3 hand them back to Scale, Position and Trigger)
+#endif
+#ifndef BOARD_HDS242S_V12
+#define fft_keys() false
+#endif
 static const char *about_text;
 static bool confirm;  // the message box asks Restore defaults: F1 does it, any other key cancels
 
@@ -208,6 +218,10 @@ static int32_t op_get(uint16_t id) {
     case UI_TRIG_COUPLING: return t.ac;  // ui_coupling_names: DC, AC
     case UI_TRIG_SAVE: return single_save;
     case UI_DEC_VIEW: return dec_table;
+#ifdef BOARD_HDS242S_V12
+    case UI_FFT_SHOW: case UI_FFT_SOURCE: case UI_FFT_WINDOW: case UI_FFT_POINTS: case UI_FFT_UNIT: case UI_FFT_REF:
+    case UI_FFT_RANGE: case UI_FFT_MARKER: return fft_app_get((enum fft_field)(id - UI_FFT_SHOW));
+#endif
     case UI_MEAS_SOURCE: return meas_both ? 2 : meas_ch - 1;  // CH1, CH2, Both
     case UI_DISP_READOUTS: return readouts;
     case UI_GEN_OUTPUT: return gen_is_on();
@@ -275,6 +289,13 @@ SLOW static void op_set(uint16_t id, int32_t v) {
     case UI_TRIG_COUPLING: scope_set_coupling(v != 0); break;
     case UI_TRIG_SAVE: scope_ui_set_single_save(v != 0); break;
     case UI_DEC_VIEW: scope_ui_set_dec_table(v != 0); break;
+#ifdef BOARD_HDS242S_V12
+    case UI_FFT_SHOW: case UI_FFT_SOURCE: case UI_FFT_WINDOW: case UI_FFT_POINTS: case UI_FFT_UNIT: case UI_FFT_REF:
+    case UI_FFT_RANGE: case UI_FFT_MARKER:
+        fft_app_set((enum fft_field)(id - UI_FFT_SHOW), (int)v);
+        if (id == UI_FFT_SHOW) fft_focus = v != 0;
+        break;
+#endif
     case UI_MEAS_SOURCE:
         meas_both = v == 2;
         if (v < 2) meas_ch = (uint8_t)(v + 1);
@@ -371,6 +392,12 @@ static bool op_enabled(uint16_t id) {
     case UI_GEN_LOAD: return !gen_levels_fixed();
     case UI_GEN_WAVE: return gen_shape_now() == GEN_ARB;
     case UI_DEC_VIEW: return decode_proto() != DECODE_OFF;
+#ifdef BOARD_HDS242S_V12
+    case UI_FFT_SHOW: case UI_FFT_WINDOW: case UI_FFT_POINTS: case UI_FFT_UNIT: case UI_FFT_MARKER: return true;
+    case UI_FFT_SOURCE: return ch2_on() || fft_app_get(FFT_F_SOURCE) == 1;
+    case UI_FFT_REF: return fft_app_get(FFT_F_UNIT) == 0;
+    case UI_FFT_RANGE: return fft_app_get(FFT_F_UNIT) == 1;
+#endif
     case UI_DEC_SOURCE: return decode_proto() != DECODE_OFF && (!decode_has_input(decode_proto()) || decode_rx());
     case UI_DEC_INPUT: return decode_has_input(decode_proto());
     case UI_DEC_BAUD: return decode_has_baud(decode_proto()) && decode_proto() != DECODE_CAN;
@@ -679,6 +706,62 @@ static void record_view(ui_scope_view_t *v) {
     }
 }
 
+#ifdef BOARD_HDS242S_V12
+static bool fft_keys(void) { return fft_focus && fft_app_get(FFT_F_SHOW); }
+
+// The FFT view's readouts and column heights from fft_app.c
+static void fft_level_text(char *o, const struct fft_info *i, float db, float volts) {
+    if (i->db) {
+        int32_t t = (int32_t)(db * 10.0f + (db < 0 ? -0.5f : 0.5f));
+        ui_fmt_fixed(o, t, 1);
+        strcat(o, "dBV");
+    } else {
+        ui_fmt_si_short(o, volts, "V");
+    }
+}
+
+static void fill_fft(ui_scope_view_t *v) {
+    if (!fft_app_get(FFT_F_SHOW)) return;
+    struct fft_info i;
+    fft_app_info(&i);
+    ui_fft_t *f = &v->fft;
+    static const char *const wins[] = {"Hann", "Blackman", "Rect"};
+    f->on = true;
+    f->state = i.state == FFT_OK ? 1 : i.state == FFT_SLOW ? 2 : i.state == FFT_CH_OFF ? 3 : i.state == FFT_FAILED ? 4 : 0;
+    f->ch = i.ch;
+    f->manual = i.manual;
+    if (f->state != 1) {
+        v->fft.state = f->state;
+        return;
+    }
+    memcpy(f->h, i.h, sizeof f->h);
+    f->cur = i.cur;
+    char *o = f->tag;
+    ui_fmt_fixed(o, i.n, 0);
+    strcat(o, " ");
+    strcat(o, wins[i.win < 3U ? i.win : 0U]);
+    o = f->marker;
+    ui_fmt_si_short(o, i.cur_hz, "Hz");
+    strcat(o, " ");
+    fft_level_text(o + strlen(o), &i, i.cur_db, i.cur_v);
+    if (i.db) {
+        int32_t t = (int32_t)i.top;
+        ui_fmt_fixed(f->top, t, 0);
+        if (t > 0) {
+            memmove(f->top + 1, f->top, strlen(f->top) + 1);
+            f->top[0] = '+';
+        }
+        strcat(f->top, "dBV");
+        strcpy(f->step, "10dB/div");
+    } else {
+        ui_fmt_si_short(f->top, i.top, "V");
+        ui_fmt_si_short(f->step, i.top / 7.0f, "V");
+        strcat(f->step, "/div");
+    }
+    for (int k = 0; k < 5; k++) ui_fmt_si_short(f->axis[k], i.rate_hz * 0.5f * (float)k / 4.0f, "Hz");
+}
+#endif
+
 static void fill(ui_scope_view_t *v) {
     struct scope_info si;
     struct scope_trigger t;
@@ -770,11 +853,14 @@ static void fill(ui_scope_view_t *v) {
     v->key_colour[0] = v->key_colour[1] = sk_channel() == 2 ? UI_CH2 : UI_CH1;
     v->key_colour[2] = t.source == 2 ? UI_CH2 : UI_CH1;
     v->key_colour[3] = cu->on ? UI_PINK : 0;
-    v->key_sel = dec_table && decode_proto() != DECODE_OFF ? 0 : (uint8_t)(sk_focus() + 1);  // the arrows' owner
+    v->key_sel = (dec_table && decode_proto() != DECODE_OFF) || fft_keys() ? 0 : (uint8_t)(sk_focus() + 1);  // the arrows' owner
     v->gen_hz = (int32_t)(gen_out_freq() + 0.5);
     v->gen_mvpp = (int32_t)gen_amplitude_mv();
     v->gen_offset_mv = (int32_t)gen_offset_mv();
     fill_decode(v, si.running);
+#ifdef BOARD_HDS242S_V12
+    fill_fft(v);
+#endif
     v->refs = refs_app_mask();
     v->ref_sig = refs_signature();
     for (unsigned n = 0; n < UI_SCOPE_REFS; n++) refs_app_scale(n, &v->ref_gain[n], &v->ref_from[n], &v->ref_to[n]);
@@ -917,6 +1003,13 @@ static void direct_key(int key, unsigned rep, uint32_t now) {
         force = true;
         return;
     }
+#ifdef BOARD_HDS242S_V12
+    if (fft_keys() && fft_app_key(key, rep)) {
+        force = true;
+        return;
+    }
+    if (key >= KEY_F1 && key <= KEY_F3) fft_focus = false;  // the arrows go back to Scale, Position or Trigger
+#endif
     if (sk_key(key, rep, now, buf, sizeof buf)) {
         if (buf[0]) toast(buf, "", now);
         force = true;
@@ -943,6 +1036,9 @@ static void direct_key(int key, unsigned rep, uint32_t now) {
                     // else a toast
         if (autoset_active()) auto_toggle(now);
         else if (dec_table && decode_proto() != DECODE_OFF) scope_ui_set_dec_table(false);
+#ifdef BOARD_HDS242S_V12
+        else if (fft_app_get(FFT_F_SHOW)) fft_app_set(FFT_F_SHOW, 0), fft_focus = false;
+#endif
         else if (sk_back(buf, sizeof buf)) toast(buf, "", now);
         else view.toast[0] = 0;
         break;
@@ -985,6 +1081,9 @@ void scope_ui_key(int key, uint32_t now) {
     int r = ui_menu_key(&menu, key);
     if (r != UI_MENU_IGNORED) {
         force = true;
+#ifdef BOARD_HDS242S_V12
+        if (!ui_menu_is_open(&menu) && fft_app_get(FFT_F_SHOW)) fft_focus = true;  // closing the menu returns the arrows
+#endif
         return;
     }
     switch (key) {  // keys the menu doesn't use keep their direct meaning
@@ -1077,6 +1176,9 @@ bool scope_ui_poll(uint32_t now) {
 #endif
         last_decode = now ? now : 1;
     }
+#ifdef BOARD_HDS242S_V12
+    fft_app_poll(now);
+#endif
     if (view.toast[0] && (int32_t)(now - toast_until) >= 0) {
         view.toast[0] = 0;
     }

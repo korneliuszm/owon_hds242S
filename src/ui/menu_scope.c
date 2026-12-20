@@ -127,11 +127,35 @@ static const ui_item_t dec_items[] = {
 };
 static PAGE(dec_page, "Decode", dec_items);
 
+#ifdef BOARD_HDS242S_V12
+// The FFT view (fft_app.c): a spectrum of the stopped or running record over the grid
+static const char *const fft_windows[] = {"Hann", "Blackman", "Rect", 0};  // fft.h's order
+static const char *const fft_points[] = {"1024", "2048", "4096", 0};
+static const char *const fft_units[] = {"dB", "Linear", 0};
+static const char *const fft_ref_names[] = {"Auto", "+40dBV", "+30dBV", "+20dBV", "+10dBV", "0dBV", "-10dBV", "-20dBV", "-30dBV", "-40dBV", 0};
+static const char *const fft_range_names[] = {"Auto", "10V", "5V", "2V", "1V", "500mV", "200mV", "100mV", "50mV", "20mV", "10mV", "5mV", "2mV", "1mV", 0};
+static const char *const fft_markers[] = {"Peak", "Cursor", 0};
+static const ui_item_t fft_items[] = {
+    {"Show", UI_ITEM_TOGGLE, UI_FFT_SHOW, 0},
+    {"Source", UI_ITEM_CHOICE, UI_FFT_SOURCE, sources},
+    {"Window", UI_ITEM_CHOICE, UI_FFT_WINDOW, fft_windows},
+    {"Points", UI_ITEM_CHOICE, UI_FFT_POINTS, fft_points},
+    {"Unit", UI_ITEM_CHOICE, UI_FFT_UNIT, fft_units},
+    {"Top (dB)", UI_ITEM_CHOICE, UI_FFT_REF, fft_ref_names},
+    {"Top (lin)", UI_ITEM_CHOICE, UI_FFT_RANGE, fft_range_names},
+    {"Marker", UI_ITEM_CHOICE, UI_FFT_MARKER, fft_markers},
+};
+static PAGE(fft_page, "FFT", fft_items);
+#endif
+
 // Cursors, Measurements and Decode on F1-F3 (F4 closes)
 static const ui_item_t analyze_items[] = {
     {"Cursors", UI_ITEM_TOGGLE, UI_DISP_CURSORS, 0},
     {"Measure", UI_ITEM_MENU, 0, &ui_measure_menu},  // the page's name; it fits the F2 card
     {"Decode", UI_ITEM_MENU, 0, &dec_page},
+#ifdef BOARD_HDS242S_V12
+    {"FFT", UI_ITEM_MENU, 0, &fft_page},
+#endif
     {"Auto Setup", UI_ITEM_ACTION, UI_AN_AUTOSET, 0},
     {"Home view", UI_ITEM_ACTION, UI_AN_HOME, 0},
     {"Trigger 50%", UI_ITEM_ACTION, UI_AN_LEVEL50, 0},

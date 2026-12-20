@@ -98,6 +98,32 @@ static uint32_t stat_baud;  // the last decode's rate, for the tag
 enum decode_proto decode_proto(void) { return proto; }
 void decode_set_proto(enum decode_proto p) { proto = p; }
 int decode_capture(void) { return 0; }
+#ifdef BOARD_HDS242S_V12
+#include "fft_app.h"
+#include "ui/menu_scope.h"
+// fft_app.c stubbed: its fields, and the arrows it takes
+static int fft_val[FFT_FIELDS], fft_arrows;
+int fft_app_get(enum fft_field f) { return fft_val[f]; }
+void fft_app_set(enum fft_field f, int v) { fft_val[f] = v; }
+void fft_app_poll(uint32_t now) { (void)now; }
+bool fft_app_key(int key, unsigned rep) {
+    (void)rep;
+    if (key != KEY_LEFT && key != KEY_RIGHT && key != KEY_UP && key != KEY_DOWN) return false;
+    fft_arrows++;
+    return true;
+}
+static uint8_t fft_h[FFT_COLS];
+void fft_app_info(struct fft_info *i) {
+    memset(i, 0, sizeof *i);
+    i->h = fft_h;
+    i->state = FFT_OK;
+    i->n = 4096;
+    i->rate_hz = 1e6f;
+    i->db = true;
+    i->top = 20;
+}
+uint32_t fft_app_rev(void) { return 0; }
+#endif
 void decode_status(struct decode_status *s) {
     memset(s, 0, sizeof *s);
     s->proto = proto;
@@ -223,6 +249,29 @@ static void test_back_table(void) {
     scope_ui_set_dec_table(false);
 }
 
+#ifdef BOARD_HDS242S_V12
+// The FFT view: shown from the menu row, it owns the arrows until F1-F3 take them, Back closes it
+static void test_fft_view(void) {
+    scope_ui_set_setting(UI_FFT_SHOW, 1);
+    frame();
+    CHECK(drawn.fft.on && drawn.fft.state == 1 && drawn.key_sel == 0, "the FFT view is shown and owns the arrows");
+    CHECK(!strcmp(drawn.fft.tag, "4096 Hann") && !strcmp(drawn.fft.top, "+20dBV") && !strcmp(drawn.fft.axis[4], "500kHz"),
+          "labels: %s %s %s", drawn.fft.tag, drawn.fft.top, drawn.fft.axis[4]);
+    int before = fft_arrows;
+    key(KEY_LEFT);
+    CHECK(fft_arrows == before + 1, "an arrow goes to the FFT view");
+    key(KEY_F2);
+    frame();
+    CHECK(drawn.key_sel != 0, "F2 hands the arrows back to Position");
+    before = fft_arrows;
+    key(KEY_LEFT);
+    CHECK(fft_arrows == before, "and the FFT view no longer takes them");
+    key(KEY_BACK);
+    frame();
+    CHECK(!fft_val[FFT_F_SHOW] && !drawn.fft.on, "Back closes the view");
+}
+#endif
+
 // The tag: UART's baud in full, CAN's bit rate as the Bit rate menu has it
 static void test_tag(void) {
     static const struct {
@@ -326,6 +375,9 @@ int main(void) {
     test_tag();
     test_cards_timer();
     test_cards_boxes();
+#ifdef BOARD_HDS242S_V12
+    test_fft_view();
+#endif
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

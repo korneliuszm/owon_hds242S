@@ -338,6 +338,96 @@ static int s_act(const scpi_req_t *req) {
     return scope_ui_analyze((enum scope_ui_action)a) ? SCPI_OK : ERR_STATE;
 }
 
+
+#ifdef BOARD_HDS242S_V12
+#include "fft_app.h"
+// ---- the FFT view (fft_app.c); OpenOSC has no FFT rows, so our own commands, Rigol's names ----
+static const char *const fft_sources[] = {"CHANnel1", "CHANnel2", NULL};
+static const char *const fft_windows_w[] = {"HANNing", "BLACkman", "RECTangular", NULL};
+static const char *const fft_units_w[] = {"DB", "LINear", NULL};
+static const char *const fft_markers_w[] = {"PEAK", "CURSor", NULL};
+static const struct row fft_show = {UI_FFT_SHOW, NULL, 0, 1};
+static const struct row fft_source = {UI_FFT_SOURCE, fft_sources, 0, 1};
+static const struct row fft_window = {UI_FFT_WINDOW, fft_windows_w, 0, 2};
+static const struct row fft_unit = {UI_FFT_UNIT, fft_units_w, 0, 1};
+static const struct row fft_marker = {UI_FFT_MARKER, fft_markers_w, 0, 1};
+
+// :FFT:POINts 1024|2048|4096
+static int s_fft_points(const scpi_req_t *req) {
+    long v;
+    if (!req->params[0]) return SCPI_ERR_MISSING_PARAM;
+    if (!scpi_param_long(req->params, &v)) return SCPI_ERR_DATA_TYPE;
+    if (v != 1024 && v != 2048 && v != 4096) return ERR_RANGE;
+    scope_ui_set_setting(UI_FFT_POINTS, v == 1024 ? 0 : v == 2048 ? 1 : 2);
+    return SCPI_OK;
+}
+static int q_fft_points(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    scpi_out_int(out, 1024L << scope_ui_setting(UI_FFT_POINTS));
+    return SCPI_OK;
+}
+
+// :FFT:REFerence AUTO|<dBV> and :FFT:RANGe AUTO|<volts>: the top of the plot, the listed values only
+static int fft_top_set(const scpi_req_t *req, bool db) {
+    static const char *const autow[] = {"AUTO", NULL};
+    if (!req->params[0]) return SCPI_ERR_MISSING_PARAM;
+    uint16_t id = db ? UI_FFT_REF : UI_FFT_RANGE;
+    if (scpi_param_choice(req->params, autow) == 0) {
+        scope_ui_set_setting(id, 0);
+        return SCPI_OK;
+    }
+    double v;
+    if (!scpi_param_number(req->params, &v, NULL)) return SCPI_ERR_DATA_TYPE;
+    static const double volts[] = {10, 5, 2, 1, 0.5, 0.2, 0.1, 0.05, 0.02, 0.01, 0.005, 0.002, 0.001};
+    for (int i = 0; i < (db ? 9 : 13); i++) {
+        double want = db ? 40.0 - 10.0 * i : volts[i];
+        if (v > want - (db ? 0.5 : want * 0.01) && v < want + (db ? 0.5 : want * 0.01)) {
+            scope_ui_set_setting(id, i + 1);
+            return SCPI_OK;
+        }
+    }
+    return ERR_RANGE;
+}
+static int s_fft_ref(const scpi_req_t *req) { return fft_top_set(req, true); }
+static int s_fft_range(const scpi_req_t *req) { return fft_top_set(req, false); }
+static int q_fft_top(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    struct fft_info i;
+    fft_app_info(&i);
+    if (i.top_auto) scpi_out_str(out, "AUTO");
+    else scpi_out_sci(out, (double)i.top, 4);
+    return SCPI_OK;
+}
+
+// :FFT:PEAK? frequency (Hz), level (dBV rms), level (V rms) of the strongest line; NAN while there is no spectrum
+// :FFT:MARKer:DATA? the same at the marker; :FFT:INFO? state (OK, SLOW, OFF, FAIL, NONE), points, sample rate (Hz)
+static int q_fft_peak(const scpi_req_t *req, scpi_out_t *out) {
+    struct fft_info i;
+    fft_app_info(&i);
+    bool marker = req->ctx != NULL;
+    bool ok = i.state == FFT_OK && (marker || i.peak_ok);
+    float hz = marker ? i.cur_hz : i.peak_hz, db = marker ? i.cur_db : i.peak_db, v = marker ? i.cur_v : i.peak_v;
+    scpi_out_sci(out, ok ? (double)hz : __builtin_nan(""), 6);
+    scpi_out_str(out, ",");
+    scpi_out_sci(out, ok ? (double)db : __builtin_nan(""), 5);
+    scpi_out_str(out, ",");
+    scpi_out_sci(out, ok ? (double)v : __builtin_nan(""), 5);
+    return SCPI_OK;
+}
+static int q_fft_info(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    struct fft_info i;
+    fft_app_info(&i);
+    static const char *const names[] = {"NONE", "OK", "SLOW", "OFF", "FAIL", "BUSY"};
+    scpi_out_str(out, names[i.state < 6 ? i.state : 0]);
+    scpi_out_str(out, ",");
+    scpi_out_int(out, i.n);
+    scpi_out_str(out, ",");
+    scpi_out_sci(out, (double)i.rate_hz, 6);
+    return SCPI_OK;
+}
+#endif
+
 static const scpi_cmd_t cmds[] = {
     {":DISPlay:CONTrol", s_cont, q_cont, (void *)M_DISP},
     {":DISPlay:CONTrol:OPTions", NULL, q_cont_opt, (void *)M_DISP},
@@ -356,6 +446,19 @@ static const scpi_cmd_t cmds[] = {
     {":MEASure:SHOW", s_show, q_show, NULL},
     {":SYSTem:BEEPer", s_row, q_row, (void *)&beeper},
     {":SAVe:SHOT:SINGle", s_row, q_row, (void *)&single_save},
+#ifdef BOARD_HDS242S_V12
+    {":FFT:DISPlay", s_row, q_row, (void *)&fft_show},
+    {":FFT:SOURce", s_row, q_row, (void *)&fft_source},
+    {":FFT:WINDow", s_row, q_row, (void *)&fft_window},
+    {":FFT:UNIT", s_row, q_row, (void *)&fft_unit},
+    {":FFT:MARKer", s_row, q_row, (void *)&fft_marker},
+    {":FFT:POINts", s_fft_points, q_fft_points, NULL},
+    {":FFT:REFerence", s_fft_ref, q_fft_top, NULL},
+    {":FFT:RANGe", s_fft_range, q_fft_top, NULL},
+    {":FFT:PEAK", NULL, q_fft_peak, NULL},
+    {":FFT:MARKer:DATA", NULL, q_fft_peak, (void *)1},
+    {":FFT:INFO", NULL, q_fft_info, NULL},
+#endif
 };
 
 void menu_scpi_register(void) {

@@ -927,6 +927,40 @@ int main(int argc, char **argv) {
     view.dec_table = false;
     mock_view();
 
+#ifdef BOARD_HDS242S_V12
+    // The FFT view: a 1 kHz sine (Hann, 4096 points, a 1 MS/s record) with a floor and two harmonics; then the worst
+    // case, every column jumping over the plot (the frame goes out lean)
+    view.fft.on = true;
+    view.fft.state = 1;
+    view.fft.ch = 1;
+    view.fft.cur = 4;
+    strcpy(view.fft.tag, "4096 Hann");
+    strcpy(view.fft.marker, "1.002kHz -9.1dBV");
+    strcpy(view.fft.top, "+20dBV");
+    strcpy(view.fft.step, "10dB/div");
+    strcpy(view.fft.axis[0], "0Hz"), strcpy(view.fft.axis[1], "125kHz"), strcpy(view.fft.axis[2], "250kHz");
+    strcpy(view.fft.axis[3], "375kHz"), strcpy(view.fft.axis[4], "500kHz");
+    for (int c = 0; c < UI_FFT_COLS; c++) {
+        int h = 20 + (c * 37 % 7), d = c - 4;
+        if (d >= -3 && d <= 3) h = 150 - 12 * (d < 0 ? -d : d);
+        if (c == 8 || c == 12) h = 70 - 5 * (c / 12);
+        view.fft.h[c] = (uint8_t)h;
+    }
+    scope_screen();
+    save(argv[1], "scope-fft");
+    view.fft.manual = 1;
+    view.fft.cur = 120;
+    strcpy(view.fft.marker, "150.1kHz -52.3dBV");
+    for (int c = 0; c < UI_FFT_COLS; c++) view.fft.h[c] = (uint8_t)(c % 2 ? 160 : 5 + c % 40);
+    scope_screen();
+    save(argv[1], "scope-fft-noisy");
+    view.fft.state = 2;
+    scope_screen();
+    save(argv[1], "scope-fft-slow");
+    view.fft.on = false;
+    mock_view();
+#endif
+
     // Cursors (Display > Cursors) at 1 ms/div on CH1 (1 V/div, +2 div), cursor 1 selected; then both, CH2 at 10X
     view.cursors = true;
     view.key_sel = 4;  // Analyze has the arrows: the F4 card shows the line
