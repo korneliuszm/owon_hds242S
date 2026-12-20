@@ -263,11 +263,18 @@ static int strip_rows(const char *tag, const ui_meas_t *m, int n) {
     return n > 0 ? n : 1;
 }
 
-// A dotted panel (owner, 2026-12-04): the trace shows on every other pixel, the text over a black halo
+// A dotted panel (owner, 2026-12-04): the trace shows on every other pixel, the text over a black halo.
+// HDS242S V12: a solid panel. That board's FPGA keeps the frame as runs of one colour and starts over from the top
+// once it holds about 8192 of them; the dots alone cost about 300 runs a row, and the screen's bottom rows then
+// showed its top bar (2026-12-20, docs in hds242s/docs/). tests/ui_preview.c checks every screen's run count.
 static void strip_draw(int top, int rows, const char *tag, uint8_t tag_bg, const ui_meas_t *m, int n) {
+#ifdef BOARD_HDS242S_V12
+    gfx_fill(STRIP_X0, top, STRIP_X1 - STRIP_X0, rows * UI_STRIP_H, UI_PANEL);
+#else
     for (int y = top; y < top + rows * UI_STRIP_H; y++) {
         gfx_hdots(STRIP_X0 + (y & 1), y, STRIP_X1 - STRIP_X0 - 1, 2, UI_PANEL);
     }
+#endif
     gfx_hline(STRIP_X0, top, STRIP_X1 - STRIP_X0, UI_FRAME);
     ui_tag(STRIP_X0 + 3, top + 2, 11, tag, &font_small, tag_bg, UI_BLACK);
     int x0 = strip_x0(tag), per = (n + rows - 1) / rows, colw = (STRIP_X1 - 2 - x0) / (per ? per : 1);

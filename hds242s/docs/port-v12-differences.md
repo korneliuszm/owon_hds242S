@@ -38,3 +38,23 @@ addresses) booting the stock V12.1 app to its first LCD frames. FreeHDS's V8 fac
 | `0x0800D800` | main image |
 | ... `0x080FB800` | loader slots A and B, commit page just below `0x080FC000` |
 | `0x080FC000`-`0x080FFFFF` | Owon's flag page, unit record and calibration (never written) |
+
+## The LCD frame: a run budget (found on hardware, 2026-12-20)
+
+The V12 FPGA takes the frame exactly as V8's (reg `02` = 1, 19200 half-words to reg `01`, reg `02` = 0), but it
+seems to store it as runs of one pixel value and to start over from the frame's top after about 8192 of them. Past
+that point the panel shows the frame's first rows again, shifted sideways. FreeHDS's scope screen showed its top bar
+in place of the soft-key line, and the copy jumped whenever the measurements' digits changed.
+
+How it was found, by SWD with the core halted and an IP camera on the screen:
+- A slow test pattern (2080 runs) showed correctly. The scope frame from RAM (9218 runs) broke at about row 206, where
+  its 8192nd run falls, and a checkerboard pattern broke where its 8192nd run falls.
+- The same scope frame with a solid measurement panel (4078 runs) showed correctly.
+- Not the cause: EXMC write speed (DSET 32 and 255 changed only the shift), banded versus whole-frame sending,
+  continuous redraw, stopped acquisition, reg `F8` = 0 (stock V12.1 writes 0, we write 1), reg `03` = 1.
+
+The fix so far: on V12 the scope's measurement strip is solid instead of dotted (`src/ui/scope_screen.c`), and
+`tests/ui_preview.c` prints every preview screen's run count, with a warning over 7000 on V12. The exact cost model is
+still open: the sideways shift doesn't match a plain run count, so there is probably a longest run. Several
+text-heavy previews (self-calibration results, the system menu, cursors, a noisy meter trend) count 7000-8800 runs,
+so the budget has to be measured exactly before the check is enforced.
