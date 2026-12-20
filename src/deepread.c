@@ -21,7 +21,10 @@ static void wr32(uint8_t reg, uint32_t v) {  // low half first, as stock's 08015
 static bool wait_flag(uint8_t reg, uint32_t *waited) {
     uint32_t t0 = board_millis();
     bool ok;
-    while (!(ok = fpga_read(reg) == 1) && board_millis() - t0 < DEEP_TIMEOUT_MS) board_watchdog_feed();
+    while (!(ok = fpga_read(reg) == 1) && board_millis() - t0 < DEEP_TIMEOUT_MS) {
+        board_watchdog_feed();
+        scope_relay_poll();  // a range change's relay pulse still ends after 400 ms, not when the read does
+    }
     *waited = board_millis() - t0;
     return ok;
 }
@@ -39,6 +42,7 @@ static bool wait_mode(uint32_t *waited) {
             fpga_write(0x11, 1);
         }
         board_watchdog_feed();
+        scope_relay_poll();
     }
     *waited = board_millis() - t0;
     return ok;

@@ -87,6 +87,7 @@ bool scope_set_range(int r);         // CH1 range index 0 (10 mV) to 9 (10 V); f
 // 0x2A and 0x58, the pulse ended by scope_poll or scope_relay_poll 400 ms later
 bool scope_set_range_ch(int ch, int r);
 void scope_relay_poll(void);         // ends the relay pulse when its time is up; every pass, in every screen
+bool scope_relay_pulsing(void);      // the attenuator relays' coils are driven (500 ms after a 200 mV <-> 500 mV change)
 void scope_relay_release(void);      // ends it now (before a hand-over to the loader)
 bool scope_set_display(int ch, bool on);  // CH2 only: CH1 stays on
 #define SCOPE_PROBE_DEFAULT 10  // both channels at boot and after Restore defaults (owner, 2026-11-30; 1X before)

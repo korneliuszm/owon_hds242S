@@ -14,6 +14,10 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
 - UART decode of a stream sent back to back (no idle a frame long in the record) syncs on a real start bit: of the
   falling edges within the first three frames, the one whose decode of the record has the fewest framing errors. Before,
   a record starting inside a character showed a few wrong bytes, some unflagged.
+- A range change's attenuator relay pulse ends on time during a record read too (deep reads poll it while they wait),
+  and decode skips its capture while the relays switch: on the HDS242S, 2 <-> 5 V/div (10x probe) with decode on
+  held the coils through a 1 s timeout.
+- Decode's running list sizes each box to its text: three-digit decimal values showed as empty boxes.
 - HDS242S V12 board (`FREEHDS_BOARD=HDS242S_V12`): the screen keeps within its FPGA's 8192-run frame store (a solid
   measurement strip, a leaner meter trend, a test of every preview screen); deep reads repeat `11` = 1 while waiting for
   `4E` (decode timed out); decode is "too slow" without reading for records over 350 ms, and spaces its captures by

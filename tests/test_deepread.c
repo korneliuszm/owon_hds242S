@@ -43,6 +43,7 @@ static unsigned restores, runs, stops;
 void scope_window(struct scope_window *w) { *w = (struct scope_window){852, 20, 300, 500000, 8000, false, -147, 3967, 4031, 4033, 0}; }
 bool scope_redraw_needed(void) { return !running || paused || waiting; }
 void scope_deep_restore(void) { restores++; }
+void scope_relay_poll(void) {}
 bool scope_pause(bool on) {  // scope.c's: the run state stays
     if (on == paused || (on && !running)) return false;
     paused = on;

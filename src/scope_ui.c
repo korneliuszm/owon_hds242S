@@ -28,6 +28,7 @@
 #include "selfcal.h"
 #include "selfcal_ui.h"
 #include "settings.h"
+#include "ui/fonts.h"
 #include "ui/menu_scope.h"
 #include "ui/scope_screen.h"
 #include "ui_time.h"
@@ -43,7 +44,7 @@
 #define DECODE_FROM_BOOT_MS 4000U  // V12: no decode capture before this (below)
 #define DECODE_MS 500U   // a decode capture this often while a protocol is chosen (each stops acquisition briefly)
 #define LIST_X0 80       // running: decoded frames listed from here (columns), after the tag,
-#define LIST_PITCH 23    // one box per frame,
+#define LIST_PITCH 23    // one box per frame (a wider text widens its box),
 #define LIST_W 21        // wide enough for "4F" or "50W"
 #define COUNTS_PER_DIV 25
 
@@ -574,18 +575,22 @@ static void fill_decode(ui_scope_view_t *v, bool live) {
     // Running, the capture is another acquisition than the drawn one (its trigger may sit on another edge of
     // the pattern), so boxes can't be placed: list the frames in order. Stopped, the record is the drawn one.
     unsigned nl = 0;
+    int lx = LIST_X0;
     for (unsigned i = 0; i < n; i++) {
         ui_dec_label_t *d = &v->labels[nl];
-        if (live) {
-            d->x0 = (int16_t)(LIST_X0 + (int)nl * LIST_PITCH);
-            d->x1 = (int16_t)(d->x0 + LIST_W - 1);
+        decode_label_text(d->text, sizeof d->text, &l[i], p);
+        if (live) {  // as wide as the text needs ("114" in decimal), LIST_W at least
+            int w = gfx_text_width(d->text, &font_small) + 4;
+            if (w < LIST_W) w = LIST_W;
+            d->x0 = (int16_t)lx;
+            d->x1 = (int16_t)(lx + w - 1);
             if (d->x1 > 299) break;
+            lx += w + LIST_PITCH - LIST_W;
         } else {
             d->x0 = (int16_t)l[i].x0;
             d->x1 = (int16_t)l[i].x1;
         }
         nl++;
-        decode_label_text(d->text, sizeof d->text, &l[i], p);
         d->error = (l[i].flags & (DEC_F_FRAMING | DEC_F_PARITY)) != 0;
     }
     v->nlabels = (uint8_t)nl;
@@ -1056,6 +1061,9 @@ bool scope_ui_poll(uint32_t now) {
 #else
     bool decode_may = true;
 #endif
+    // Not while the attenuator relays switch: the record would straddle the switch, and on V12 every read started then
+    // timed out (2 <-> 5 V/div with a 10x probe, 4 of 4, 2026-12-20)
+    decode_may = decode_may && !scope_relay_pulsing();
     if (decode_may && decode_proto() != DECODE_OFF && (now - last_decode >= decode_gap || last_decode == 0)) {
 #ifdef BOARD_HDS242S_V12
         uint32_t t0 = board_millis();

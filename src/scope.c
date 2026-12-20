@@ -215,6 +215,8 @@ void scope_relay_poll(void) {
     if (relay.pulsing && (int32_t)(board_millis() - relay.off_at) >= 0) scope_relay_release();
 }
 
+bool scope_relay_pulsing(void) { return relay.pulsing; }
+
 void scope_relay_release(void) {
     if (!relay.pulsing) return;
     wr(0xAE, 0);
