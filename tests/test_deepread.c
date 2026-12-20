@@ -19,6 +19,12 @@ static int failures, checks;
         }                                                                   \
     } while (0)
 
+#ifdef BOARD_HDS242S_V12
+#define V12 3  // 11 = 1 repeated until 4E (deepread.c); the fake takes the third: every later write three places on
+#else
+#define V12 0
+#endif
+
 // --- fakes ---------------------------------------------------------------------------------------------
 
 static uint32_t now_ms;
@@ -46,18 +52,20 @@ bool scope_pause(bool on) {  // scope.c's: the run state stays
 }
 
 static uint16_t regs[256];
-static uint32_t writes[64], nwrites;
+static uint32_t writes[2048], nwrites;
+static unsigned pokes;  // 11 = 1 written in deep-read mode
 static uint32_t stream[2];  // next value index of 0x4B, 0x4C
 
 void fpga_write(uint8_t r, uint16_t v) {
     regs[r] = v;
-    if (nwrites < 64) writes[nwrites++] = (uint32_t)r << 16 | v;
+    if (nwrites < 2048) writes[nwrites++] = (uint32_t)r << 16 | v;
+    if (r == 0x11 && v == 1 && regs[0x39] == 1) pokes++;
     if (r == 0x3A) stream[0] = stream[1] = 0;  // a readout starts the streams at the record's start
 }
 
 uint16_t fpga_read(uint8_t r) {
     switch (r) {
-    case 0x4E: return !never_4e && regs[0x39] == 1;
+    case 0x4E: return !never_4e && regs[0x39] == 1 && (!V12 || pokes >= 3);  // V12: the first pokes are ignored
     case 0x3B: return !never_3b && regs[0x3A] == 1;
     case 0x3E: return !running || paused;
     case 0x4B:
@@ -77,15 +85,11 @@ static void reset(void) {
     nwrites = 0;
     restores = runs = stops = 0;
     never_4e = never_3b = waiting = false;
+    pokes = 0;
 }
 
 static int8_t out[DEEP_LEN];
 
-#ifdef BOARD_HDS242S_V12
-#define V12 1  // 11 = 1 straight after 39 = 1 (deepread.c): every later write one place on
-#else
-#define V12 0
-#endif
 
 static void test_sequence(void) {
     reset();
@@ -95,7 +99,7 @@ static void test_sequence(void) {
     // 11 = 1, 3A = 1; after the blocks 39 = 0, 4D = 1
     static const uint32_t want[] = {0x390001,
 #if V12
-                                    0x110001,
+                                    0x110001, 0x110001, 0x110001,
 #endif
                                     0x220000, 0x230000, 0x1C0000, 0x1D0000, 0x1E0001, 0x1F0000,
                                     0x201F40, 0x210000, 0x250001, 0x110001, 0x3A0001, 0x390000, 0x4D0001};
@@ -118,8 +122,8 @@ static void test_timeouts(void) {
     reset();
     never_4e = true;
     CHECK(deep_read(1, out, 10) == -1);
-    CHECK(writes[0] == 0x390001 && writes[1 + V12] == 0x390000 && writes[2 + V12] == 0x4D0001 && nwrites == 3 + V12 &&
-          restores == 1);
+    CHECK(writes[0] == 0x390001 && writes[nwrites - 2] == 0x390000 && writes[nwrites - 1] == 0x4D0001 && restores == 1);
+    CHECK(V12 ? nwrites > 100 && writes[1] == 0x110001 && writes[nwrites - 3] == 0x110001 : nwrites == 3);
     reset();
     never_3b = true;
     CHECK(deep_read(1, out, 10) == -1 && writes[nwrites - 1] == 0x4D0001 && restores == 1);

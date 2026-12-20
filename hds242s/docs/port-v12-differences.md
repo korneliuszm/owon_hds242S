@@ -75,5 +75,10 @@ deep_hold's pause (`2D` = 1) the V12 FPGA never raised `4E` for `39` = 1. Tried 
 `39` = 1 while running, then `2D` = 1, gave `4E` after 3-10 ms; `2D` = 1, `39` = 1, `11` = 1 gave it after about 3 ms
 (4 of 4 each). Stock V12.1's read (`08026A20`) writes `39` = 1, waits for `4E`, sets the window, `3A` = 1, waits for
 `3B`, reads, then `39` = 0 and `4D` = 1. `3B` read 1 even before `3A` was written, so its wait proves nothing here.
-FreeHDS on V12 writes `11` = 1 right after `39` = 1 (`src/deepread.c`). Still to check: samples against a known
-signal.
+That SWD result misled: there milliseconds passed between writes. One `11` = 1 right after `39` = 1 (e4d1f79) is
+ignored. A program in RAM found that a single write after a fixed delay works only sometimes (at 500 us/div never
+before 2.5 ms, at 3 ms not, from 4 ms yes; other timebases differ), while `11` = 1 repeated every ms until `4E` came
+in 7 of 7 tries after 1-14 ms (500 us/div 7-9 ms). `3B` does fall after `3A` = 1 and returns in about 8 us: its
+earlier "always 1" was SWD's slowness. FreeHDS on V12 now repeats `11` = 1 every ms while waiting for `4E`
+(`src/deepread.c` `wait_mode`). With that done over SWD, the scope's decoder read a CH341's "FreeHDS 0123" at 9600
+and 115200 baud (auto baud), no timeouts, about 48 polls a second. Slower timebases than index `0x11` are unchecked.

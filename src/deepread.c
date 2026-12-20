@@ -26,6 +26,27 @@ static bool wait_flag(uint8_t reg, uint32_t *waited) {
     return ok;
 }
 
+// 4E after 39 = 1. V12's FPGA raises it only after 11 = 1, written once the paused acquisition lets it take, which
+// one write at a fixed delay missed at some timebases: 11 = 1 every ms until 4E came in 7 of 7 tries, after 1-14 ms
+// (500 us/div 7-9 ms; a program in RAM, 2026-12-20, hds242s/docs/port-v12-differences.md).
+static bool wait_mode(uint32_t *waited) {
+#ifdef BOARD_HDS242S_V12
+    uint32_t t0 = board_millis(), poked = t0 - 1U;
+    bool ok;
+    while (!(ok = fpga_read(0x4E) == 1) && board_millis() - t0 < DEEP_TIMEOUT_MS) {
+        if (board_millis() != poked) {
+            poked = board_millis();
+            fpga_write(0x11, 1);
+        }
+        board_watchdog_feed();
+    }
+    *waited = board_millis() - t0;
+    return ok;
+#else
+    return wait_flag(0x4E, waited);
+#endif
+}
+
 int deep_read(int ch, int8_t *dst, unsigned n) {
     struct scope_window w;
     scope_window(&w);
@@ -40,12 +61,7 @@ int deep_read(int ch, int8_t *dst, unsigned n) {
     bool held = deep_hold();
 
     fpga_write(0x39, 1);  // deep-read mode
-#ifdef BOARD_HDS242S_V12
-    // V12's FPGA raises 4E only after 11 = 1 once the acquisition is stopped or paused (as here, by deep_hold or Stop):
-    // without it 4E stayed 0 for 1.5 s, and with it 4E came after about 3 ms (SWD, 2026-12-20, hds242s/docs/).
-    fpga_write(0x11, 1);
-#endif
-    if (wait_flag(0x4E, &info.mode_wait_ms)) {
+    if (wait_mode(&info.mode_wait_ms)) {
         what = "3B";
         wr32(0x22, 0);  // window: no shift, from sample 0, one sample per value, the whole record
         wr32(0x1C, 0);
