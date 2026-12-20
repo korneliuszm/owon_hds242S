@@ -81,13 +81,23 @@ static void reset(void) {
 
 static int8_t out[DEEP_LEN];
 
+#ifdef BOARD_HDS242S_V12
+#define V12 1  // 11 = 1 straight after 39 = 1 (deepread.c): every later write one place on
+#else
+#define V12 0
+#endif
+
 static void test_sequence(void) {
     reset();
     running = true;
     CHECK(deep_read(1, out, DEEP_LEN) == (int)DEEP_LEN);
     // Running: stopped for the read (so 11 = 1 as when stopped), restarted after. 39 = 1, window 22-25,
     // 11 = 1, 3A = 1; after the blocks 39 = 0, 4D = 1
-    static const uint32_t want[] = {0x390001, 0x220000, 0x230000, 0x1C0000, 0x1D0000, 0x1E0001, 0x1F0000,
+    static const uint32_t want[] = {0x390001,
+#if V12
+                                    0x110001,
+#endif
+                                    0x220000, 0x230000, 0x1C0000, 0x1D0000, 0x1E0001, 0x1F0000,
                                     0x201F40, 0x210000, 0x250001, 0x110001, 0x3A0001, 0x390000, 0x4D0001};
     CHECK(nwrites == sizeof want / sizeof want[0] && memcmp(writes, want, sizeof want) == 0);
     CHECK(restores == 1 && stops == 1 && runs == 1 && running && !paused);
@@ -100,7 +110,7 @@ static void test_sequence(void) {
     reset();
     running = false;
     CHECK(deep_read(2, out, 100) == 100);
-    CHECK(writes[9] == 0x250001 && writes[10] == 0x110001 && writes[11] == 0x3A0001);
+    CHECK(writes[9 + V12] == 0x250001 && writes[10 + V12] == 0x110001 && writes[11 + V12] == 0x3A0001);
     CHECK(out[0] == value(2, 0) && out[99] == value(2, 99));
 }
 
@@ -108,7 +118,8 @@ static void test_timeouts(void) {
     reset();
     never_4e = true;
     CHECK(deep_read(1, out, 10) == -1);
-    CHECK(writes[0] == 0x390001 && writes[1] == 0x390000 && writes[2] == 0x4D0001 && nwrites == 3 && restores == 1);
+    CHECK(writes[0] == 0x390001 && writes[1 + V12] == 0x390000 && writes[2 + V12] == 0x4D0001 && nwrites == 3 + V12 &&
+          restores == 1);
     reset();
     never_3b = true;
     CHECK(deep_read(1, out, 10) == -1 && writes[nwrites - 1] == 0x4D0001 && restores == 1);

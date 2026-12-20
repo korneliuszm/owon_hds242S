@@ -40,6 +40,11 @@ int deep_read(int ch, int8_t *dst, unsigned n) {
     bool held = deep_hold();
 
     fpga_write(0x39, 1);  // deep-read mode
+#ifdef BOARD_HDS242S_V12
+    // V12's FPGA raises 4E only after 11 = 1 once the acquisition is stopped or paused (as here, by deep_hold or Stop):
+    // without it 4E stayed 0 for 1.5 s, and with it 4E came after about 3 ms (SWD, 2026-12-20, hds242s/docs/).
+    fpga_write(0x11, 1);
+#endif
     if (wait_flag(0x4E, &info.mode_wait_ms)) {
         what = "3B";
         wr32(0x22, 0);  // window: no shift, from sample 0, one sample per value, the whole record

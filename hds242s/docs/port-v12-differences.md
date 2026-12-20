@@ -66,3 +66,14 @@ What FreeHDS does about it on V12:
   7400. The most now: self-calibration results 8036, cursors 7651, the system menu 7299.
 - `src/frame.c` counts the entries of every frame it sends: `frame_entries_max()` (read over SWD) shows whether a
   screen overflowed on the hardware.
+
+## Deep read (decode, waveform reads): 4E needs 11 = 1 (found on hardware, 2026-12-20)
+
+With decode on, every deep read gave up after 1 s ("UART timeout" on screen, the scope polled once a second): after
+deep_hold's pause (`2D` = 1) the V12 FPGA never raised `4E` for `39` = 1. Tried over SWD with the core halted:
+`2D` = 1 then `39` = 1 left `4E` at 0 for 1.5 s (also with `2D` = 0 after it, or `2D` = 1 straight after `39`);
+`39` = 1 while running, then `2D` = 1, gave `4E` after 3-10 ms; `2D` = 1, `39` = 1, `11` = 1 gave it after about 3 ms
+(4 of 4 each). Stock V12.1's read (`08026A20`) writes `39` = 1, waits for `4E`, sets the window, `3A` = 1, waits for
+`3B`, reads, then `39` = 0 and `4D` = 1. `3B` read 1 even before `3A` was written, so its wait proves nothing here.
+FreeHDS on V12 writes `11` = 1 right after `39` = 1 (`src/deepread.c`). Still to check: samples against a known
+signal.
