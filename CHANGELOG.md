@@ -6,6 +6,14 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
 
 ## Unreleased
 
+- Decode log (owner, 2026-12-20; HDS242S V12 first): Decode > Log (`:DECode:LOG:STATe ON`) stores every frame the decoder reads
+  into the data flash `0x170000`-`0x1FFFFF` (576 KB, up to 8 logs), until the area is full: Modbus RTU and UART as frames
+  (time in microseconds, duration, baud, the bytes, flags for a bad CRC, a frame cut by the record's edge, framing and parity
+  errors), the other decoders item by item, and a gap record for each stretch the FPGA recorded nothing (windows, microseconds,
+  bytes lost). `tools/host/declog.py` fetches a log and writes CSV or hex lines (`docs/scpi.md` "Decode log"). While it runs the
+  decoder reads back to back (the scope still draws twice a second), and a read waits for a whole record (`deep_set_fresh`).
+- Fix: a decode read of a running acquisition could return the last record's tail behind the new samples (it waited too
+  briefly); only the decode log asks for the longer wait.
 - USB drive: `SETTINGS.TXT` is 2,048 bytes (it was 1,024): its last lines were cut off.
 - FFT view on the scope (HDS242S V12 only; owner, 2026-12-20): Analyze > FFT > Show draws the spectrum of CH1 or CH2
   in place of the waveform, from a 1K, 2K or 4K point record read about 2.5 times a second while running, or once on

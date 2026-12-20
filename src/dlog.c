@@ -390,7 +390,7 @@ bool dlog_active(void) { return L.chip && L.prep; }
 
 // --- stored logs --------------------------------------------------------------------------------------------
 
-unsigned dlog_list(struct dlog_view v[DLOG_LOGS]) {
+unsigned dlog_list(struct dlog_view v[DLOG_VIEWS]) {
     unsigned k = 0;
     for (unsigned j = 0; L.chip && j < L.n; j++) {
         const struct log *g = &L.g[j];

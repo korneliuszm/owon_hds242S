@@ -11,6 +11,8 @@ static int8_t buf[DEEP_BUF_LEN] __attribute__((aligned(8)));  // aligned: lent t
 static struct deep_info info;
 static uint32_t (*clk)(void);
 static void (*idle_fn)(uint32_t waited_us);
+static bool fresh_wait;
+#define DEEP_FRESH_MAX_MS 400U
 
 void deep_set_clock(uint32_t (*us)(void)) { clk = us; }
 void deep_set_idle(void (*idle)(uint32_t waited_us)) { idle_fn = idle; }
@@ -63,6 +65,26 @@ static bool wait_mode(uint32_t *waited) {
 #endif
 }
 
+void deep_set_fresh(bool on) { fresh_wait = on; }
+
+// Running, the record the FPGA holds is whole only a record's length (and an eighth) after the acquisition's last restart,
+// which the read before this one made; sooner a pause freezes a record with this run's samples at its head and the last
+// one's behind them (the decode log saw the same frames again and again, 2026-12-20). Rolling or slower than the limit: no wait.
+static void wait_fresh(void) {
+    struct scope_info si;
+    struct scope_window w;
+    scope_info(&si);
+    scope_window(&w);
+    if (!fresh_wait || !si.running || si.state == SCOPE_STOP || w.roll || !(w.rate_hz > 0)) return;
+    uint32_t need = (uint32_t)((float)w.len * 1125.0f / (float)w.rate_hz) + 5U;  // ms: a record, an eighth, 5 ms
+    if (need > DEEP_FRESH_MAX_MS) return;
+    while (board_millis() - si.setup_ms < need) {
+        board_watchdog_feed();
+        scope_relay_poll();
+        idle();
+    }
+}
+
 int deep_read(int ch, int8_t *dst, unsigned n) {
     struct scope_window w;
     scope_window(&w);
@@ -73,6 +95,7 @@ int deep_read(int ch, int8_t *dst, unsigned n) {
     const char *what = "4E";
     info.ready_wait_ms = 0;
     info.start_us = stamp();  // before deep_hold(): its wait for 3E counts
+    wait_fresh();
     // Stopped while reading: a capture finishing mid-read reset the window after the first block, and the
     // rest came at the screen's step (edges 25x too close, 2026-11-29). Nested in deep_hold() it is a no-op.
     bool held = deep_hold();

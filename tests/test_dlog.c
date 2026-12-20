@@ -69,7 +69,7 @@ struct tally {
 static void readback(uint32_t session, struct tally *t, bool strict) {
     static uint8_t sec[DF_SECTOR];
     memset(t, 0, sizeof *t);
-    struct dlog_view l[DLOG_LOGS];
+    struct dlog_view l[DLOG_VIEWS];
     unsigned n = dlog_list(l);
     for (unsigned j = 0; j < n; j++) {
         if (l[j].session != session) continue;
@@ -108,7 +108,7 @@ static void readback(uint32_t session, struct tally *t, bool strict) {
 
 static void basic(void) {
     fresh();
-    struct dlog_view l[DLOG_LOGS];
+    struct dlog_view l[DLOG_VIEWS];
     CHECK(dlog_list(l) == 0 && !dlog_running() && !dlog_active());
     uint32_t sig = dlog_signature();
     CHECK(clock_set(1796333645U, -300, 1796333645U, now));
@@ -132,7 +132,7 @@ static void basic(void) {
     if (getenv("DLOG_DUMP")) {  // the whole log as downloaded, for tools/host/declog.py's test
         static uint8_t sec[DF_SECTOR];
         FILE *f = fopen(getenv("DLOG_DUMP"), "wb");
-        struct dlog_view dv[DLOG_LOGS];
+        struct dlog_view dv[DLOG_VIEWS];
         unsigned dn = dlog_list(dv);
         for (uint32_t k = 0; f && dn && k < dv[0].sectors; k++) {
             dlog_read_sector(1, k, sec);
@@ -207,7 +207,7 @@ static void full(void) {
         if (i % 4U == 0) pass();
     }
     CHECK(!dlog_running() && dlog_last_end() == DLOG_END_FULL);
-    struct dlog_view l[DLOG_LOGS];
+    struct dlog_view l[DLOG_VIEWS];
     CHECK(dlog_list(l) == 1 && l[0].sectors == DLOG_SECTORS_MAX);
     struct tally t;
     readback(1, &t, true);
@@ -224,11 +224,32 @@ static void full(void) {
     CHECK(t.frames < first && t.frames > 0);
     fd_power_cycle();
     boot();
-    struct dlog_view b[DLOG_LOGS];
+    struct dlog_view b[DLOG_VIEWS];
     CHECK(dlog_list(b) == 2 && !memcmp(b, l, sizeof b[0] * 2U) && fd_clean_dlog());
 }
 
 // Stale bytes in the area (a torn erase, or anything): the start erases them
+// Eight stored logs and a ninth running: the list holds all nine (the screen and SCPI list them while it runs; it was
+// the hang of DEC:LOG:STAT? on the scope, 2026-12-20, a list one entry too small)
+static void nine(void) {
+    fresh();
+    for (unsigned k = 0; k < DLOG_LOGS + 1U; k++) {
+        CHECK(dlog_start(8, 0, now));
+        for (unsigned i = 0; i < 300U; i++) {
+            CHECK(put_frame(i));
+            if (i % 20U == 19U) run_ms(100);
+        }
+        if (k < DLOG_LOGS) dlog_stop();
+        else run_ms(300);
+        struct dlog_view l[DLOG_VIEWS + 1U];
+        l[DLOG_VIEWS].session = 0xDEADU;  // a guard past the list's room
+        unsigned n = dlog_list(l);
+        CHECK(n <= DLOG_VIEWS && l[DLOG_VIEWS].session == 0xDEADU);
+        if (k >= DLOG_LOGS) CHECK(n == DLOG_VIEWS);
+    }
+    dlog_stop();
+}
+
 static void stale(void) {
     fresh();
     for (uint32_t a = DF_DLOG_BASE; a < DF_DLOG_BASE + 3U * DF_SECTOR; a += 97) fd_poke(a, 0x12);
@@ -265,7 +286,7 @@ static void cuts(void) {
             fd.tear = 0;
             boot();
             struct tally t;
-            struct dlog_view l[DLOG_LOGS];
+            struct dlog_view l[DLOG_VIEWS];
             if (dlog_list(l)) {
                 readback(1, &t, true);
                 CHECK(t.bad == 0 && t.frames <= i);
@@ -310,6 +331,7 @@ int main(void) {
     timing();
     overflow();
     full();
+    nine();
     stale();
     cuts();
     no_erase();

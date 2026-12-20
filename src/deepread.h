@@ -24,6 +24,10 @@ void deep_set_clock(uint32_t (*us)(void));
 void deep_set_idle(void (*idle)(uint32_t waited_us));
 const struct deep_info *deep_stats(void);
 
+// On: a read of a running acquisition first waits until its record is whole (a record's length after the last restart,
+// up to 400 ms; not rolling). The decode log asks for it; the 0.5 s decode cycle never needed it.
+void deep_set_fresh(bool on);
+
 // n (<= DEEP_LEN) values of CH1 or CH2, signed counts (25 per division, as the screen readout).
 // Returns n, or -1 if a ready flag didn't come; the acquisition setup is restored either way.
 int deep_read(int ch, int8_t *dst, unsigned n);

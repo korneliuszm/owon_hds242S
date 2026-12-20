@@ -388,6 +388,13 @@ So 9600 baud wants 200 us-1 ms, 115200 baud 20-100 us; I2C at 100 kHz 200 us (25
 record), at 400 kHz 50-200 us. "Baud detected from": below it a bit is longer than the 511 samples detection counts, so
 set the baud.
 
+
+**Decode log.** Decode > Log (on the V12 builds) stores the decoded frames in the scope's flash while the acquisition runs; the
+tag shows `REC n` and the frame count. Meant for a few minutes of Modbus RTU in the field, for analysis at the desk. The FPGA's
+records are not continuous (about half the time at 5 ms/div), so the log marks each gap; frames cut at a record's edge carry a
+flag. Fetch it with `tools/host/declog.py` ([scpi.md](scpi.md#decode-log)); 576 KB hold about 10 minutes of 8-byte frames every 20 ms.
+The log stops when the area is full. Settings (protocol, channel, timebase) are best fixed before it starts.
+
 ## Meter
 
 On entering the meter screen for the first time the firmware restarts the meter chip (U15) and then selects the last

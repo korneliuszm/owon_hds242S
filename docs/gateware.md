@@ -61,7 +61,8 @@ with Owon's image kept as a fallback the FPGA picks by itself. Proposal, nothing
   flash, checks it whole (length, CRC, sync word), then erases and programs the primary range and verifies it by
   reading back. A failed write leaves a primary that does not load, so the FPGA boots golden and FreeHDS keeps
   running. The staging area (about 1 MB) would be the unused `0x100000`-`0x1FFFFF` of the data flash, which the owner
-  gave to the logs: needs the owner and an entry in `dataflash_policy.c`.
+  gave to the logs: needs the owner and an entry in `dataflash_policy.c`. The decode log took `0x170000`-`0x1FFFFF` (2026-12-20),
+  leaving `0x100000`-`0x16FFFF` (448 KB).
 - **The firmware tells which gateware runs** from an ID register in ours (stock reads differently at that index) and
   drives either one, so a fallback to golden still gives a working scope.
 - **Our gateware leaves the configuration balls alone** (the SPI1 lines, PROGRAMN, INITN, DONE): stock's app reads the

@@ -103,6 +103,7 @@ bool dlog_app_on(void) { return dlog_running(); }
 bool dlog_app_set(bool on, uint32_t now_ms) {
     if (!on) {
         dlog_stop();
+        deep_set_fresh(false);
         return true;
     }
     enum decode_proto p = decode_proto();
@@ -111,6 +112,7 @@ bool dlog_app_set(bool on, uint32_t now_ms) {
     decode_uart_format(&f);
     if (!dlog_start((uint8_t)p, (uint8_t)((f.bits - 5U) | f.parity << 2 | (f.stop - 1U) << 4), now_ms)) return false;
     have_prev = false;
+    deep_set_fresh(true);
     log_printf("decode log: started (%u)", (unsigned)p);
     return true;
 }
@@ -155,7 +157,7 @@ static int q_state(const scpi_req_t *req, scpi_out_t *out) {
 static int q_status(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
     struct dlog_stats s;
-    struct dlog_view v[DLOG_LOGS];
+    struct dlog_view v[DLOG_VIEWS];
     unsigned n = dlog_list(v);
     dlog_stats(&s);
     long f[] = {dlog_running(), n ? v[n - 1U].session : 0, s.frames, s.items, s.bytes, s.windows, s.dead_us, s.dropped,
@@ -170,7 +172,7 @@ static int q_status(const scpi_req_t *req, scpi_out_t *out) {
 // DEC:LOG:LIST? -> "session,start,sectors,first,protocol,format;..." oldest first (start: local seconds, 0 none)
 static int q_list(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
-    struct dlog_view v[DLOG_LOGS];
+    struct dlog_view v[DLOG_VIEWS];
     unsigned n = dlog_list(v);
     if (!n) scpi_out_str(out, "NONE");
     for (unsigned i = 0; i < n; i++) {

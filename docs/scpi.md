@@ -269,6 +269,28 @@ that we have not built `-241`.
 | `DEC:CAN:SOUR CHAN1\|CHAN2\|DIFF`, `DEC:CAN:BITR <5000-1000000>\|AUTO`, `DEC:CAN:SAMP <10-90>`, `?` | Classical CAN (ISO 11898-1): a transceiver's RXD on one channel (default; it sets `DEC:UART:SOUR` too), or `DIFF` CANH on CH1 minus CANL on CH2, as RS-485's. Bit rate (default `AUTO`: found from the shortest pulses, then the nearest usual rate within 3 %; its own setting, not UART's baud) and sample point in % (default 75). Each frame after 7 recessive bits is read from its SOF, resynchronised on every edge, destuffed and its CRC-15 checked. `DEC:DATA?` text: `ID123` or `ID1ABCDEF0` (29 bits), `R` a remote frame, `FD123` a CAN FD frame, `!` a stuff error, a recessive res bit or a data phase under 4 samples a bit (the frame ends there); data `48`; `CK1A2B` the CRC (`?` it, or FD's stuff count, wrong; `-` not acknowledged; `!` a form error). The data column holds the ID or CRC in hex, flags bit 7 a 29-bit ID, bit 8 an FD frame, bit 9 its BRS, bits 12-15 the DLC. Kept over power-off: the source and bit rate (System > Decode > Input, Bit rate); not kept: the sample point. No `DEC:CAN:THR` |
 | `DEC:CAN:FD:BITR <5000-10000000>`, `DEC:CAN:FD:SAMP <10-90>`, `?` | CAN FD's data phase (frames with BRS, from BRS's sample point to the CRC delimiter's): rate (default 2000000) and sample point (default 75). As OpenOSC, a data rate below a set `DEC:CAN:BITR`, or a nominal rate above the data rate, is `-221`. FD frames are read whatever the setting: up to 64 bytes, the stuff count (Gray code and parity) and CRC-17 or CRC-21 checked. `BITR AUTO` finds Classical CAN's rate: on an FD bus the shortest pulses are data bits, so set the nominal rate. Not kept over power-off |
 
+## Decode log
+
+Ours. Stores what the decoder reads in the data flash (`0x170000`-`0x1FFFFF`, 144 sectors of 4 KB, up to 8 logs in a ring;
+format in `src/dlog.h`) for later analysis: Modbus RTU and UART as frames with a microsecond timestamp, the other protocols
+item by item. Needs a protocol on (`-221` otherwise) and the scope screen. It runs while the acquisition runs (a stopped
+record would be stored again and again), with the decoder reading back to back; a read waits until its record is whole, so
+**the FPGA's records do not follow each other**: at 5 ms/div (100 kS/s, a 80 ms record) about 46 % of the time is
+recorded, the rest is gaps, each stored as a gap record with the bytes lost in it. A frame cut by a record's edge is stored
+with the `cut` flag. Pick a baud 5 samples a bit or more and the slowest timebase that allows it. A log ends when the area
+is full (`end` 2; the oldest log is evicted when the next starts) or on a flash error; frames queued by then are lost.
+
+| Command | Reply / effect |
+|---|---|
+| `DEC:LOG:STAT 0\|1`, `?` | Stop or start a log with the decoder's protocol and UART format (`-241` if no flash) |
+| `DEC:LOG:STATus?` | `running,session,frames,items,bytes,windows,dead_us,dropped,sectors,captures,end` (end 0 none, 1 stopped, 2 full, 3 failed) |
+| `DEC:LOG:LIST?` | `session,start,sectors,first,protocol,format;...` oldest first, or `NONE` |
+| `DEC:LOG:SECT? session,k` | Sector k of a log as a 4096-byte definite block (`-222` if it is not stored) |
+
+`tools/host/declog.py` wraps them: `start`, `stop`, `status`, `list`, `get SESSION [file]`, `csv`, `hex`. CSV columns: `t_s`,
+`type` (FRAME, GAP, ITEM, END), `dur_us`, `addr`, `func`, `len`, `status` (ok, crc_bad, cut, short...), `hex`, `extra`.
+Measured 2026-12-20 on a 9600 baud Modbus stream from a USB serial converter: timestamps within 3 ms of the sender's.
+
 ## FFT
 
 Ours (OpenOSC's `WAV:SPEC?` stays unsupported): the scope's own spectrum view, HDS242S V12 builds only (`-113` elsewhere).

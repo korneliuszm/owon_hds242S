@@ -903,6 +903,22 @@ log's start, the shot's key press, the record's Save; files from before a time w
 time of the drive's list), the meter log's CSV header, About (rebuilt each second while open: `sysmenu_about_tick`) and
 `INFO.TXT` (`time=`). Not on the screens (owner). `tools/clockcheck.py` measures it against a computer to about 0.1 s.
 
+## Decode log
+
+`dlog.c` (hardware-free over the data-flash driver, host test `test_dlog.c`) and `dlog_app.c` (the glue). Region `0x170000`-`0x1FFFFF`
+(144 sectors; the old stock bytes below `0x16F000` stay unerased; it ends where the meter logs begin). A ring of tagged 4 KB
+sectors like `mlog.c` (tag: magic `OSDL`, session, index, start, protocol, format, CRC-32); records `len,type,flags,body,check`
+never cross a sector and are protected by a 2-byte CRC, so a torn record ends the parse (no commit byte). Frames go into a 3 KB
+RAM queue and are flushed in 256-byte chunks at 128 queued bytes or after 250 ms; the next sector is blank-checked and erased
+ahead without waiting. The deep read's idle hook (`deep_set_idle`) programs flash during the FPGA wait. Timestamps: the µs clock
+(`df_now_us`) stamps the end of each read, the record's start is that minus samples/rate; the stretch between a record's end and
+the next one's start is a dead window, counted in the gap records. **Found on the bench (2026-12-20):** a read of a running
+acquisition needs a whole record after the last restart, or the pause freezes new samples in front of the old record's tail
+(the log saw the same frames again and again); `deep_set_fresh` makes the read wait for it (zoyi's lease already did). The
+cycle is still about 1.6-2x the record, so coverage is 45-60 %. Against a counter sent every 20 ms, the logged times fit a line
+within +-3 ms and no frame is repeated. A bug found the same day: `dlog_list` had room for 8 logs but a running ninth makes
+nine (`DLOG_VIEWS`), which smashed the stack of `DEC:LOG:STAT?`.
+
 ## Meter log and waveform records
 
 *Where* (owner, 2026-12-03). Stock's FAT volume nominally spans the whole chip (MBR partition at `0x3F000`, 4 KB sectors, 1,985

@@ -26,6 +26,7 @@
 #include "dflash_layout.h"
 
 #define DLOG_LOGS 8U
+#define DLOG_VIEWS (DLOG_LOGS + 1U)  // the stored logs and the one running (which evicts the oldest as it grows)
 #define DLOG_TAG_LEN 32U
 #define DLOG_DATA_LEN (DF_SECTOR - DLOG_TAG_LEN)  // 4064 bytes of records a sector
 #define DLOG_REC_MAX 254U
@@ -92,7 +93,7 @@ struct dlog_view {
     uint32_t sectors, first;  // first: the index of the first sector kept (older ones gave way to newer logs)
     uint8_t proto, fmt;
 };
-unsigned dlog_list(struct dlog_view v[DLOG_LOGS]);
+unsigned dlog_list(struct dlog_view v[DLOG_VIEWS]);
 uint32_t dlog_signature(void);  // changes when a log starts, ends or goes
 // Sector K (counted from the log's start) of log SESSION as stored, DF_SECTOR bytes; false if that sector or log is no
 // longer stored. What waits in the queue of the running log is not in it yet (dlog_flush first).
