@@ -91,8 +91,15 @@ static float dbv(float p_v2) { return fft_db(p_v2); }
 static float top_value(float peak_v2) {  // the plot's top: dBV, or Vrms
     if (cfg.db) {
         if (cfg.ref) return (float)REF_DB[cfg.ref - 1U];
-        float fs = res.kv2 * 127.0f * 127.0f;  // a full-scale sine
-        float t = 10.0f * (float)((int)(dbv(fs) / 10.0f + 0.999f));
+        // Auto: the peak's level rounded up to the next 10 dB, so the strongest line stands near the top
+        float fs = res.kv2 * 127.0f * 127.0f;  // a full-scale sine is the ceiling
+        float lv = peak_v2 > 1e-12f && peak_v2 < fs ? dbv(peak_v2) : dbv(fs);
+        int k = (int)(lv / 10.0f);  // truncates toward zero: a ceiling for negatives
+        if ((float)(k * 10) < lv) k++;
+        float t = 10.0f * (float)k;
+        if (t < lv + 1.0f) t += 10.0f;
+        if (t > 40.0f) t = 40.0f;
+        if (t < -40.0f) t = -40.0f;
         return t;
     }
     if (cfg.range) return RANGE_V[cfg.range - 1U];
@@ -235,7 +242,7 @@ bool fft_app_key(int key, unsigned rep) {
         if (cfg.db) {
             int i = cfg.ref ? cfg.ref : 1;
             if (!cfg.ref) {  // from Auto: the list entry at the auto top
-                float t = top_value(0);
+                float t = top_value(res.peak_p);
                 for (i = 1; i < 9 && (float)REF_DB[i - 1] > t; i++) {
                 }
                 cfg.ref = (uint8_t)i;
