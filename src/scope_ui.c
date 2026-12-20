@@ -7,6 +7,7 @@
 #include "beep.h"
 #include "board.h"
 #include "decode_scpi.h"
+#include "dlog_app.h"
 #include "res.h"
 #include "deepread.h"
 #include "frame.h"
@@ -218,6 +219,7 @@ static int32_t op_get(uint16_t id) {
     case UI_TRIG_COUPLING: return t.ac;  // ui_coupling_names: DC, AC
     case UI_TRIG_SAVE: return single_save;
     case UI_DEC_VIEW: return dec_table;
+    case UI_DEC_LOG: return dlog_app_on();
 #ifdef BOARD_HDS242S_V12
     case UI_FFT_SHOW: case UI_FFT_SOURCE: case UI_FFT_WINDOW: case UI_FFT_POINTS: case UI_FFT_UNIT: case UI_FFT_REF:
     case UI_FFT_RANGE: case UI_FFT_MARKER: return fft_app_get((enum fft_field)(id - UI_FFT_SHOW));
@@ -289,6 +291,9 @@ SLOW static void op_set(uint16_t id, int32_t v) {
     case UI_TRIG_COUPLING: scope_set_coupling(v != 0); break;
     case UI_TRIG_SAVE: scope_ui_set_single_save(v != 0); break;
     case UI_DEC_VIEW: scope_ui_set_dec_table(v != 0); break;
+    case UI_DEC_LOG:
+        if (!dlog_app_set(v != 0, board_millis())) toast("Log: no flash", "", board_millis());
+        break;
 #ifdef BOARD_HDS242S_V12
     case UI_FFT_SHOW: case UI_FFT_SOURCE: case UI_FFT_WINDOW: case UI_FFT_POINTS: case UI_FFT_UNIT: case UI_FFT_REF:
     case UI_FFT_RANGE: case UI_FFT_MARKER:
@@ -391,7 +396,7 @@ static bool op_enabled(uint16_t id) {
         return true;
     case UI_GEN_LOAD: return !gen_levels_fixed();
     case UI_GEN_WAVE: return gen_shape_now() == GEN_ARB;
-    case UI_DEC_VIEW: return decode_proto() != DECODE_OFF;
+    case UI_DEC_VIEW: case UI_DEC_LOG: return decode_proto() != DECODE_OFF;
 #ifdef BOARD_HDS242S_V12
     case UI_FFT_SHOW: case UI_FFT_WINDOW: case UI_FFT_POINTS: case UI_FFT_UNIT: case UI_FFT_MARKER: return true;
     case UI_FFT_SOURCE: return ch2_on() || fft_app_get(FFT_F_SOURCE) == 1;
@@ -589,6 +594,15 @@ static void fill_decode(ui_scope_view_t *v, bool live) {
             if (o[-1] == '.') o--;
             *o++ = mega ? 'M' : 'k';
             *o = 0;
+        }
+    }
+    char rec[12];
+    dlog_app_text(rec, sizeof rec);
+    if (rec[0]) {  // "REC 1234": frames kept so far
+        size_t at = strlen(v->decode);
+        if (at + 1U + strlen(rec) < sizeof v->decode) {
+            v->decode[at] = ' ';
+            strcpy(v->decode + at + 1U, rec);
         }
     }
     v->dec_colour = ui_channel_colour(decode_has_input(p) && !decode_rx() ? 1 : decode_source());  // CH1 - CH2: CH1's
@@ -1163,7 +1177,7 @@ bool scope_ui_poll(uint32_t now) {
     // Not while the attenuator relays switch: the record would straddle the switch, and on V12 every read started then
     // timed out (2 <-> 5 V/div with a 10x probe, 4 of 4, 2026-12-20)
     decode_may = decode_may && !scope_relay_pulsing();
-    if (decode_may && decode_proto() != DECODE_OFF && (now - last_decode >= decode_gap || last_decode == 0)) {
+    if (decode_may && decode_proto() != DECODE_OFF && (now - last_decode >= (dlog_app_on() ? 0U : decode_gap) || last_decode == 0)) {
 #ifdef BOARD_HDS242S_V12
         uint32_t t0 = board_millis();
 #endif
@@ -1184,7 +1198,7 @@ bool scope_ui_poll(uint32_t now) {
     }
     // Not into view: fill() clears it (the cards never showed, 2026-12-05)
     if (cards_on && (now - cards_start >= CARDS_MS || box_open())) cards_on = false;
-    if (now - last_draw < DRAW_MS || (!force && now - last_check < CHECK_MS)) return false;
+    if (now - last_draw < (dlog_app_on() ? 500U : DRAW_MS) || (!force && now - last_check < CHECK_MS)) return false;
     last_check = now;
     fill(&view);
     if (!force && gfx_view_hash(&view, sizeof view) == shown) {

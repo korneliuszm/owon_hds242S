@@ -30,6 +30,13 @@
 #define DF_REF_SLOTS 4U
 #define DF_REF_END (DF_REF_BASE + 2U * DF_REF_SLOTS * DF_SECTOR)  // 0x7EC000
 
+// The decode logs (src/dlog.c): frames of a serial decoder (Modbus RTU first) kept for later analysis, a ring of sectors in
+// the blank part of the clusters stock's FAT marks free (from 0x170000: the old bytes below 0x16F000 are left alone, as
+// for the meter logs). 0x100000-0x16FFFF and the rest of 0x100000-0x1FFFFF stay free (gateware.md's staging plan).
+#define DF_DLOG_BASE 0x170000U
+#define DF_DLOG_SECTORS 144U
+#define DF_DLOG_END (DF_DLOG_BASE + DF_DLOG_SECTORS * DF_SECTOR)  // 0x200000: the meter logs follow
+
 // The meter logs (src/mlog.c): a ring of sectors shared by up to 20 logs, each sector tagged first
 #define DF_MLOG_BASE 0x200000U
 #define DF_MLOG_SECTORS 1175U

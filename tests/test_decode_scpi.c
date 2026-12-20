@@ -53,6 +53,22 @@ uint32_t scope_range_mv(int r) {
 }
 void scope_window(struct scope_window *w) { *w = (struct scope_window){852, 20, 300, rate, 8000, false, -147, 3967, 4031, 4033, 0}; }
 bool usb_tx_busy(void) { return tx_busy; }
+static bool acq_running = true;
+void scope_info(struct scope_info *si) {
+    memset(si, 0, sizeof *si);
+    si->running = acq_running;
+}
+static struct deep_info dinfo = {.start_us = 1000, .ready_us = 41000};
+const struct deep_info *deep_stats(void) { return &dinfo; }
+
+static unsigned taps;
+static struct decode_tap last_tap;
+static struct dec_item tap_items[16];
+static void on_tap(const struct decode_tap *t) {
+    taps++;
+    last_tap = *t;
+    memcpy(tap_items, t->item, sizeof tap_items[0] * (t->n < 16U ? t->n : 16U));
+}
 
 // --- helpers -------------------------------------------------------------------------------------------
 
@@ -459,6 +475,21 @@ int main(void) {
     CHECK_STR(dec("MODBUS"), "A11 F03 00 6B 00 03 CK8776");
     CHECK_Q(":DECode:RESult?", "OK,MODBUS,7,500000,19200,-33,33,0,0,0");
     CHECK(decode_rx());
+    // the decode log's tap: one call a successful capture, with the frame's items and the stamps of the read
+    decode_set_tap(on_tap);
+    CHECK_STR(dec("MODBUS"), "A11 F03 00 6B 00 03 CK8776");
+    CHECK(taps == 1 && last_tap.proto == DECODE_MODBUS && last_tap.n == 7 && last_tap.raw == 8 && last_tap.samples == 8000 &&
+          last_tap.baud == 19200 && last_tap.ready_us == 41000 && last_tap.start_us == 1000 && last_tap.running &&
+          last_tap.fmt.bits == 8 && last_tap.rate_hz == 500000.0 && (tap_items[6].flags & DEC_F_STOP));
+    acq_running = false;
+    CHECK_STR(dec("MODBUS"), "A11 F03 00 6B 00 03 CK8776");
+    CHECK(taps == 2 && !last_tap.running);  // a stopped scope decodes the same record again: the tap is told
+    acq_running = true;
+    fail_read = true;
+    decode_capture();
+    fail_read = false;
+    CHECK(taps == 2);  // no tap for a capture that failed
+    decode_set_tap(NULL);
     set(":DECode:RS485:SOURce DIFF");
     set(":DECode:UART:BAUD AUTO");
 

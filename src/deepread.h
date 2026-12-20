@@ -15,7 +15,14 @@ struct deep_info {
     uint32_t reads, timeouts;  // records read, given up
     uint32_t mode_wait_ms, ready_wait_ms;  // last waits for 0x4E and 0x3B
     bool stopped_for_pair;     // the last pair read stopped a running acquisition and restarted it
+    uint32_t start_us, ready_us, done_us;  // deep_set_clock's reading when deep_read began, when 4E was seen, when the reads ended
 };
+
+// A microsecond counter for the stamps above (0 reads: none kept), and a function called while a read waits for the FPGA,
+// with the microseconds waited so far (the decode log programs its flash then: decode_scpi.c)
+void deep_set_clock(uint32_t (*us)(void));
+void deep_set_idle(void (*idle)(uint32_t waited_us));
+const struct deep_info *deep_stats(void);
 
 // n (<= DEEP_LEN) values of CH1 or CH2, signed counts (25 per division, as the screen readout).
 // Returns n, or -1 if a ready flag didn't come; the acquisition setup is restored either way.

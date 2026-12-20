@@ -174,14 +174,14 @@ static void stuck_erase(void) {
     CHECK(fd.now_ns > 2000000000ULL && fd.now_ns < 2500000000ULL);  // abandoned at 2 s
 }
 
-// The policy: of the 2048 sectors exactly the superblock, the 16 ring sectors, the test sector, the 210 screenshot sectors, the 8
+// The policy: of the 2048 sectors exactly the 144 of the decode logs, the superblock, the 16 ring sectors, the test sector, the 210 screenshot sectors, the 8
 // reference sectors, the 1175 of the meter logs and the 105 of the waveform records
 static void policy(void) {
     unsigned wr = 0, er = 0;
     for (uint32_t s = 0; s < DF_SIZE / DF_SECTOR; s++) {
         uint32_t a = s * DF_SECTOR;
         bool in = (a >= DF_SUPER_BASE && a < DF_RING_END) || a == DF_TEST_BASE || (a >= DF_SHOT_BASE && a < DF_SHOT_END) || (a >= DF_REF_BASE && a < DF_REF_END) ||
-                  (a >= DF_MLOG_BASE && a < DF_MLOG_END) || (a >= DF_WAVE_BASE && a < DF_WAVE_END);
+                  (a >= DF_MLOG_BASE && a < DF_MLOG_END) || (a >= DF_DLOG_BASE && a < DF_DLOG_END) || (a >= DF_WAVE_BASE && a < DF_WAVE_END);
         CHECK(dataflash_policy_write(a, 1) == in);
         CHECK(dataflash_policy_write(a + DF_SECTOR - 1U, 1) == in);
         CHECK(dataflash_policy_erase(a) == in);
@@ -189,7 +189,7 @@ static void policy(void) {
         wr += dataflash_policy_write(a, 1);
         er += dataflash_policy_erase(a);
     }
-    CHECK(wr == 18 + 210 + 8 + 1175 + 105 && er == 18 + 210 + 8 + 1175 + 105);
+    CHECK(wr == 18 + 210 + 8 + 1175 + 105 + 144 && er == 18 + 210 + 8 + 1175 + 105 + 144);
     CHECK(DF_REF_BASE == DF_SHOT_END && DF_REF_END == 0x7EC000U && DF_REF_END <= DF_RAW_BASE + DF_RAW_SIZE);
     CHECK(DF_SHOT_END == 0x7E4000U && DF_SHOT_END <= DF_RAW_BASE + DF_RAW_SIZE && DF_SHOT_BASE == 0x712000U);
     CHECK(!dataflash_policy_write(DF_SUPER_BASE, 0));
@@ -203,7 +203,9 @@ static void policy(void) {
     CHECK(dataflash_policy_write(DF_RING_END - 1U, 1));
     CHECK(!dataflash_policy_write(0xFFFFFFFFU, 1) && !dataflash_policy_write(0x700000U, 0x20000U));
     CHECK(DF_MLOG_END == DF_WAVE_BASE && DF_WAVE_END == 0x700000U && DF_WAVE_END == DF_RAW_BASE && DF_MLOG_BASE == 0x200000U);
-    CHECK(!dataflash_policy_write(DF_MLOG_BASE - 1U, 1) && !dataflash_policy_erase(DF_MLOG_BASE - DF_SECTOR));
+    CHECK(DF_DLOG_END == DF_MLOG_BASE && DF_DLOG_BASE == 0x170000U && DF_DLOG_BASE % DF_SECTOR == 0);
+    CHECK(!dataflash_policy_write(DF_DLOG_BASE - 1U, 1) && !dataflash_policy_erase(DF_DLOG_BASE - DF_SECTOR));  // the old bytes below stay
+    CHECK(!dataflash_policy_write(DF_DLOG_END - 1U, 2));  // from the decode logs into the meter logs
     CHECK(!dataflash_policy_write(DF_MLOG_END - 1U, 2));  // from the meter log into the waveform records
     CHECK(!dataflash_policy_write(DF_WAVE_END - 1U, 2) && dataflash_policy_write(DF_WAVE_END - 1U, 1));  // into the superblock
 
@@ -214,11 +216,11 @@ static void policy(void) {
     for (uint32_t s = 0; s < DF_SIZE / DF_SECTOR; s++) {
         uint32_t a = s * DF_SECTOR;
         if ((a >= DF_SUPER_BASE && a < DF_RING_END) || a == DF_TEST_BASE || (a >= DF_SHOT_BASE && a < DF_SHOT_END) || (a >= DF_REF_BASE && a < DF_REF_END) ||
-                  (a >= DF_MLOG_BASE && a < DF_MLOG_END) || (a >= DF_WAVE_BASE && a < DF_WAVE_END)) continue;
+                  (a >= DF_MLOG_BASE && a < DF_MLOG_END) || (a >= DF_DLOG_BASE && a < DF_DLOG_END) || (a >= DF_WAVE_BASE && a < DF_WAVE_END)) continue;
         CHECK(!df_program(a, &b, 1) && !df_erase(a) && !df_erase_start(a));
     }
     CHECK(fd.progs + fd.erases == before && fd_clean());
-    CHECK(df_info()->refused >= 3U * (2048U - 18U - 210U - 8U - 1175U - 105U));
+    CHECK(df_info()->refused >= 3U * (2048U - 18U - 210U - 8U - 1175U - 105U - 144U));
 }
 
 int main(void) {

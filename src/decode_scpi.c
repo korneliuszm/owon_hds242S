@@ -33,6 +33,8 @@ static struct dec_item items[DECODE_MAX];
 static struct dec_result res = {items, DECODE_MAX, 0, false};
 static struct decode_status st;
 static bool (*gate)(void);  // false while deep_buffer() is lent to another screen (main.c: the meter's trend)
+static void (*tap_fn)(const struct decode_tap *);
+static uint32_t cap_n, raw_n;  // the record's samples, and the UART bytes before Modbus's grouping
 static bool fresh;          // res and st come from a decode with the present settings (DEC:DATA? replies them)
 
 static void stale(void) {  // a setting changed: the last result no longer answers for it
@@ -40,6 +42,7 @@ static void stale(void) {  // a setting changed: the last result no longer answe
     st.state = DECODE_NONE;
 }
 
+void decode_set_tap(void (*tap)(const struct decode_tap *)) { tap_fn = tap; }
 void decode_scpi_gate(bool (*allowed)(void)) { gate = allowed; }
 static bool closed(void) { return gate && !gate(); }
 bool decode_scpi_ready(void) { return !closed(); }
@@ -61,6 +64,7 @@ int decode_source(void) {
     return cfg.proto == DECODE_I2C ? cfg.sda : cfg.proto == DECODE_SPI ? cfg.clk : cfg.uart_src;
 }
 
+void decode_uart_format(struct uart_fmt *f) { *f = cfg.fmt; }
 bool decode_rx(void) { return cfg.proto == DECODE_CAN ? !cfg.can_diff : cfg.rs485_rx; }
 void decode_set_rx(bool rx) {
     if (cfg.proto == DECODE_CAN) cfg.can_diff = !rx;
@@ -81,6 +85,7 @@ static enum decode_state thresh(int8_t *raw, int n, int slot, bool invert, struc
     uint8_t *b = slot ? (uint8_t *)raw : bits0;
     d->bits = b;
     d->n = (uint32_t)n;
+    if (!slot) cap_n = (uint32_t)n;
     if (!dig_levels(raw, (uint32_t)n, &st.lv[slot])) return DECODE_NOSIGNAL;
     dig_threshold(raw, (uint32_t)n, &st.lv[slot], invert, b);
     return DECODE_OK;
@@ -145,6 +150,7 @@ static enum decode_state run_serial(void) {
         can_decode(&d, &c, &res);
     }
     else uart_decode(&d, spb, &cfg.fmt, &res);
+    raw_n = res.n;
     if (p == DECODE_MODBUS) modbus_frames(&res, d.n, spb, &cfg.fmt, st.baud, (float)st.rate_hz / 1e6f);
     return DECODE_OK;
 }
@@ -210,10 +216,19 @@ int decode_capture(void) {
         return -1;
     }
 #endif
+    cap_n = 0;
+    raw_n = 0;
     st.state = cfg.proto == DECODE_OFF ? DECODE_NONE : decode_has_baud(cfg.proto) ? run_serial()
                : decode_single(cfg.proto) ? run_single()
                                           : run_pair();
     fresh = cfg.proto != DECODE_OFF && st.state != DECODE_TIMEOUT;
+    if (tap_fn && st.state == DECODE_OK) {
+        struct scope_info si;
+        scope_info(&si);
+        struct decode_tap t = {cfg.proto, res.item, res.n, raw_n ? raw_n : res.n,
+                               cap_n, st.baud, deep_stats()->start_us, deep_stats()->ready_us, st.rate_hz, cfg.fmt, si.running};
+        tap_fn(&t);
+    }
     return st.state == DECODE_OK ? res.n : -1;
 }
 

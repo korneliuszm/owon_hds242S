@@ -9,6 +9,16 @@
 
 static int8_t buf[DEEP_BUF_LEN] __attribute__((aligned(8)));  // aligned: lent to the meter's trend outside the scope
 static struct deep_info info;
+static uint32_t (*clk)(void);
+static void (*idle_fn)(uint32_t waited_us);
+
+void deep_set_clock(uint32_t (*us)(void)) { clk = us; }
+void deep_set_idle(void (*idle)(uint32_t waited_us)) { idle_fn = idle; }
+const struct deep_info *deep_stats(void) { return &info; }
+static uint32_t stamp(void) { return clk ? clk() : 0U; }
+static void idle(void) {
+    if (idle_fn) idle_fn(clk ? clk() - info.start_us : 0U);
+}
 
 int8_t *deep_buffer(void) { return buf; }
 
@@ -24,6 +34,7 @@ static bool wait_flag(uint8_t reg, uint32_t *waited) {
     while (!(ok = fpga_read(reg) == 1) && board_millis() - t0 < DEEP_TIMEOUT_MS) {
         board_watchdog_feed();
         scope_relay_poll();  // a range change's relay pulse still ends after 400 ms, not when the read does
+        idle();
     }
     *waited = board_millis() - t0;
     return ok;
@@ -43,6 +54,7 @@ static bool wait_mode(uint32_t *waited) {
         }
         board_watchdog_feed();
         scope_relay_poll();
+        idle();
     }
     *waited = board_millis() - t0;
     return ok;
@@ -60,12 +72,15 @@ int deep_read(int ch, int8_t *dst, unsigned n) {
     bool ok = false;
     const char *what = "4E";
     info.ready_wait_ms = 0;
+    info.start_us = stamp();  // before deep_hold(): its wait for 3E counts
     // Stopped while reading: a capture finishing mid-read reset the window after the first block, and the
     // rest came at the screen's step (edges 25x too close, 2026-11-29). Nested in deep_hold() it is a no-op.
     bool held = deep_hold();
 
     fpga_write(0x39, 1);  // deep-read mode
-    if (wait_mode(&info.mode_wait_ms)) {
+    bool mode_ok = wait_mode(&info.mode_wait_ms);
+    info.ready_us = stamp();
+    if (mode_ok) {
         what = "3B";
         wr32(0x22, 0);  // window: no shift, from sample 0, one sample per value, the whole record
         wr32(0x1C, 0);
@@ -88,6 +103,7 @@ int deep_read(int ch, int8_t *dst, unsigned n) {
             board_watchdog_feed();
         }
     }
+    info.done_us = stamp();
     fpga_write(0x39, 0);
     fpga_write(0x4D, 1);
     scope_deep_restore();

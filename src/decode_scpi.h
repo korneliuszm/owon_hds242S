@@ -55,6 +55,21 @@ bool decode_scpi_ready(void);  // the record buffer may be used now (zoyi_scpi.c
 int decode_capture(void);
 void decode_status(struct decode_status *s);
 
+// What each successful capture hands on, for the decode log (dlog_app.c): the items as decoded (a Modbus capture's already
+// grouped into frames), the UART bytes there were before that grouping (RAW; else N), the record's length in samples
+// and its stamps (deep_set_clock's: the read began, the FPGA's record was ready). RUNNING: the acquisition runs, so the
+// record is a new one (a stopped scope decodes the same record again).
+struct decode_tap {
+    enum decode_proto proto;
+    const struct dec_item *item;
+    unsigned n, raw;
+    uint32_t samples, baud, start_us, ready_us;
+    double rate_hz;
+    struct uart_fmt fmt;
+    bool running;
+};
+void decode_set_tap(void (*tap)(const struct decode_tap *));
+
 // The last capture's frames (0 unless it decoded with the present protocol), and one as DEC:DATA?'s text column
 unsigned decode_items(const struct dec_item **items);
 void decode_item_text(char *out, size_t cap, const struct dec_item *it, enum decode_proto p);
@@ -73,6 +88,7 @@ uint32_t decode_baud(void);  // 0: detect; CAN's bit rate while CAN is chosen, e
 void decode_set_baud(uint32_t baud);
 int decode_source(void);  // the protocol's own line: UART data, I2C SDA, SPI clock (the other line on the other channel)
 void decode_set_source(int ch);
+void decode_uart_format(struct uart_fmt *f);  // the UART data format in use (Modbus and RS-485 take it too)
 bool decode_rx(void);  // RS-485, CAN or Modbus from one channel (an RO or RXD pin, decode_source()); else CH1 - CH2
 void decode_set_rx(bool rx);
 
