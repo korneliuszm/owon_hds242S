@@ -198,6 +198,15 @@ int ui_meter_digits(int x, int y, int w, int h, const char *value, uint8_t colou
 
 static bool is_finite(float v) { return v == v && v < 3e38f && v > -3e38f; }
 
+// HDS242S V12: no steep lines between columns (a line costs about two runs a row it crosses), only each column's bar
+// and point. That board's FPGA holds a frame of at most 8192 runs of one colour (hds242s/docs/), and a noisy trend's
+// lines alone took about 3000.
+#ifdef BOARD_HDS242S_V12
+#define TREND_JOIN(dy) ((dy) <= 8 && (dy) >= -8)
+#else
+#define TREND_JOIN(dy) true
+#endif
+
 void ui_trend(int x, int y, int w, int h, const ui_trend_t *t) {
     const int lw = 54, fh = font_small.height;  // scale labels at the right: "-183.3mV" is 54 px in Helvetica 12
     int gw = w - lw - 4, ox = x + 1, ow = gw - 2, oy = y + 2, oh = h - 4;
@@ -241,7 +250,7 @@ void ui_trend(int x, int y, int w, int h, const ui_trend_t *t) {
             int cy = oy + oh - 1 - (int)((v - lo) * k + 0.5f);
             int y0 = oy + oh - 1 - (int)((t->hi[c] - lo) * k + 0.5f), y1 = oy + oh - 1 - (int)((t->lo[c] - lo) * k + 0.5f);
             if (y1 > y0) gfx_vline(cx, y0, y1 - y0 + 1, t->colour);
-            if (prev) {
+            if (prev && TREND_JOIN(cy - py)) {
                 gfx_line(px, py, cx, cy, t->colour);
             } else {
                 gfx_pixel(cx, cy, t->colour);

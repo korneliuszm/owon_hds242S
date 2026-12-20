@@ -53,8 +53,16 @@ How it was found, by SWD with the core halted and an IP camera on the screen:
 - Not the cause: EXMC write speed (DSET 32 and 255 changed only the shift), banded versus whole-frame sending,
   continuous redraw, stopped acquisition, reg `F8` = 0 (stock V12.1 writes 0, we write 1), reg `03` = 1.
 
-The fix so far: on V12 the scope's measurement strip is solid instead of dotted (`src/ui/scope_screen.c`), and
-`tests/ui_preview.c` prints every preview screen's run count, with a warning over 7000 on V12. The exact cost model is
-still open: the sideways shift doesn't match a plain run count, so there is probably a longest run. Several
-text-heavy previews (self-calibration results, the system menu, cursors, a noisy meter trend) count 7000-8800 runs,
-so the budget has to be measured exactly before the check is enforced.
+The exact model, measured the same way with test frames (2026-12-20): **at most 8192 entries; an entry is a run of
+one pixel value of at most 255 pixels, in sending order (rows left to right, the high nibble first), continuing
+across row ends; value 0 counts like any other**. A frame of 8192 entries showed whole, one of 8193 wrapped, and the
+predicted wrap points (row, column) matched the photos.
+
+What FreeHDS does about it on V12:
+- The scope's measurement strip is solid instead of dotted (`src/ui/scope_screen.c`).
+- The meter's trend joins columns only where the step is at most 8 px (`src/ui/widgets.c`): a noisy trend's lines
+  cost about 3000 entries.
+- `tests/ui_preview.c` counts every preview screen's entries with that model, fails over 8192 on V12 and warns over
+  7400. The most now: self-calibration results 8036, cursors 7651, the system menu 7299.
+- `src/frame.c` counts the entries of every frame it sends: `frame_entries_max()` (read over SWD) shows whether a
+  screen overflowed on the hardware.

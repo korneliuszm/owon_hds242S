@@ -25,5 +25,10 @@ void frame_send(frame_paint_t paint);
 void frame_resend(void);                   // the last paint again (a background of UI_BG before any)
 void frame_overlay(frame_paint_t overlay);  // drawn over the paint in every band until NULL (the power-off box)
 uint32_t frame_us(void);                   // the last frame, painting and sending, in microseconds
+#ifdef BOARD_HDS242S_V12
+#define FRAME_ENTRIES_MAX 8192U  // the V12 FPGA's frame store, in runs (frame.c)
+uint32_t frame_entries(void);              // the last frame's runs as the V12 FPGA stores them
+uint32_t frame_entries_max(void);          // the most since boot: over FRAME_ENTRIES_MAX, a screen overflowed
+#endif
 
 #endif

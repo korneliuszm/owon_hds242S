@@ -7,6 +7,7 @@
 #include <zlib.h>
 
 #include "keys.h"
+#include "frame.h"
 #include "png_enc.h"
 #include "ui/fonts.h"
 #include "ui/gen_screen.h"
@@ -129,30 +130,39 @@ static void save_fw(const char *dir, const char *name) {
     printf("firmware PNG %-28s %6zu bytes\n", name, n);
 }
 
-// Runs of one value in the frame as the HDS242S V12's FPGA counts them: a new run at every row's start and every
-// change of pixel value (0, the FPGA layer, included). That FPGA starts over from the frame's top after about 8192
-// runs (2026-12-20, hds242s/docs/). Reported, not yet enforced: the FPGA's exact cost model (a longest run?) is still
-// being measured, and text-heavy screens are near the budget even without dotted fills.
-#define RUN_LIMIT 7000
-static int max_runs;
-static int frame_runs(void) {
-    int runs = 0;
+// The HDS242S V12's FPGA keeps the frame as up to 8192 entries, each a run of one pixel value (0, the FPGA layer,
+// included) of at most 255 pixels, in sending order: runs continue across row ends. A frame needing more entries
+// wraps: the panel shows entries 0-8191 over and over (measured on hardware, 2026-12-20, hds242s/docs/). frame.c
+// counts the same way on the hardware (frame_entries_max).
+#define FRAME_ENTRIES_WARN 7400  // a margin: the measurements' digits change the count
+static int max_entries, entry_failures;
+static int preview_entries(void) {
+    int entries = 0, len = 0, prev = -1;
     for (int y = 0; y < GFX_H; y++) {
         for (int x = 0; x < GFX_W; x++) {
-            if (x == 0 || gfx_get(x, y) != gfx_get(x - 1, y)) runs++;
+            int v = gfx_get(x, y);
+            if (v != prev || len == 255) {
+                entries++;
+                len = 0;
+            }
+            prev = v;
+            len++;
         }
     }
-    return runs;
+    return entries;
 }
 
 static void save(const char *dir, const char *name) {
     save_fw(dir, name);
-    int runs = frame_runs();
-    if (runs > max_runs) max_runs = runs;
-    printf("runs %-28s %6d\n", name, runs);
+    int entries = preview_entries();
+    if (entries > max_entries) max_entries = entries;
+    printf("entries %-28s %6d\n", name, entries);
 #ifdef BOARD_HDS242S_V12
-    if (runs > RUN_LIMIT) {
-        printf("WARNING %s: %d runs, over the V12 FPGA's budget of %d\n", name, runs, RUN_LIMIT);
+    if (entries > (int)FRAME_ENTRIES_MAX) {
+        fprintf(stderr, "%s: %d entries, over the V12 FPGA's %u\n", name, entries, FRAME_ENTRIES_MAX);
+        entry_failures++;
+    } else if (entries > FRAME_ENTRIES_WARN) {
+        printf("WARNING %s: %d entries, near the V12 FPGA's %u\n", name, entries, FRAME_ENTRIES_MAX);
     }
 #endif
     int w = GFX_W * scale, h = GFX_H * scale;
@@ -1133,6 +1143,6 @@ int main(int argc, char **argv) {
 
     palette_screen();
     save(argv[1], "palette");
-    printf("most runs in a frame: %d\n", max_runs);
-    return 0;
+    printf("most entries in a frame: %d\n", max_entries);
+    return entry_failures ? 1 : 0;
 }
