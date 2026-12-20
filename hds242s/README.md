@@ -17,10 +17,12 @@ The tools read the same choice from the environment: `FREEHDS_BOARD=HDS242S_V12 
 |---|---|
 | `docs/port-v12-differences.md` | V12 board against the HDS25S: what FreeHDS keeps, what changes |
 | `docs/v12.1-flash-map.md` | the stock V12.1 flash map, bootloader package check, FPGA flash |
+| `docs/usb-hardware.md` | the USB circuit, and how a dead USB port was traced to its ESD chip |
 | `docs/update-package.md` | Owon's `Scope.upp` format |
 | `tools/upp.py` | `Scope.upp` reader and packer (byte-exact on Owon's V4.7.1 package) |
 | `tools/spiread/` | read the FPGA configuration flash over SWD through the MCU (no clip) |
 | `tools/v12emu.py` | FreeHDS's stock-firmware emulator with the V12 addresses; `HDS_IMAGE=` runs our own build |
+| `tools/usb_check.py` | counts good `*IDN?` replies over USB (Linux) |
 | `tools/host/` | PC tool setup script and the J-Link backup command file |
 
 ## V12 layout (`src/layout.h`, `BOARD_HDS242S_V12`)
@@ -44,5 +46,10 @@ The tools read the same choice from the environment: `FREEHDS_BOARD=HDS242S_V12 
   bank 1 still matches the dump). Bundle for the owner: `tools/first_install/make_bundle.sh OUTDIR`. The V12.1
   bootloader jumps to `0x0800D000` after checking only that the stack word points into RAM (`0x08000D78`, called
   from `0x08004800` when no upgrade is flagged at `0x080FC008`). Both scripts ran against a simulated OpenOCD on
-  the dump (install, then restore byte for byte); not run on hardware yet.
+  the dump (install, then restore byte for byte).
+- Installed on the owner's unit and corrected from its hardware tests, 2026-12-20: frame size, deep reads and decode
+  (`docs/port-v12-differences.md`).
+- USB works on that unit since 2026-12-20, after a hardware repair (`docs/usb-hardware.md`).
+- BLE bridge (`bridge/`): flashed onto an ESP32-C3, boots and advertises. Not connected to the scope yet: the MCU
+  pins are known ([photo](docs/img/v12-usart0-mcu-pins.jpg)), the board's solder pads are not.
 - Not ported: the browser flasher (`flasher/`, it refuses a V12 unit).
