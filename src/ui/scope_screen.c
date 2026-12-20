@@ -413,7 +413,7 @@ void ui_scope_draw(const ui_scope_view_t *v, const ui_menu_t *menu) {
         gfx_text(x, ty, v->trig_level, &font_small, tc);
         gfx_clip_set(was);
     }
-    if (v->refs) references(v);
+    if (v->refs && !gfx_lean) references(v);
 
     markers(v);
     if (!v->trig_hidden) position_marker(v->trig_x, ui_channel_colour(v->trig_ch));
@@ -423,7 +423,8 @@ void ui_scope_draw(const ui_scope_view_t *v, const ui_menu_t *menu) {
     int bottom = UI_KEYS_Y - 1, dec_y = bottom - 14;
     if (v->decode[0] && !v->dec_table) bottom = dec_y;
     // No strips under a menu (they would show between it and its card keys) or the decode table (the toast then sits low)
-    bool menu_open = menu && ui_menu_is_open(menu), strips = !menu_open && !(v->decode[0] && v->dec_table);
+    bool menu_open = menu && ui_menu_is_open(menu), strips = !menu_open && !(v->decode[0] && v->dec_table) && !gfx_lean;
+    if (gfx_lean && (v->msg_title || v->prog_title[0])) menu_open = false;  // lean: the box alone, not the menu under it
     if (v->readouts && v->nmeas && strips) meas_strips(v, &bottom);
     if (v->cursors) {
         if (strips) cursor_strip(v, &bottom);
@@ -433,8 +434,8 @@ void ui_scope_draw(const ui_scope_view_t *v, const ui_menu_t *menu) {
         ui_tag(UI_GRID_X + UI_GRID_W - 3 - (gfx_text_width("CAL", &font_small) + 6), UI_GRID_Y + 3, 11, "CAL", &font_small,
                UI_RED, UI_WHITE);
     }
-    if (v->decode[0] && v->dec_table) decode_table(v);
-    else if (v->decode[0]) decode_strip(v, dec_y);
+    if (v->decode[0] && v->dec_table && !gfx_lean) decode_table(v);
+    else if (v->decode[0] && !gfx_lean) decode_strip(v, dec_y);
 
     if (menu_open) {
         ui_menu_draw(menu);

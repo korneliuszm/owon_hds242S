@@ -135,7 +135,7 @@ static void save_fw(const char *dir, const char *name) {
 // wraps: the panel shows entries 0-8191 over and over (measured on hardware, 2026-12-20, hds242s/docs/). frame.c
 // counts the same way on the hardware (frame_entries_max).
 #define FRAME_ENTRIES_WARN 7400  // a margin: the measurements' digits change the count
-static int max_entries, entry_failures;
+static int max_entries;
 static int preview_entries(void) {
     int entries = 0, len = 0, prev = -1;
     for (int y = 0; y < GFX_H; y++) {
@@ -159,8 +159,8 @@ static void save(const char *dir, const char *name) {
     printf("entries %-28s %6d\n", name, entries);
 #ifdef BOARD_HDS242S_V12
     if (entries > (int)FRAME_ENTRIES_MAX) {
-        fprintf(stderr, "%s: %d entries, over the V12 FPGA's %u\n", name, entries, FRAME_ENTRIES_MAX);
-        entry_failures++;
+        printf("LEAN %s: %d entries, over the V12 FPGA's %u: frame.c sends it lean (ui_bands checks that one)\n", name,
+               entries, FRAME_ENTRIES_MAX);
     } else if (entries > FRAME_ENTRIES_WARN) {
         printf("WARNING %s: %d entries, near the V12 FPGA's %u\n", name, entries, FRAME_ENTRIES_MAX);
     }
@@ -848,6 +848,13 @@ int main(int argc, char **argv) {
     press(&m, to_sys, 4);
     ui_scope_draw(&view, &m);
     save(argv[1], "menu-system");
+    // About over the System page, as scope_ui.c shows it (the V12 FPGA's store overflowed here, 2026-12-20)
+    view.msg_title = "About";
+    view.msg_text = "FreeHDS 0.19.0 HDS242S\nSerial 2412345678 loader V26 slot A\nBuilt 2026-12-20 14:05\n"
+                    "Uptime 0:42:17  battery 3937 mV\nGPL-3.0, github.com/jlpoltrack";
+    ui_scope_draw(&view, &m);
+    save(argv[1], "menu-system-about");
+    view.msg_title = view.msg_text = 0;
 
     // Decode strip: UART at 9600 baud, "Hi" frames of 26 columns repeating, one framing error; a clipped frame
     strcpy(view.decode, "UART 9600");
@@ -1108,6 +1115,32 @@ int main(int argc, char **argv) {
         view.meas_both = true;
         scope_screen();
         save(argv[1], "scope-meas-both");
+        // A busy screen with the self calibration prompt over it: both panels, an ASCII decode strip of single
+        // characters (the V12 FPGA's store overflowed here on the owner's unit, 2026-12-20)
+        strcpy(view.decode, "UART 9600");
+        view.dec_colour = UI_CH1;
+        view.nlabels = 0;
+        for (int i = 0; i < 12; i++) {
+            ui_dec_label_t *l = &view.labels[view.nlabels++];
+            l->x0 = (int16_t)(80 + i * 23);
+            l->x1 = (int16_t)(l->x0 + 20);
+            l->text[0] = "FreeHDS 0123"[i];
+            l->text[1] = 0;
+        }
+        scope_screen();
+        save(argv[1], "scope-busy");
+        static const ui_key_t busy_keys[4] = {{"Start", "Zero", 0, true}, {"Skip", "Step 1", 0, true}, {0}, {"Back", "Quit", 0, true}};
+        view.cards = false;
+        view.msg_title = "Self calibration 1/2";
+        view.msg_text = "Disconnect both inputs (or\nput each probe tip on its\nground). Nothing may drive\nthem.";
+        view.msg_keys = busy_keys;
+        scope_screen();
+        save(argv[1], "scope-busy-selfcal");
+        view.msg_title = view.msg_text = 0;
+        view.msg_keys = 0;
+        view.cards = true;
+        view.decode[0] = 0;
+        view.nlabels = 0;
         view.meas_both = false;
     }
     view.meas_record = true;  // Measure > Span = Record on a stopped scope
@@ -1144,5 +1177,5 @@ int main(int argc, char **argv) {
     palette_screen();
     save(argv[1], "palette");
     printf("most entries in a frame: %d\n", max_entries);
-    return entry_failures ? 1 : 0;
+    return 0;
 }

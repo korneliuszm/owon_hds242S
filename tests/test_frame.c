@@ -41,6 +41,9 @@ uint8_t *lcd_frame(void) { return 0; }
 void lcd_flush(void) {}
 
 static void service(void) {
+#ifdef BOARD_HDS242S_V12
+    if (!open) return;  // the V12 counting pass ahead of the frame (frame.c count_frame) serves between its bands too
+#endif
     CHECK(open);  // inside the frame, between bands
     if (services < 8) service_at[services] = at;
     services++;

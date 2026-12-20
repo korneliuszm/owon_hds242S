@@ -37,6 +37,26 @@ static void play(void) {
     }
 }
 
+#ifdef BOARD_HDS242S_V12
+static int leans;
+// Entries as the V12 FPGA stores a frame (frame.c): runs of one value of at most 255 pixels, high nibble first
+static uint32_t entries(const uint8_t *f) {
+    uint32_t n = 0, len = 0, prev = 0x100;
+    for (int i = 0; i < GFX_H * GFX_W / 2; i++) {
+        for (int k = 0; k < 2; k++) {
+            uint32_t v = k ? f[i] & 0x0FU : f[i] >> 4U;
+            if (v != prev || len == 255U) {
+                n++;
+                len = 0;
+                prev = v;
+            }
+            len++;
+        }
+    }
+    return n;
+}
+#endif
+
 static void verify(void) {
     uint8_t *frame = gfx_frame();
     screens++;
@@ -53,6 +73,24 @@ static void verify(void) {
         }
     }
     gfx_band(frame, 0, GFX_H);
+#ifdef BOARD_HDS242S_V12
+    // A frame past the V12 FPGA's store goes out lean (frame.c): that one must fit
+    if (entries(frame) > FRAME_ENTRIES_MAX) {
+        static uint8_t lean[GFX_H * GFX_W / 2];
+        gfx_band(lean, 0, GFX_H);
+        gfx_lean = true;
+        play();
+        gfx_lean = false;
+        uint32_t n = entries(lean);
+        leans++;
+        if (n > FRAME_ENTRIES_MAX) {
+            failures++;
+            fprintf(stderr, "FAIL screen %d (kind %d): %lu entries even lean, over %u\n", screens, list[0].kind,
+                    (unsigned long)n, FRAME_ENTRIES_MAX);
+        }
+        gfx_band(frame, 0, GFX_H);
+    }
+#endif
 }
 
 void band_scope(const ui_scope_view_t *v, const ui_menu_t *m) {
@@ -89,5 +127,8 @@ void band_menu(const ui_menu_t *m) {
 int main(int argc, char **argv) {
     int rc = preview_main(argc, argv);
     printf("%d screens drawn in bands of %d rows, %d band failures\n", screens, FRAME_BAND_ROWS, failures);
+#ifdef BOARD_HDS242S_V12
+    printf("%d screens over the V12 FPGA's frame store, sent lean\n", leans);
+#endif
     return rc ? rc : failures ? 1 : 0;
 }

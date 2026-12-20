@@ -28,7 +28,8 @@ uint32_t frame_us(void);                   // the last frame, painting and sendi
 #ifdef BOARD_HDS242S_V12
 #define FRAME_ENTRIES_MAX 8192U  // the V12 FPGA's frame store, in runs (frame.c)
 uint32_t frame_entries(void);              // the last frame's runs as the V12 FPGA stores them
-uint32_t frame_entries_max(void);          // the most since boot: over FRAME_ENTRIES_MAX, a screen overflowed
+uint32_t frame_entries_max(void);          // the most sent since boot: over FRAME_ENTRIES_MAX, a screen overflowed
+uint32_t frame_lean_frames(void);          // frames sent lean (gfx_lean) as the full one would have overflowed
 #endif
 
 #endif

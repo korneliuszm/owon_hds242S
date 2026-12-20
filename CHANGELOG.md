@@ -17,7 +17,9 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
 - HDS242S V12 board (`FREEHDS_BOARD=HDS242S_V12`): the screen keeps within its FPGA's 8192-run frame store (a solid
   measurement strip, a leaner meter trend, a test of every preview screen); deep reads repeat `11` = 1 while waiting for
   `4E` (decode timed out); decode is "too slow" without reading for records over 350 ms, and spaces its captures by
-  three times their time, and starts 4 s after power-on. Notes in `hds242s/docs/port-v12-differences.md`.
+  three times their time, and starts 4 s after power-on. A frame that would still overflow (a box such as About or the
+  self-calibration prompt over a busy scope screen) is counted first and sent lean: without the strips, references,
+  decode lines and the menu under the box. Notes in `hds242s/docs/port-v12-differences.md`.
 
 ## 0.19.0 (2026-12-12)
 

@@ -62,10 +62,14 @@ What FreeHDS does about it on V12:
 - The scope's measurement strip is solid instead of dotted (`src/ui/scope_screen.c`).
 - The meter's trend joins columns only where the step is at most 8 px (`src/ui/widgets.c`): a noisy trend's lines
   cost about 3000 entries.
-- `tests/ui_preview.c` counts every preview screen's entries with that model, fails over 8192 on V12 and warns over
-  7400. The most now: self-calibration results 8036, cursors 7651, the system menu 7299.
-- `src/frame.c` counts the entries of every frame it sends: `frame_entries_max()` (read over SWD) shows whether a
-  screen overflowed on the hardware.
+- `tests/ui_preview.c` counts every preview screen's entries with that model and warns over 7400; a screen over 8192
+  shows as LEAN, and `tests/ui_bands.c` fails if its lean frame is still over. The most now: About over the system
+  menu 9989 (lean), self-calibration results 8036, cursors 7651.
+- Hardware showed screens the previews missed (2026-12-20: About 8214-8226 entries, the self-calibration prompt over
+  a scope screen with measurements and decode up to 8621). So `src/frame.c` paints and counts each frame before
+  sending it (no frame buffer: the paint runs twice) and, over 8192, sends it with `gfx_lean` set: the scope screen
+  then leaves out the measurement strips, references, decode lines and the menu under a box.
+  `frame_entries_max()` and `frame_lean_frames()` (read over SWD) show what the hardware sent.
 
 ## Deep read (decode, waveform reads): 4E needs 11 = 1 (found on hardware, 2026-12-20)
 

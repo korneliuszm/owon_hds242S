@@ -15,8 +15,9 @@ static uint32_t us;
 #ifdef BOARD_HDS242S_V12
 // The V12 FPGA keeps a frame as at most FRAME_ENTRIES_MAX runs of one pixel value, each at most 255 pixels, in sending
 // order; past that the panel repeats the frame's start (hds242s/docs/port-v12-differences.md). Counted as the bands
-// go out, so a screen that overflows on hardware shows in frame_entries_max() (read it over SWD).
-static uint32_t entries, entries_max;
+// go out, so a screen that overflows on hardware shows in frame_entries_max() (read it over SWD); frame_send() counts
+// each frame before sending it too, and sends a lean one instead of one that would overflow.
+static uint32_t entries, entries_max, lean_frames;
 static unsigned run_len, run_val = 0x100;
 static void count_entries(const uint8_t *p, unsigned bytes) {
     for (unsigned i = 0; i < bytes; i++) {
@@ -37,6 +38,7 @@ static void count_entries(const uint8_t *p, unsigned bytes) {
 }
 uint32_t frame_entries(void) { return entries; }
 uint32_t frame_entries_max(void) { return entries_max; }
+uint32_t frame_lean_frames(void) { return lean_frames; }
 #endif
 
 static void blank(void) { gfx_clear(UI_BG); }
@@ -48,21 +50,42 @@ void frame_init(const struct frame_hw *h) {
 
 bool frame_ready(void) { return ready; }
 
+static void paint_band(frame_paint_t paint, int y0) {
+    gfx_band(band, y0, FRAME_BAND_ROWS);
+    paint();
+    if (over) {
+        gfx_clip_reset();
+        over();
+    }
+}
+
+#ifdef BOARD_HDS242S_V12
+// The whole frame painted and counted, nothing sent: a paint is pure, so the frame sent next is this one
+static uint32_t count_frame(frame_paint_t paint) {
+    entries = 0, run_len = 0, run_val = 0x100;
+    for (int y0 = 0; y0 < GFX_H; y0 += FRAME_BAND_ROWS) {
+        if (y0 && hw && hw->service) hw->service();
+        paint_band(paint, y0);
+        count_entries(band, BAND_BYTES);
+    }
+    return entries;
+}
+#endif
+
 void frame_send(frame_paint_t paint) {
     last = paint;
     uint32_t t0 = hw && hw->cycles ? hw->cycles() : 0;
 #ifdef BOARD_HDS242S_V12
+    // Counted first: a frame past the FPGA's store goes out lean instead (gfx_lean), as an overflow repeats the
+    // frame's top over its bottom rows (a box over a busy scope screen reached 8621, 2026-12-20)
+    gfx_lean = count_frame(paint) > FRAME_ENTRIES_MAX;
+    if (gfx_lean) lean_frames++;
     entries = 0, run_len = 0, run_val = 0x100;
 #endif
     lcd_frame_begin();
     for (int y0 = 0; y0 < GFX_H; y0 += FRAME_BAND_ROWS) {
         if (y0 && hw && hw->service) hw->service();
-        gfx_band(band, y0, FRAME_BAND_ROWS);
-        paint();
-        if (over) {
-            gfx_clip_reset();
-            over();
-        }
+        paint_band(paint, y0);
         lcd_frame_rows(band, BAND_BYTES);
 #ifdef BOARD_HDS242S_V12
         count_entries(band, BAND_BYTES);
@@ -70,6 +93,7 @@ void frame_send(frame_paint_t paint) {
     }
     lcd_frame_end();
 #ifdef BOARD_HDS242S_V12
+    gfx_lean = false;
     if (entries > entries_max) entries_max = entries;
 #endif
     gfx_dirty_clear();

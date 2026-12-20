@@ -64,6 +64,13 @@ void gfx_init(uint8_t *frame);  // frame of GFX_FRAME_BYTES; clip reset, all row
 // Draw into a band instead: BUF holds screen rows Y0 .. Y0 + ROWS - 1 (ROWS * GFX_W / 2 bytes). Coordinates stay the
 // screen's; the clip is reset to the band and every later clip is cut to it. A whole frame is one band of GFX_H rows.
 void gfx_band(uint8_t *buf, int y0, int rows);
+// A frame painted again with less on it: frame.c sets it while the full one would overflow the HDS242S V12 FPGA's
+// frame store; screens leave out what they can (scope_screen.c: the strips, the references, a menu under a box)
+#ifdef BOARD_HDS242S_V12
+extern bool gfx_lean;
+#else
+#define gfx_lean false  // the HDS25S's FPGA has no such limit
+#endif
 uint8_t *gfx_frame(void);  // the buffer drawn into (the band's, after gfx_band)
 
 void gfx_clip(int x, int y, int w, int h);  // intersected with the screen (the band)

@@ -2,6 +2,10 @@
 
 #include <string.h>
 
+#ifdef BOARD_HDS242S_V12
+bool gfx_lean;
+#endif
+
 const uint16_t gfx_palette[13] = GFX_PALETTE_STANDARD;
 
 // fb holds screen rows band_y0 .. band_y0 + band_rows - 1 (all of them for a full frame); lim is that band, and
