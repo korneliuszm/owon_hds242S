@@ -108,6 +108,7 @@ PAGE(ui_gen_menu, "Generator", gen_items);
 const char *const ui_decode_names[] = {"OFF", "UART", "I2C", "SPI", "RS-232", "RS-485", "LIN", "CAN", "Modbus", "1-Wire", "MDIO", "IR", "WS2812", 0};  // OFF as the switches
 static const char *const dec_inputs[] = {"CH1-CH2", "Receiver", 0};  // RS-485, CAN: the pair, or an RO/RXD pin on Source
 static const char *const dec_views[] = {"Strip", "Table", 0};
+static const char *const dec_radixes[] = {"Hex", "ASCII", "Dec", 0};  // decode_scpi.h's enum decode_radix
 static const char *const bauds[] = {"Auto", "1200", "2400", "4800", "9600", "19200", "38400", "57600", "115200",
                                     "230400", "460800", "921600", 0};
 const long ui_baud_rates[UI_BAUD_N] = {0, 1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600};
@@ -122,6 +123,7 @@ static const ui_item_t dec_items[] = {
     {"Baud", UI_ITEM_CHOICE, UI_DEC_BAUD, bauds},
     {"Bit rate", UI_ITEM_CHOICE, UI_DEC_BITRATE, can_rates},  // CAN only
     {"View", UI_ITEM_CHOICE, UI_DEC_VIEW, dec_views},  // the strip over the grid, or a table instead of the traces
+    {"Show as", UI_ITEM_CHOICE, UI_DEC_RADIX, dec_radixes},  // UART, RS-232, RS-485 data (DEC:UART:RAD)
 };
 static PAGE(dec_page, "Decode", dec_items);
 

@@ -240,6 +240,32 @@ static void hexv(scpi_out_t *o, uint32_t v, unsigned digits) {  // at least `dig
 }
 static void hex2(scpi_out_t *o, unsigned v) { hexv(o, v & 0xFFU, 2); }
 
+// UART, RS-232 and RS-485 data in DEC:UART:RAD's radix (owner, 2026-12-20): ASCII as the character, a space "SP",
+// CR, LF, TAB "HT" and NUL by name, anything else not printable (and full, a comma: DEC:DATA? is CSV) in hex;
+// decimal 0-255. HEX (the default) as all the others.
+static uint8_t radix = DECODE_HEX;
+enum decode_radix decode_radix(void) { return (enum decode_radix)radix; }
+void decode_set_radix(enum decode_radix r) { radix = r <= DECODE_DEC ? (uint8_t)r : (uint8_t)DECODE_HEX; }
+static void radix_byte(scpi_out_t *o, unsigned v, bool full) {
+    if (radix == DECODE_DEC) {
+        scpi_out_int(o, (long)v);
+        return;
+    }
+    static const struct { uint8_t c; char name[4]; } names[] = {{' ', "SP"}, {'\r', "CR"}, {'\n', "LF"}, {'\t', "HT"}, {0, "NUL"}};
+    for (unsigned i = 0; i < sizeof names / sizeof names[0]; i++) {
+        if (v == names[i].c) {
+            scpi_out_str(o, names[i].name);
+            return;
+        }
+    }
+    if (v > 0x20U && v < 0x7FU && !(full && v == ',')) {
+        char c = (char)v;
+        scpi_out_bytes(o, &c, 1);
+        return;
+    }
+    hex2(o, v);
+}
+
 // UART/SPI: "48"; '!' after a framing error or cut-short word, '?' after a parity error.
 // I2C: "S50W+", "12+", "34-P": S start, address and R/W, + ACK / - NACK, P stop.
 // LIN: "ID12" the frame's ID (6 bits), data "48", "CK5A" its checksum; '?' a parity or checksum error.
@@ -358,6 +384,8 @@ static void format_item(scpi_out_t *o, uint32_t v, unsigned f, enum decode_proto
     if (p == DECODE_LIN && f & (DEC_F_ADDR | DEC_F_STOP)) {
         scpi_out_bytes(o, f & DEC_F_ADDR ? "ID" : "CK", 2);
         hex2(o, f & DEC_F_ADDR ? v & 0x3FU : v);
+    } else if (decode_is_uart(p) && radix != DECODE_HEX) {
+        radix_byte(o, v & 0xFFU, full);
     } else {
         hex2(o, v);
     }
@@ -533,6 +561,7 @@ static const char *const pol_names[] = {"NORMal", "INVerted", NULL}, *const pol_
 static const char *const order_names[] = {"MSBFirst", "LSBFirst", NULL}, *const order_replies[] = {"MSBF", "LSBF"};
 static const char *const chec_names[] = {"ENHanced", "CLASsic", NULL}, *const chec_replies[] = {"ENH", "CLAS"};
 static uint8_t invert_u8, lsb_u8, classic_u8;
+static const char *const radix_names[] = {"HEX", "ASCii", "DECimal", NULL}, *const radix_replies[] = {"HEX", "ASC", "DEC"};
 
 static int s_choice(const scpi_req_t *req) {
     const struct choice *c = req->ctx;
@@ -555,7 +584,8 @@ static const struct choice ch_uart = {&cfg.uart_src, ch_names, ch_replies, 1},
                            ch_sda = {&cfg.sda, ch_names, ch_replies, 1}, ch_clk = {&cfg.clk, ch_names, ch_replies, 1},
                            pol = {&invert_u8, pol_names, pol_replies, 0}, order = {&lsb_u8, order_names, order_replies, 0},
                            pol485 = {&cfg.rs485_inv, pol_names, pol_replies, 0},
-                           chec = {&classic_u8, chec_names, chec_replies, 0};
+                           chec = {&classic_u8, chec_names, chec_replies, 0},
+                           radix_c = {&radix, radix_names, radix_replies, 0};
 
 // DEC:LIN:LENG <id>,<bytes>: data bytes per ID, 0-8 (0: unknown, the response's last byte taken as its checksum)
 static int lin_id(const char **p, long *id) {
@@ -730,6 +760,7 @@ static const scpi_cmd_t cmds[] = {
     {":DECode:UART:PARity", s_parity_stale, q_parity, NULL},
     {":DECode:UART:STOP", s_frame_num_stale, q_frame_num, (void *)1},
     {":DECode:UART:POLarity", s_choice_stale, q_choice, (void *)&pol},
+    {":DECode:UART:RADix", s_choice, q_choice, (void *)&radix_c},
     {":DECode:UART:SOURce", s_choice_stale, q_choice, (void *)&ch_uart},
     {":DECode:I2C:SDA", s_choice_stale, q_choice, (void *)&ch_sda},
     {":DECode:SPI:SCLK", s_choice_stale, q_choice, (void *)&ch_clk},

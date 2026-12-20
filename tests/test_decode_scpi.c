@@ -229,6 +229,31 @@ int main(void) {
     CHECK_Q(":DECode:PROTocol?", "UART");
     CHECK_Q(":DECode:STATe?", "1");
     CHECK_Q(":DECode:RESult?", "OK,UART,4,500000,9600,-33,33,0,0,0");
+    // Shown as ASCII (CR, LF, SP and NUL by name, a comma in hex: the reply is CSV) or decimal; the value column stays hex
+    CHECK_Q(":DECode:UART:RADix?", "HEX");
+    set(":DECode:UART:RADix ASCii");
+    CHECK_Q(":DECode:UART:RADix?", "ASC");
+    CHECK_STR(dec("UART"), "H i ! LF");
+    CHECK_STR(dec_rows, "110,629,48,0;630,1149,69,0;1151,1670,21,0;1671,2190,0A,0");
+    set(":DECode:UART:RADix DEC");
+    CHECK_STR(dec("UART"), "72 105 33 10");
+    q(":DECode:UART:RADix OCT");
+    CHECK(scpi_error_pop() == SCPI_ERR_ILLEGAL_VALUE);
+    uart_record(1, 500000.0f / 9600, "a, \r", 0);
+    set(":DECode:UART:RADix ASC");
+    CHECK_STR(dec("UART"), "a 2C SP CR");
+    {
+        char t[12];
+        struct dec_label lab = {.value = ',', .flags = 0};
+        decode_label_text(t, sizeof t, &lab, DECODE_UART);
+        CHECK(!strcmp(t, ","));  // the strip isn't CSV
+        lab.value = 0x7F;
+        decode_label_text(t, sizeof t, &lab, DECODE_UART);
+        CHECK(!strcmp(t, "7F"));
+    }
+    set(":DECode:UART:RADix HEX");
+    uart_record(1, 500000.0f / 9600, "Hi!\n", 0);
+    CHECK_STR(dec("UART"), "48 69 21 0A");
     set(":DECode:STATe OFF");
     CHECK_Q(":DECode:PROTocol?", "OFF");
     q(":DECode:DATA?");

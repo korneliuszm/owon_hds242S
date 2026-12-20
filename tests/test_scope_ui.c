@@ -117,6 +117,8 @@ int decode_source(void) { return 1; }
 void decode_set_source(int ch) { (void)ch; }
 bool decode_rx(void) { return false; }
 void decode_set_rx(bool rx) { (void)rx; }
+enum decode_radix decode_radix(void) { return DECODE_HEX; }
+void decode_set_radix(enum decode_radix r) { (void)r; }
 static int8_t deep[16];
 int8_t *deep_buffer(void) { return deep; }
 int deep_read(int ch, int8_t *dst, unsigned n) { return (void)ch, (void)dst, (void)n, -1; }

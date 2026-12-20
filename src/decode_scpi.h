@@ -66,6 +66,9 @@ unsigned decode_labels(struct dec_label *out, unsigned max);
 // Settings shared with the :DECode commands, for the scope's Decode menu
 enum decode_proto decode_proto(void);
 void decode_set_proto(enum decode_proto p);
+enum decode_radix { DECODE_HEX, DECODE_ASCII, DECODE_DEC };  // UART, RS-232, RS-485 data on screen and in DEC:DATA?
+enum decode_radix decode_radix(void);
+void decode_set_radix(enum decode_radix r);
 uint32_t decode_baud(void);  // 0: detect; CAN's bit rate while CAN is chosen, else UART's (LIN's) baud
 void decode_set_baud(uint32_t baud);
 int decode_source(void);  // the protocol's own line: UART data, I2C SDA, SPI clock (the other line on the other channel)

@@ -9,6 +9,8 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
 - USART0's receive pin (PA10) has its pull-up on in the main image: on a unit without the BLE bridge (the HDS242S tried
   first) a floating line could read noise as commands, or as XOFF, which pauses replies to the bridge. With a bridge
   fitted nothing changes: it drives the line. The loaders keep it floating (unchanged, so no loader update).
+- Decode > Show as (`DEC:UART:RAD HEX|ASC|DEC`): UART, RS-232 and RS-485 data in hex, ASCII or decimal (owner,
+  2026-12-20).
 - UART decode of a stream sent back to back (no idle a frame long in the record) syncs on a real start bit: it takes
   the first falling edge within three frames from which four frames in a row end in valid stop bits. Before, a record
   starting inside a character showed a few wrong bytes, some unflagged.

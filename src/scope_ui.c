@@ -218,6 +218,7 @@ static int32_t op_get(uint16_t id) {
     case UI_DEC_PROTO: return decode_proto();
     case UI_DEC_SOURCE: return decode_source() - 1;
     case UI_DEC_INPUT: return decode_rx();
+    case UI_DEC_RADIX: return decode_radix();
     case UI_DEC_BAUD:
         for (int i = 0; i < UI_BAUD_N; i++) {
             if (ui_baud_rates[i] == (long)decode_baud()) return i;
@@ -295,6 +296,7 @@ SLOW static void op_set(uint16_t id, int32_t v) {
     case UI_DEC_INPUT: decode_set_rx(v != 0); last_decode = 0; break;
     case UI_DEC_BAUD: decode_set_baud((uint32_t)ui_baud_rates[v]); last_decode = 0; break;
     case UI_DEC_BITRATE: decode_set_baud((uint32_t)ui_can_rates[v]); last_decode = 0; break;
+    case UI_DEC_RADIX: decode_set_radix((enum decode_radix)v); force = true; break;  // the last decode, shown again
     default: break;
     }
 }
@@ -371,6 +373,7 @@ static bool op_enabled(uint16_t id) {
     case UI_DEC_INPUT: return decode_has_input(decode_proto());
     case UI_DEC_BAUD: return decode_has_baud(decode_proto()) && decode_proto() != DECODE_CAN;
     case UI_DEC_BITRATE: return decode_proto() == DECODE_CAN;
+    case UI_DEC_RADIX: return decode_is_uart(decode_proto());
     case UI_TRIG_SOURCE: case UI_MEAS_SOURCE: return ch2_on();
     case UI_CH1_PROBE: case UI_CH2_PROBE: case UI_DISP_CURSORS: case UI_AN_HOME: case UI_AN_LEVEL50: case UI_AN_AUTOSET:
     case UI_SYS_SELFCAL: case UI_SYS_TRIMS: case UI_SYS_TRIMRESET: return true;

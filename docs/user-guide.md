@@ -347,6 +347,11 @@ parity error) and for UART the character. Errors and a missing ACK are red. Whil
 row (held: faster) and Left/Right a page, so F1-F3 don't own the arrows (View Strip or Back gives them back, and the waveform). Running, it follows each
 new capture every 0.5 s; stop to read one capture at leisure. I2C and SPI are only host-tested; UART is checked on the loopback.
 
+Decode > **Show as** (UART, RS-232, RS-485): the data bytes in Hex (default), ASCII or Dec, on the strip, in the table and
+in `DEC:DATA?`'s text (`DEC:UART:RAD HEX|ASC|DEC`; not kept over power-off). ASCII shows a printable byte as its character,
+a space as `SP`, CR, LF, `HT` (tab) and `NUL` by name, and anything else in hex (in `DEC:DATA?` a comma too, as the reply
+is CSV).
+
 Choose the timebase so a record (8000 samples) holds enough samples per bit:
 
 | Timebase | Record rate | Record | UART up to (4 samples/bit) | 10 frames fit from | Baud detected from |
