@@ -6,6 +6,7 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
 
 ## Unreleased
 
+- USB drive: `SETTINGS.TXT` is 2,048 bytes (it was 1,024): its last lines were cut off.
 - FFT view on the scope (HDS242S V12 only; owner, 2026-12-20): Analyze > FFT > Show draws the spectrum of CH1 or CH2
   in place of the waveform, from a 1K, 2K or 4K point record read about 2.5 times a second while running, or once on
   Stop and on a setting change. Hann, Blackman or rectangular window, dBV (10 dB/div) or linear Vrms, a top level in

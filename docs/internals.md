@@ -653,7 +653,7 @@ has a [waveform record](#meter-log-and-waveform-records), and `METERnnn.CSV` for
 shots in the directory). The CSV files are made from
 the stored binary rows when read (`logcsv.c`): every data line of a file has one width (the meter's 40 bytes, the time right-aligned
 with blanks; a record's 27 or 39), so a byte offset finds its line without an index; a header line of its own length comes first. The three text files have fixed sizes
-(1,024, 1,024, 2,048 bytes, padded with spaces, a line feed at the end) and are made when read, windowed (`textwin.c`): they are live,
+(1,024, 2,048, 2,048 bytes, padded with spaces, a line feed at the end) and are made when read, windowed (`textwin.c`): they are live,
 a host may show an old copy.
 
 *A changing directory.* Files sit at fixed clusters (INFO 2, SETTINGS 3, LOG 4, CAL 5-6, meter log *i* at 7 + 1950 *i*, shot *i* at
