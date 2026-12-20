@@ -32,6 +32,7 @@ typedef struct {
     bool battery_charging; // PB0 low: a bolt on the icon
     bool have;             // a reading is shown
     bool ol;
+    int16_t bar;           // the bargraph: |reading| over the range's full scale, permille in steps of 5; < 0 none
     char reading[14];      // "-2.948", "OL"
     char unit[10];         // "mV", "k" UI_OHM
     char rel_ref[16];      // reference while REL is on, e.g. "1.234 V"

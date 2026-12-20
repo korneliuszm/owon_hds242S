@@ -339,6 +339,7 @@ static void meter_view(const char *func, int sel, const char *range, const char 
     mv.link = UI_LINK_OK;
     mv.battery = 72;
     strcpy(mv.range, range);
+    mv.bar = range[0] ? (strcmp(reading, "OL") ? 615 : 1000) : -1;  // meter_ui.c: a range gives a scale (here 12.3 of 20)
     strcpy(mv.reading, reading);
     strcpy(mv.unit, unit);
     strcpy(mv.min, "12.301");

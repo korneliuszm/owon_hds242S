@@ -176,6 +176,22 @@ static void stats(const ui_meter_view_t *v, int y) {
     }
 }
 
+// The bargraph: |reading| against the range's full scale, ticks every tenth below it; red when over range (OL)
+#define BAR_H 10
+#define BAR_TICK_H 3
+#define BAR_ROW_H (BAR_H + BAR_TICK_H + 4)
+static void bargraph(const ui_meter_view_t *v, int y) {
+    const int x = MARGIN, w = GFX_W - 2 * MARGIN;
+    uint8_t c = v->ol || v->current ? UI_RED : UI_ACCENT;
+    gfx_rect(x, y, w, BAR_H, UI_FRAME);
+    int fill = (w - 4) * (v->bar < 0 ? 0 : v->bar > 1000 ? 1000 : v->bar) / 1000;
+    if (fill > 0) gfx_fill(x + 2, y + 2, fill, BAR_H - 4, c);
+    for (int i = 0; i <= 10; i++) {
+        int tx = x + 2 + (w - 5) * i / 10;
+        gfx_vline(tx, y + BAR_H + 1, i % 5 ? BAR_TICK_H - 1 : BAR_TICK_H, UI_MUTED);
+    }
+}
+
 // Bring-up counters (debug only): frames, bad frames and the newest raw frame
 static void debug_line(const ui_meter_view_t *v, int y) {
     char b[14];
@@ -194,8 +210,10 @@ void ui_meter_draw(const ui_meter_view_t *v) {
     int stats_y;
     if (v->big) {  // the digits centred down to the Min/Avg/Max row over the soft keys (and the debug line)
         stats_y = KEYS_Y - 6 - stats_h(v);
-        int bottom = stats_y - 4 - (v->debug ? DEBUG_H : 0);
+        int bar_y = stats_y - 3 - BAR_ROW_H;
+        int bottom = (v->bar >= 0 ? bar_y : stats_y) - 4 - (v->debug ? DEBUG_H : 0);
         int dy = reading(v, bottom);
+        if (v->bar >= 0) bargraph(v, bar_y);
         if (v->debug) debug_line(v, bottom + 2);
         stats(v, stats_y);
         unit(v, (dy + KEYS_Y) / 2 - font_plex_unit.height / 2);  // centred between the digits and the soft keys
@@ -205,6 +223,10 @@ void ui_meter_draw(const ui_meter_view_t *v) {
         stats_y = y + 6;
         stats(v, stats_y);
         y = stats_y + stats_h(v) + 6;
+        if (v->bar >= 0) {
+            bargraph(v, y);
+            y += BAR_ROW_H;
+        }
         if (v->debug) {
             debug_line(v, y);
             y += DEBUG_H;

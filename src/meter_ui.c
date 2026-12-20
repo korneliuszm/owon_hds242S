@@ -189,6 +189,11 @@ static void fill(ui_meter_view_t *v, uint32_t now) {
             ui_meter_text(v->dbm, sizeof v->dbm, b);
         }
     }
+    v->bar = -1;
+    if (s.have && s.func != METER_CONT && s.func != METER_DIODE) {  // no scale in those
+        int p = s.ol ? 1000 : ui_meter_permille((float)s.shown, s.last.range_label);
+        if (p >= 0) v->bar = (int16_t)((p + 2) / 5 * 5);  // steps of 5: a flickering last digit does not redraw
+    }
     if (s.rel) eng(v->rel_ref, sizeof v->rel_ref, s.rel_ref, base);
 #if METER_NOTES
     if (meter_failed()) {

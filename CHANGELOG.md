@@ -14,6 +14,8 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
 - UART decode of a stream sent back to back (no idle a frame long in the record) syncs on a real start bit: of the
   falling edges within the first three frames, the one whose decode of the record has the fewest framing errors. Before,
   a record starting inside a character showed a few wrong bytes, some unflagged.
+- Meter: a bargraph under the reading (|reading| over the range's full scale, ticks every tenth, red on OL and in current
+  modes); not in continuity and diode, which have no scale (owner, 2026-12-20).
 - A range change's attenuator relay pulse ends on time during a record read too (deep reads poll it while they wait),
   and decode skips its capture while the relays switch: on the HDS242S, 2 <-> 5 V/div (10x probe) with decode on
   held the coils through a 1 s timeout.
