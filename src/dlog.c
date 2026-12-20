@@ -414,6 +414,24 @@ bool dlog_read_sector(uint32_t session, uint32_t k, uint8_t *dst) {
     return false;
 }
 
+bool dlog_read_bytes(uint32_t session, uint32_t off, uint8_t *dst, uint32_t n) {
+    if (!L.chip) return false;
+    for (unsigned j = 0; j < L.n; j++) {
+        const struct log *g = &L.g[j];
+        if (g->session != session) continue;
+        if (off + n > (uint32_t)g->nsec * DF_SECTOR) return false;
+        while (n) {
+            uint32_t in = off % DF_SECTOR, k = off / DF_SECTOR, c = DF_SECTOR - in < n ? DF_SECTOR - in : n;
+            df_read(sector_addr((g->first + k) % N) + in, dst, c);
+            dst += c;
+            off += c;
+            n -= c;
+        }
+        return true;
+    }
+    return false;
+}
+
 // --- reading records ------------------------------------------------------------------------------------------
 
 bool dlog_next(const uint8_t *d, uint32_t *off, struct dlog_rec *r) {

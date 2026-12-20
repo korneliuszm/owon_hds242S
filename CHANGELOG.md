@@ -12,6 +12,8 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
   errors), the other decoders item by item, and a gap record for each stretch the FPGA recorded nothing (windows, microseconds,
   bytes lost). `tools/host/declog.py` fetches a log and writes CSV or hex lines (`docs/scpi.md` "Decode log"). While it runs the
   decoder reads back to back (the scope still draws twice a second), and a read waits for a whole record (`deep_set_fresh`).
+- USB drive: each decode log is a file `DLOGnnn.BIN` (the log as stored in the flash, up to 9; the volume grows by 648 clusters of
+  its fixed layout). `tools/host/declog.py csv DLOG001.BIN` turns it into CSV on the PC, no SCPI needed.
 - Fix: a decode read of a running acquisition could return the last record's tail behind the new samples (it waited too
   briefly); only the decode log asks for the longer wait.
 - USB drive: `SETTINGS.TXT` is 2,048 bytes (it was 1,024): its last lines were cut off.

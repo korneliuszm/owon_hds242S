@@ -3,7 +3,7 @@
 // Hardware-free (tests/test_vfat.c + test_vfat.py read the image back). docs/internals.md "Composite USB".
 //
 // Fixed geometry, so a changing file list never moves a cluster: 8 KB clusters, files at fixed clusters (INFO, SETTINGS,
-// LOG, CAL, then 20 regions for the meter logs, 20 for the shots and 20 for their waveform CSVs); the chain of a file is
+// LOG, CAL, then 20 regions for the meter logs, 20 for the shots, 20 for their waveform CSVs and 9 for the decode logs); the chain of a file is
 // as long as its size. FAT16: the cluster count keeps between FAT12's 4084 and FAT32's 65525. The volume is about
 // 330 MB, nearly all of it the meter logs' regions (each as large as the longest log); nothing is stored for it.
 #ifndef VFAT_H
@@ -21,13 +21,17 @@
 #define VFAT_SHOT_CLUSTERS 5U    // 40,960 bytes: a slot's room for the PNG (shots.h) is 40,704
 #define VFAT_WAV_CLUSTERS 39U    // 319,488 bytes: a WAVnnnn.CSV of 8000 lines (logcsv.h) is at most 312,026
 #define VFAT_METER_CLUSTERS 1950U  // 15,974,400 bytes: a METERnnn.CSV of 399,160 lines (mlog.h) is at most 15,966,430
+#define VFAT_DLOGS 9U   // dlog.h DLOG_VIEWS: the stored logs and a running one
+#define VFAT_DLOG_CLUSTERS 72U     // 589,824 bytes: a DLOGnnn.BIN of 143 sectors (dlog.h DLOG_SECTORS_MAX) is 585,728
 #define VFAT_SHOT_MAX (VFAT_SHOT_CLUSTERS * VFAT_CLUSTER)
 #define VFAT_WAV_MAX (VFAT_WAV_CLUSTERS * VFAT_CLUSTER)
+#define VFAT_DLOG_MAX (VFAT_DLOG_CLUSTERS * VFAT_CLUSTER)
 #define VFAT_METER_MAX (VFAT_METER_CLUSTERS * VFAT_CLUSTER)
 
 enum {
     VFAT_INFO, VFAT_SETTINGS, VFAT_LOG, VFAT_CAL, VFAT_METER0,
-    VFAT_SHOT0 = VFAT_METER0 + VFAT_LOGS, VFAT_WAV0 = VFAT_SHOT0 + VFAT_SHOTS, VFAT_FILES = VFAT_WAV0 + VFAT_SHOTS
+    VFAT_SHOT0 = VFAT_METER0 + VFAT_LOGS, VFAT_WAV0 = VFAT_SHOT0 + VFAT_SHOTS,
+    VFAT_DLOG0 = VFAT_WAV0 + VFAT_SHOTS, VFAT_FILES = VFAT_DLOG0 + VFAT_DLOGS
 };
 
 #define VFAT_INFO_SIZE 1024U
@@ -43,6 +47,7 @@ struct vfat_snap {
     uint32_t when[VFAT_FILES];  // each file's date, local seconds (clock.h); 0: the fixed 2026-11-30
     uint32_t seq[VFAT_SHOTS];
     uint32_t mseq[VFAT_LOGS];
+    uint32_t dseq[VFAT_DLOGS];  // decode logs: DLOG<dseq mod 1000>.BIN, the log as stored (sectors of 4 KB, dlog.h)
 };
 
 // Reads N bytes of file FILE from OFFSET (offset + n <= its size); false: unreadable (a medium error to the host)

@@ -618,7 +618,7 @@ add_executable(test_vfat test_vfat.c ../src/vfat.c ../src/clock.c)
 add_executable(test_msc test_msc.c ../src/msc.c)
 add_executable(test_usb_files test_usb_files.c ../src/usb_files.c ../src/vfat.c ../src/msc.c ../src/textwin.c ../src/log.c ../src/shots.c ../src/scrpng.c
   ../src/png_enc.c ../src/dataflash.c ../src/dataflash_policy.c ../src/settings_log.c ../src/crc32.c ../src/mlog.c ../src/waves.c
-  ../src/logcsv.c ../src/clock.c)
+  ../src/logcsv.c ../src/clock.c ../src/dlog.c)
 add_executable(test_scpi_chan test_scpi_chan.c ../src/scpi_chan.c ../src/scpi.c)
 add_executable(test_zoyi_scpi test_zoyi_scpi.c ../src/zoyi_scpi.c ../src/wav_calc.c ../src/scpi.c ../src/oscfmt.c)
 target_include_directories(test_zoyi_scpi PRIVATE ../bridge/main)  # the bridge's RSSI tag, rssitag.h

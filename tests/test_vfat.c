@@ -75,7 +75,7 @@ int main(int argc, char **argv) {
     mkdir(dir, 0777);
     struct vfat_snap s;
     memset(&s, 0, sizeof s);
-    CHECK(vfat_sectors() == 321U + 39885U * 16U);
+    CHECK(vfat_sectors() == 327U + 40533U * 16U);
     write_image(dir, "empty", &s);
 
     s.seq[0] = 1;
@@ -141,8 +141,8 @@ int main(int argc, char **argv) {
     memset(&s, 0, sizeof s);
     vfat_set(&s, read_cb, NULL, 1);
     reads = 0;
-    CHECK(vfat_read_sector(321U + (39007U - 2U) * 16U + 5U, sec) && sec[0] == 0 && sec[511] == 0 && reads == 0);  // shot 1
-    CHECK(vfat_read_sector(321U + (7U - 2U) * 16U, sec) && reads == 0);  // no meter log
+    CHECK(vfat_read_sector(327U + (39007U - 2U) * 16U + 5U, sec) && sec[0] == 0 && sec[511] == 0 && reads == 0);  // shot 1
+    CHECK(vfat_read_sector(327U + (7U - 2U) * 16U, sec) && reads == 0);  // no meter log
     // the last sector of the volume: the last CSV's region
     CHECK(vfat_read_sector(vfat_sectors() - 1U, sec) && reads == 0);
 

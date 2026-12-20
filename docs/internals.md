@@ -916,7 +916,7 @@ the next one's start is a dead window, counted in the gap records. **Found on th
 acquisition needs a whole record after the last restart, or the pause freezes new samples in front of the old record's tail
 (the log saw the same frames again and again); `deep_set_fresh` makes the read wait for it (zoyi's lease already did). The
 cycle is still about 1.6-2x the record, so coverage is 45-60 %. Against a counter sent every 20 ms, the logged times fit a line
-within +-3 ms and no frame is repeated. A bug found the same day: `dlog_list` had room for 8 logs but a running ninth makes
+within +-3 ms and no frame is repeated. The USB drive lists each log as `DLOGnnn.BIN` (`usb_files.c`, `vfat.c`: 9 regions of 72 clusters after the waveform CSVs, `dlog_read_bytes`; the FAT grew from 156 to 159 sectors). A bug found the same day: `dlog_list` had room for 8 logs but a running ninth makes
 nine (`DLOG_VIEWS`), which smashed the stack of `DEC:LOG:STAT?`.
 
 ## Meter log and waveform records

@@ -9,6 +9,7 @@
 #define FD_BYTE_NS 267
 #include "crc32.h"
 #include "clock.h"
+#include "dlog.h"
 #include "dataflash.h"
 #include "fake_dataflash.h"
 #include "log.h"
@@ -82,6 +83,7 @@ static void tick1(void) {
     shots_poll(clock_ms);
     waves_poll(waves_busy() && !shots_busy(), false);  // the record after its shot, as logs_app.c
     mlog_poll(clock_ms, &msmp);
+    dlog_poll(clock_ms);
 }
 
 // The stopped record the waveform reader gives
@@ -132,7 +134,7 @@ static void save(unsigned seed, const char *name) {
 static uint8_t status;
 static uint32_t got;
 static uint8_t data[70000];
-#define DATA_LBA 321U
+#define DATA_LBA 327U
 
 static void scsi(const uint8_t *cb, unsigned len, uint32_t host_len) {
     uint8_t cbw[31] = {'U', 'S', 'B', 'C', 1};
@@ -189,17 +191,17 @@ struct entry {
 };
 static struct entry dir[50];
 static unsigned ndir;
-static uint8_t fat[156 * 512];
+static uint8_t fat[159 * 512];
 
 static bool mount(void) {
     uint8_t b[512];
     if (!read_sectors(0, 1, b) || b[510] != 0x55 || b[511] != 0xAA) return false;
     if (b[13] != 16 || memcmp(b + 54, "FAT16   ", 8) != 0) return false;
-    for (unsigned k = 0; k < 156; k += 52) {
-        if (!read_sectors(1 + k, 52, fat + k * 512U)) return false;
+    for (unsigned k = 0; k < 159; k += 53) {
+        if (!read_sectors(1 + k, 53, fat + k * 512U)) return false;
     }
     static uint8_t root[8 * 512];
-    if (!read_sectors(313, 8, root)) return false;
+    if (!read_sectors(319, 8, root)) return false;
     ndir = 0;
     for (unsigned i = 0; i < 128 && root[i * 32]; i++) {
         const uint8_t *e = root + i * 32;
@@ -255,6 +257,8 @@ int main(void) {
     CHECK(df_open() == DF_READY);
     shots_init(&fake_hw, rbuf, pal13, pal_cd);
     mlog_init();
+    dlog_set_clock(fd_us);
+    dlog_init();
     waves_init(rec_read, (int8_t *)rbuf);
     idle();
 
@@ -421,6 +425,28 @@ int main(void) {
     CHECK(find("METER002.CSV")->date == clock_fat_date(1796333645U + 3600U));
     CHECK(find("INFO.TXT")->date == clock_fat_date(clock_local_now(clock_ms)));
     CHECK(!strcmp(dir[4].name, "METER001.CSV") && !strcmp(dir[5].name, "METER002.CSV") && !strncmp(dir[6].name, "SHOT", 4));
+
+    // a decode log: DLOG001.BIN is the log as stored, sector by sector, listed after the shots and their CSVs
+    CHECK(!find("DLOG001.BIN"));
+    CHECK(dlog_start(8, 0, clock_ms));
+    for (unsigned i = 0; i < 400U; i++) {
+        uint8_t d[8] = {1, 3, 0, (uint8_t)i, 0, 2, 0, 0};
+        CHECK(dlog_frame(1000ULL * i, 0, 8300, 9600, d, 8));
+        tick(10);
+    }
+    dlog_stop();
+    tick(USBFS_QUIET_MS + 10);
+    tick(USBFS_GONE_MS);
+    CHECK(!tur() && sense_is(6, 0x28) && tur() && mount());
+    struct dlog_view dv[DLOG_VIEWS];
+    CHECK(dlog_list(dv) == 1 && dv[0].sectors >= 1);
+    CHECK(find("DLOG001.BIN") && !strcmp(dir[ndir - 1].name, "DLOG001.BIN"));
+    CHECK(read_file("DLOG001.BIN", file, &size) && size == dv[0].sectors * 4096U);
+    for (unsigned k = 0; k < dv[0].sectors; k++) {
+        static uint8_t sec[4096];
+        CHECK(dlog_read_sector(1, dv[0].first + k, sec) && memcmp(sec, file + k * 4096U, 4096) == 0);
+    }
+    CHECK(memcmp(file, "OSDL", 4) == 0);
 
     CHECK(fd.violations == 0);
     printf(fails ? "test_usb_files: %d failures\n" : "test_usb_files: all passed\n", fails);

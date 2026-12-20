@@ -392,7 +392,7 @@ set the baud.
 **Decode log.** Decode > Log (on the V12 builds) stores the decoded frames in the scope's flash while the acquisition runs; the
 tag shows `REC n` and the frame count. Meant for a few minutes of Modbus RTU in the field, for analysis at the desk. The FPGA's
 records are not continuous (about half the time at 5 ms/div), so the log marks each gap; frames cut at a record's edge carry a
-flag. Fetch it with `tools/host/declog.py` ([scpi.md](scpi.md#decode-log)); 576 KB hold about 10 minutes of 8-byte frames every 20 ms.
+flag. Fetch it as the file `DLOGnnn.BIN` on the USB drive (the list refreshes when a log starts or ends, like the meter logs) and convert it with `tools/host/declog.py csv DLOG001.BIN`, or fetch it over SCPI ([scpi.md](scpi.md#decode-log)); 576 KB hold about 10 minutes of 8-byte frames every 20 ms.
 The log stops when the area is full. Settings (protocol, channel, timebase) are best fixed before it starts.
 
 ## Meter

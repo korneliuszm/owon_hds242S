@@ -4,8 +4,8 @@
 
 #include "clock.h"
 
-// Layout: sector 0 boot, FAT 1 and 2 (156 sectors each), the root directory (8 sectors, 128 entries), then the clusters
-#define FAT_SECTORS 156U
+// Layout: sector 0 boot, FAT 1 and 2 (159 sectors each), the root directory (8 sectors, 128 entries), then the clusters
+#define FAT_SECTORS 159U
 #define FAT1_LBA 1U
 #define FAT2_LBA (FAT1_LBA + FAT_SECTORS)
 #define ROOT_LBA (FAT2_LBA + FAT_SECTORS)
@@ -14,7 +14,8 @@
 #define METER_BASE 7U  // INFO 2, SETTINGS 3, LOG 4, CAL 5-6
 #define SHOT_BASE (METER_BASE + VFAT_LOGS * VFAT_METER_CLUSTERS)
 #define WAV_BASE (SHOT_BASE + VFAT_SHOTS * VFAT_SHOT_CLUSTERS)
-#define LAST_CLUSTER (WAV_BASE + VFAT_SHOTS * VFAT_WAV_CLUSTERS - 1U)
+#define DLOG_BASE (WAV_BASE + VFAT_SHOTS * VFAT_WAV_CLUSTERS)
+#define LAST_CLUSTER (DLOG_BASE + VFAT_DLOGS * VFAT_DLOG_CLUSTERS - 1U)
 #define DATA_CLUSTERS (LAST_CLUSTER - 1U)
 #define TOTAL_SECTORS (DATA_LBA + DATA_CLUSTERS * VFAT_SPC)
 #define FAT_DATE ((2026U - 1980U) << 9 | 11U << 5 | 30U)  // 2026-11-30: a file from while no time was set
@@ -53,6 +54,7 @@ static uint32_t first_cluster(unsigned f) {
     if (f < VFAT_METER0) return small_base[f];
     if (f < VFAT_SHOT0) return METER_BASE + (f - VFAT_METER0) * VFAT_METER_CLUSTERS;
     if (f < VFAT_WAV0) return SHOT_BASE + (f - VFAT_SHOT0) * VFAT_SHOT_CLUSTERS;
+    if (f >= VFAT_DLOG0) return DLOG_BASE + (f - VFAT_DLOG0) * VFAT_DLOG_CLUSTERS;
     return WAV_BASE + (f - VFAT_WAV0) * VFAT_WAV_CLUSTERS;
 }
 
@@ -60,13 +62,14 @@ bool vfat_present(const struct vfat_snap *snap, unsigned f) {
     if (f < VFAT_METER0) return true;
     if (f < VFAT_SHOT0) return snap->mseq[f - VFAT_METER0] != 0 && snap->size[f] != 0;
     if (f < VFAT_WAV0) return snap->seq[f - VFAT_SHOT0] != 0;
-    return f < VFAT_FILES && snap->seq[f - VFAT_WAV0] != 0 && snap->size[f] != 0;
+    if (f >= VFAT_DLOG0) return f < VFAT_FILES && snap->dseq[f - VFAT_DLOG0] != 0 && snap->size[f] != 0;
+    return snap->seq[f - VFAT_WAV0] != 0 && snap->size[f] != 0;
 }
 
 uint32_t vfat_size(const struct vfat_snap *snap, unsigned f) {
     if (f < VFAT_METER0) return small_size[f];
     if (!vfat_present(snap, f)) return 0;
-    uint32_t n = snap->size[f], max = f < VFAT_SHOT0 ? VFAT_METER_MAX : f < VFAT_WAV0 ? VFAT_SHOT_MAX : VFAT_WAV_MAX;
+    uint32_t n = snap->size[f], max = f < VFAT_SHOT0 ? VFAT_METER_MAX : f < VFAT_WAV0 ? VFAT_SHOT_MAX : f < VFAT_DLOG0 ? VFAT_WAV_MAX : VFAT_DLOG_MAX;
     return n > max ? max : n;
 }
 
@@ -83,8 +86,10 @@ static bool owner_of(uint32_t c, unsigned *f, uint32_t *idx) {
         g = VFAT_METER0 + (c - METER_BASE) / VFAT_METER_CLUSTERS;
     } else if (c < WAV_BASE) {
         g = VFAT_SHOT0 + (c - SHOT_BASE) / VFAT_SHOT_CLUSTERS;
-    } else {
+    } else if (c < DLOG_BASE) {
         g = VFAT_WAV0 + (c - WAV_BASE) / VFAT_WAV_CLUSTERS;
+    } else {
+        g = VFAT_DLOG0 + (c - DLOG_BASE) / VFAT_DLOG_CLUSTERS;
     }
     uint32_t i = c - first_cluster(g);
     if (i >= clusters_of(g)) return false;
@@ -131,6 +136,12 @@ void vfat_name(const struct vfat_snap *snap, unsigned file, char name[11]) {
         for (int i = 7; i >= 5; i--, n /= 10U) name[i] = (char)('0' + n % 10U);
         return;
     }
+    if (file >= VFAT_DLOG0) {
+        uint32_t d = snap->dseq[file - VFAT_DLOG0] % 1000U;
+        memcpy(name, "DLOG000 BIN", 11);
+        for (int i = 6; i >= 4; i--, d /= 10U) name[i] = (char)('0' + d % 10U);
+        return;
+    }
     bool shot = file < VFAT_WAV0;
     uint32_t n = snap->seq[file - (shot ? VFAT_SHOT0 : VFAT_WAV0)] % 10000U;
     memcpy(name, shot ? "SHOT0000PNG" : "WAV0000 CSV", 11);
@@ -154,9 +165,10 @@ static void dir_entry(uint8_t *e, const char name[11], unsigned attr, uint32_t c
     wr32(e + 28, size);
 }
 
-// The directory's order: the fixed files, the meter logs, then each shot followed by its CSV, oldest first
+// The directory's order: the fixed files, the meter logs, each shot followed by its CSV (oldest first), then the decode logs
 static unsigned dir_file(unsigned k) {
     if (k < VFAT_SHOT0) return k;
+    if (k >= VFAT_SHOT0 + 2U * VFAT_SHOTS) return VFAT_DLOG0 + (k - VFAT_SHOT0 - 2U * VFAT_SHOTS);
     k -= VFAT_SHOT0;
     return (k % 2U ? VFAT_WAV0 : VFAT_SHOT0) + k / 2U;
 }
