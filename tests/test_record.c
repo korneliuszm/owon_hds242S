@@ -137,12 +137,13 @@ int main(void) {
     const struct settings w = user_record();
     struct settings r;
     CHECK(ilv_valid(&defaults.ilv) && ilv_valid(&w.ilv));
-    CHECK(settings_block_count == 5 && settings_blocks[0].end == 48 && settings_blocks[1].end == 112 &&
-          settings_blocks[2].end == 120 && settings_blocks[3].end == 128 && settings_blocks[4].end == sizeof(struct settings));
+    CHECK(settings_block_count == 6 && settings_blocks[0].end == 48 && settings_blocks[1].end == 112 &&
+          settings_blocks[2].end == 120 && settings_blocks[3].end == 128 && settings_blocks[4].end == 136 &&
+          settings_blocks[5].end == sizeof(struct settings));
 
-    // This build's own record: all five blocks
+    // This build's own record: all six blocks
     CHECK(store(&fl, &w, sizeof w));
-    CHECK(load(&fl, &r, &defaults) == 5 && memcmp(&r, &w, sizeof r) == 0);
+    CHECK(load(&fl, &r, &defaults) == 6 && memcmp(&r, &w, sizeof r) == 0);
     CHECK(r.ilv.r[2].d5a == 16 && r.ilv.r[8].zero[0] == 8 * 7 - 20 && r.ilv.unit[0] == 0x5A);
     CHECK(r.meas_both == 1 && r.spare_tc[1] == 40 && r.trend_span == METER_SPAN_1H && r.probe[0] == 2 && r.probe[1] == 4);
     CHECK(r.input[0] == SCOPE_IN_AC && r.input[1] == SCOPE_IN_GND && r.flags == (SETTINGS_F_BWL2 | SETTINGS_F_NO_GRID | SETTINGS_F_BEEP));
@@ -153,22 +154,30 @@ int main(void) {
     // The warning's block: thresholds 0 (default) or 10-250 V, a known colour; a bad one takes its defaults alone
     struct settings hv = w;
     hv.hv_off = 1, hv.hv_dc = 60, hv.hv_ac = 10, hv.hv_colour = METER_HV_COLOURS - 1;
-    CHECK(store(&fl, &hv, sizeof hv) && load(&fl, &r, &defaults) == 5 && memcmp(&r, &hv, sizeof r) == 0);
+    CHECK(store(&fl, &hv, sizeof hv) && load(&fl, &r, &defaults) == 6 && memcmp(&r, &hv, sizeof r) == 0);
     hv.hv_ac = 9;
-    CHECK(store(&fl, &hv, sizeof hv) && load(&fl, &r, &defaults) == 4 && r.hv_off == 0 && r.hv_ac == 0 && r.flags == w.flags);
+    CHECK(store(&fl, &hv, sizeof hv) && load(&fl, &r, &defaults) == 5 && r.hv_off == 0 && r.hv_ac == 0 && r.flags == w.flags);
     hv.hv_ac = 251;
-    CHECK(store(&fl, &hv, sizeof hv) && load(&fl, &r, &defaults) == 4 && r.hv_dc == 0);
+    CHECK(store(&fl, &hv, sizeof hv) && load(&fl, &r, &defaults) == 5 && r.hv_dc == 0);
     hv.hv_ac = 0, hv.hv_colour = METER_HV_COLOURS;
-    CHECK(store(&fl, &hv, sizeof hv) && load(&fl, &r, &defaults) == 4 && r.hv_off == 0);
+    CHECK(store(&fl, &hv, sizeof hv) && load(&fl, &r, &defaults) == 5 && r.hv_off == 0);
     hv.hv_colour = 0, hv.hv_off = 2;
-    CHECK(store(&fl, &hv, sizeof hv) && load(&fl, &r, &defaults) == 4);
+    CHECK(store(&fl, &hv, sizeof hv) && load(&fl, &r, &defaults) == 5);
     // The dBm reference took a spare byte, which 0.16.0 accepts with any content: any value keeps the block (apply
     // reads one past METER_DBM_REFS as off), and a 0.16.0 record's zero is off
     hv.hv_off = 1, hv.meter_dbm = 2;
-    CHECK(store(&fl, &hv, sizeof hv) && load(&fl, &r, &defaults) == 5 && r.meter_dbm == 2 && r.hv_off == 1);
+    CHECK(store(&fl, &hv, sizeof hv) && load(&fl, &r, &defaults) == 6 && r.meter_dbm == 2 && r.hv_off == 1);
     hv.meter_dbm = 0xFF;
-    CHECK(store(&fl, &hv, sizeof hv) && load(&fl, &r, &defaults) == 5 && r.hv_off == 1 && meterfmt_dbm_ohms(r.meter_dbm) == 0);
+    CHECK(store(&fl, &hv, sizeof hv) && load(&fl, &r, &defaults) == 6 && r.hv_off == 1 && meterfmt_dbm_ohms(r.meter_dbm) == 0);
     CHECK(offsetof(struct settings, meter_dbm) == offsetof(struct settings, hv_colour) + 1);
+
+    // Decode > Show as (2026-12-20): a 136-byte record from before it shows hex; a radix past DEC takes the default alone
+    struct settings rx = w;
+    rx.dec_radix = DECODE_ASCII;
+    CHECK(store(&fl, &rx, sizeof rx) && load(&fl, &r, &defaults) == 6 && r.dec_radix == DECODE_ASCII);
+    CHECK(store(&fl, &rx, 136) && load(&fl, &r, &defaults) == 5 && r.dec_radix == DECODE_HEX && memcmp(&r, &rx, 136) == 0);
+    rx.dec_radix = DECODE_DEC + 1;
+    CHECK(store(&fl, &rx, sizeof rx) && load(&fl, &r, &defaults) == 5 && r.dec_radix == DECODE_HEX && r.hv_off == w.hv_off);
 
     // The 120-byte record of the build before the trend span and the probes: they stay at their defaults
     CHECK(store(&fl, &w, 120));
@@ -194,23 +203,23 @@ int main(void) {
     struct settings bad = w;
     bad.ilv.r[4].d5a = ILV_D5A_MAX + 1;
     CHECK(store(&fl, &bad, sizeof bad));
-    CHECK(load(&fl, &r, &defaults) == 4);
+    CHECK(load(&fl, &r, &defaults) == 5);
     CHECK(memcmp(&r.ilv, &defaults.ilv, sizeof r.ilv) == 0 && memcmp(r.spare_tc, w.spare_tc, sizeof r.spare_tc) == 0 &&
           memcmp(&r, &w, 48) == 0 && r.trend_span == METER_SPAN_1H);
     bad = w;  // the old thermocouple block: any content in its spare bytes is taken (nothing reads them)
     memset(bad.spare_tc, 0xFF, sizeof bad.spare_tc);
     CHECK(store(&fl, &bad, sizeof bad));
-    CHECK(load(&fl, &r, &defaults) == 5 && r.meas_both == 1);
+    CHECK(load(&fl, &r, &defaults) == 6 && r.meas_both == 1);
     bad.meas_both = 2;  // Both past 1 (an old thermocouple byte): that block's defaults alone, one panel
     CHECK(store(&fl, &bad, sizeof bad));
-    CHECK(load(&fl, &r, &defaults) == 4 && r.meas_both == 0 && r.trend_span == METER_SPAN_1H);
+    CHECK(load(&fl, &r, &defaults) == 5 && r.meas_both == 0 && r.trend_span == METER_SPAN_1H);
     // The references' bytes in the old thermocouple tail: old bytes, zeros or a failed check read as none shown
     CHECK(settings_refs(&w) == 0 && settings_refs(&defaults) == 0);
     bad = w;
     settings_set_refs(&bad, 0x125);  // R1 and R3 shown, R2 follows, source CH2
     CHECK(bad.refs == 0x25 && bad.refs_more == 1 && settings_refs(&bad) == 0x125);
     CHECK(store(&fl, &bad, sizeof bad));
-    CHECK(load(&fl, &r, &defaults) == 5 && settings_refs(&r) == 0x125);
+    CHECK(load(&fl, &r, &defaults) == 6 && settings_refs(&r) == 0x125);
     bad.refs_check ^= 1;
     CHECK(settings_refs(&bad) == 0);
     settings_set_refs(&bad, 0x25);
@@ -227,7 +236,7 @@ int main(void) {
     settings_set_more(&bad, SETTINGS_M_SINGLE_SAVE);
     CHECK(bad.spare_tc[0] == 0xF7 && bad.spare_tc[1] == 40 && settings_more(&bad) == SETTINGS_M_SINGLE_SAVE);
     CHECK(store(&fl, &bad, sizeof bad));
-    CHECK(load(&fl, &r, &defaults) == 5 && settings_more(&r) == SETTINGS_M_SINGLE_SAVE && settings_refs(&r) == 0);
+    CHECK(load(&fl, &r, &defaults) == 6 && settings_more(&r) == SETTINGS_M_SINGLE_SAVE && settings_refs(&r) == 0);
     bad.spare_tc[3] ^= 1;
     CHECK(settings_more(&bad) == 0);
     bad.spare_tc[2] = 0, bad.spare_tc[3] = 0xC3;  // zero with a matching check: still off
@@ -251,7 +260,7 @@ int main(void) {
     settings_set_dec_proto(&bad, DECODE_RS485, true);  // RS-485 from a receiver's pin: the bit comes back
     CHECK(bad.dec_proto == DECODE_UART && settings_dec_proto(&bad) == DECODE_RS485 && settings_dec_rx(&bad));
     CHECK(store(&fl, &bad, sizeof bad));
-    CHECK(load(&fl, &r, &defaults) == 5 && settings_dec_proto(&r) == DECODE_RS485 && settings_dec_rx(&r));
+    CHECK(load(&fl, &r, &defaults) == 6 && settings_dec_proto(&r) == DECODE_RS485 && settings_dec_rx(&r));
     settings_set_dec_proto(&bad, DECODE_RS485, false);
     CHECK(settings_dec_proto(&bad) == DECODE_RS485 && !settings_dec_rx(&bad));
     settings_set_dec_proto(&bad, DECODE_CAN, true);  // CAN and Modbus have the input too
@@ -261,7 +270,7 @@ int main(void) {
     settings_set_dec_proto(&bad, DECODE_RS232, true);  // only those with an input keep the bit
     CHECK(bad.dec_proto == DECODE_UART && settings_dec_proto(&bad) == DECODE_RS232 && !settings_dec_rx(&bad));
     CHECK(store(&fl, &bad, sizeof bad));
-    CHECK(load(&fl, &r, &defaults) == 5 && settings_dec_proto(&r) == DECODE_RS232);
+    CHECK(load(&fl, &r, &defaults) == 6 && settings_dec_proto(&r) == DECODE_RS232);
     r.dec_proto = DECODE_I2C;  // an older build chose I2C and kept the bytes: the core wins
     CHECK(settings_dec_proto(&r) == DECODE_I2C);
     bad.dec_ext_check ^= 1;
@@ -276,48 +285,48 @@ int main(void) {
     bad = w;  // a record left in the removed thermocouple function still loads (settings.c starts it in DC V)
     bad.meter_func = SETTINGS_METER_FUNC_TEMP;
     CHECK(store(&fl, &bad, sizeof bad));
-    CHECK(load(&fl, &r, &defaults) == 5 && r.meter_func == SETTINGS_METER_FUNC_TEMP);
+    CHECK(load(&fl, &r, &defaults) == 6 && r.meter_func == SETTINGS_METER_FUNC_TEMP);
     bad.meter_func = SETTINGS_METER_FUNC_TEMP + 1;
     CHECK(store(&fl, &bad, sizeof bad));
     CHECK(load(&fl, &r, &defaults) == -1);  // past it: the core fails, every setting takes its default
     bad = w;
     bad.trend_span = METER_SPANS;
     CHECK(store(&fl, &bad, sizeof bad));
-    CHECK(load(&fl, &r, &defaults) == 4 && r.trend_span == defaults.trend_span && memcmp(r.spare_tc, w.spare_tc, sizeof r.spare_tc) == 0);
+    CHECK(load(&fl, &r, &defaults) == 5 && r.trend_span == defaults.trend_span && memcmp(r.spare_tc, w.spare_tc, sizeof r.spare_tc) == 0);
     bad = w;  // a coupling or flag this build doesn't know: the last block takes its defaults
     bad.input[1] = SCOPE_IN_GND + 1;
     CHECK(store(&fl, &bad, sizeof bad));
-    CHECK(load(&fl, &r, &defaults) == 4 && r.input[1] == defaults.input[1] && r.flags == defaults.flags);
+    CHECK(load(&fl, &r, &defaults) == 5 && r.input[1] == defaults.input[1] && r.flags == defaults.flags);
     bad = w;
     bad.flags = 0x80;
     CHECK(store(&fl, &bad, sizeof bad));
-    CHECK(load(&fl, &r, &defaults) == 4 && r.trend_span == defaults.trend_span);
+    CHECK(load(&fl, &r, &defaults) == 5 && r.trend_span == defaults.trend_span);
     bad = w;  // display bits this build doesn't know
     bad.disp = 0x10;
     CHECK(store(&fl, &bad, sizeof bad));
-    CHECK(load(&fl, &r, &defaults) == 4 && r.disp == defaults.disp);
+    CHECK(load(&fl, &r, &defaults) == 5 && r.disp == defaults.disp);
     bad.disp = 6;
     CHECK(store(&fl, &bad, sizeof bad));
-    CHECK(load(&fl, &r, &defaults) == 4 && r.disp == defaults.disp);
+    CHECK(load(&fl, &r, &defaults) == 5 && r.disp == defaults.disp);
     bad = w;  // roll mode 3 is no mode
     bad.flags = (uint8_t)(3U << SETTINGS_F_ROLL_SHIFT);
     CHECK(store(&fl, &bad, sizeof bad));
-    CHECK(load(&fl, &r, &defaults) == 4 && r.flags == defaults.flags);
+    CHECK(load(&fl, &r, &defaults) == 5 && r.flags == defaults.flags);
     bad = w;  // Normal (never roll) is kept
     bad.flags = (uint8_t)(SCOPE_ROLL_OFF << SETTINGS_F_ROLL_SHIFT);
     CHECK(store(&fl, &bad, sizeof bad));
-    CHECK(load(&fl, &r, &defaults) == 5 && r.flags == bad.flags);
+    CHECK(load(&fl, &r, &defaults) == 6 && r.flags == bad.flags);
     bad = w;  // Ctr, Duty and Amp in the tail's byte (kept); a row past the panel's takes the tail's defaults
     bad.meas_more = 7;
     CHECK(store(&fl, &bad, sizeof bad));
-    CHECK(load(&fl, &r, &defaults) == 5 && r.meas_more == 7);
+    CHECK(load(&fl, &r, &defaults) == 6 && r.meas_more == 7);
     bad.meas_more = 8;
     CHECK(store(&fl, &bad, sizeof bad));
-    CHECK(load(&fl, &r, &defaults) == 4 && r.meas_more == defaults.meas_more);
+    CHECK(load(&fl, &r, &defaults) == 5 && r.meas_more == defaults.meas_more);
     bad = w;  // a 0.7 record with Ctr in meas_on still loads whole
     bad.meas_on = 1U << 9 | 1U;
     CHECK(store(&fl, &bad, sizeof bad));
-    CHECK(load(&fl, &r, &defaults) == 5 && r.meas_on == bad.meas_on);
+    CHECK(load(&fl, &r, &defaults) == 6 && r.meas_on == bad.meas_on);
 
     // A bad core refuses the record: -1, the defaults for everything
     bad = w;
@@ -339,7 +348,7 @@ int main(void) {
     // An older record's trigger level in mV still loads
     struct settings old = w;
     old.trig_mv = -250;
-    CHECK(store(&fl, &old, sizeof old) && load(&fl, &r, &defaults) == 5 && r.trig_mv == -250);
+    CHECK(store(&fl, &old, sizeof old) && load(&fl, &r, &defaults) == 6 && r.trig_mv == -250);
 
     // Nothing stored, or another version: the defaults for everything
     memset(mem, 0xFF, sizeof mem);

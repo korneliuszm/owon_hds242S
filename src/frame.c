@@ -20,6 +20,10 @@ static uint32_t entries, entries_max;
 static unsigned run_len, run_val = 0x100;
 static void count_entries(const uint8_t *p, unsigned bytes) {
     for (unsigned i = 0; i < bytes; i++) {
+        if (p[i] == run_val * 0x11U && run_len <= 253U) {  // both pixels continue the run: most bytes
+            run_len += 2;
+            continue;
+        }
         unsigned px[2] = {p[i] >> 4, p[i] & 0x0FU};  // the high nibble is the left pixel, sent first
         for (int k = 0; k < 2; k++) {
             if (px[k] != run_val || run_len == 255U) {

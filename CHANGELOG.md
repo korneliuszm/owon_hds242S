@@ -10,7 +10,7 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
   first) a floating line could read noise as commands, or as XOFF, which pauses replies to the bridge. With a bridge
   fitted nothing changes: it drives the line. The loaders keep it floating (unchanged, so no loader update).
 - Decode > Show as (`DEC:UART:RAD HEX|ASC|DEC`): UART, RS-232 and RS-485 data in hex, ASCII or decimal (owner,
-  2026-12-20).
+  2026-12-20), kept over power-off: the settings record grows to 144 bytes (a sixth block; older records show hex).
 - UART decode of a stream sent back to back (no idle a frame long in the record) syncs on a real start bit: of the
   falling edges within the first three frames, the one whose decode of the record has the fewest framing errors. Before,
   a record starting inside a character showed a few wrong bytes, some unflagged.

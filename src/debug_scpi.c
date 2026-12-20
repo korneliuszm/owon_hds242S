@@ -207,6 +207,9 @@ _Static_assert(SCRBMP_BYTES >= 10000U && SCRBMP_BYTES < 100000U, "the block's le
 static bool write_allowed(uint32_t reg, uint32_t v) {
     switch (reg) {
         case 0x2A: case 0x7F: case 0xAE: case 0xAA: case 0x90: case 0xB8: case 0xFC: return false;
+#ifdef BOARD_HDS242S_V12
+        case 0xFD: case 0xFE: return false;  // V12's panel bridge (FPGA_PANEL) and its 32-bit writes' high half
+#endif
         case 0xAD: return v <= 1000U;
         default: return reg < 0xA0U || reg > 0xA5U;
     }
