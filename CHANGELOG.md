@@ -11,13 +11,13 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
   fitted nothing changes: it drives the line. The loaders keep it floating (unchanged, so no loader update).
 - Decode > Show as (`DEC:UART:RAD HEX|ASC|DEC`): UART, RS-232 and RS-485 data in hex, ASCII or decimal (owner,
   2026-12-20).
-- UART decode of a stream sent back to back (no idle a frame long in the record) syncs on a real start bit: it takes
-  the first falling edge within three frames from which four frames in a row end in valid stop bits. Before, a record
-  starting inside a character showed a few wrong bytes, some unflagged.
+- UART decode of a stream sent back to back (no idle a frame long in the record) syncs on a real start bit: of the
+  falling edges within the first three frames, the one whose decode of the record has the fewest framing errors. Before,
+  a record starting inside a character showed a few wrong bytes, some unflagged.
 - HDS242S V12 board (`FREEHDS_BOARD=HDS242S_V12`): the screen keeps within its FPGA's 8192-run frame store (a solid
   measurement strip, a leaner meter trend, a test of every preview screen); deep reads repeat `11` = 1 while waiting for
   `4E` (decode timed out); decode is "too slow" without reading for records over 350 ms, and spaces its captures by
-  three times their time. Notes in `hds242s/docs/port-v12-differences.md`.
+  three times their time, and starts 4 s after power-on. Notes in `hds242s/docs/port-v12-differences.md`.
 
 ## 0.19.0 (2026-12-12)
 

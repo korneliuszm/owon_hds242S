@@ -40,6 +40,7 @@
 #define CHECK_MS 10U     // look for changes this often
 #define MEAS_MS 500U     // measurement panel refresh
 #define TOAST_MS 1500U
+#define DECODE_FROM_BOOT_MS 4000U  // V12: no decode capture before this (below)
 #define DECODE_MS 500U   // a decode capture this often while a protocol is chosen (each stops acquisition briefly)
 #define LIST_X0 80       // running: decoded frames listed from here (columns), after the tag,
 #define LIST_PITCH 23    // one box per frame,
@@ -1048,7 +1049,14 @@ bool scope_ui_poll(uint32_t now) {
         dec_running = si.running;
         last_decode = 0;
     }
-    if (decode_proto() != DECODE_OFF && (now - last_decode >= decode_gap || last_decode == 0)) {
+#ifdef BOARD_HDS242S_V12
+    // Not in the first seconds after power-on: with decode stored on, the first reads waited out the 1 s limit twice
+    // (log at 1453 ms), as the FPGA gives no record yet
+    bool decode_may = board_millis() >= DECODE_FROM_BOOT_MS;
+#else
+    bool decode_may = true;
+#endif
+    if (decode_may && decode_proto() != DECODE_OFF && (now - last_decode >= decode_gap || last_decode == 0)) {
 #ifdef BOARD_HDS242S_V12
         uint32_t t0 = board_millis();
 #endif
