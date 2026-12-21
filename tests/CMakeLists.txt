@@ -346,7 +346,7 @@ add_test(NAME fastmem COMMAND test_fastmem)
 
 # UI toolkit (src/ui/): drawing, fonts, widgets, menus
 set(UI_SOURCES ../src/ui/gfx.c ../src/ui/fonts.c ../src/ui/fonts_text.c ../src/ui/widgets.c ../src/ui/menu.c ../src/ui/menu_scope.c
-  ../src/ui/autouart_screen.c ../src/ui/scope_screen.c ../src/ui/meter_screen.c ../src/ui/gen_screen.c ../src/ui/loader_screen.c ../src/genwave.c)
+  ../src/ui/autouart_screen.c ../src/ui/table.c ../src/ui/scope_screen.c ../src/ui/meter_screen.c ../src/ui/gen_screen.c ../src/ui/loader_screen.c ../src/genwave.c)
 
 # frame.c (the screen in bands) on a fake lcd.c
 add_executable(test_frame test_frame.c ../src/frame.c ${UI_SOURCES})

@@ -412,17 +412,18 @@ a tilde are approximate, for example on AC coupling. They do not identify an ele
 - **F1 Apply** sets UART, channel, numeric baud, data bits, parity, stop and polarity together.
   The decoder keeps automatic level detection. A numeric baud outside the menu list shows as Custom.
   Step forward to Auto to return to rate-only detection.
-- **F2 Next** compares up to five candidates on the first record. The preview shows the first
+- The results are a table of up to five candidates, best first. **F2 Next** or Up/Down selects one. The preview shows its first
   twelve full bytes as hex and ASCII, with dots for nonprinting bytes.
-- **F3 Rescan** starts over, taking a new record in Run.
-- **F4 Details** switches between the preview and bit time, samples per bit, idle, threshold,
-  stop and parity errors, and possible cut frames at the ends. Back cancels without applying.
+- **F3 Again** starts over, taking a new record in Run.
+- **F4 Details** switches between the list and the measured rate, bit time, samples per bit, idle, threshold,
+  stop and parity errors, and possible cut frames at the ends (Cut). Back cancels without applying,
+  as F4 does before there are results.
 
-Match measures quality on a 0–100 scale. Multiple matches means the two highest scores are
+Match measures quality on a 0–100 scale. Close match means the two highest scores are
 within two points. For example, an eighth data bit may look like parity, or an idle interval
-may look like a second stop bit. Compare candidates before applying. CUSTOM marks a measured
+may look like a second stop bit. Compare candidates before applying. Custom baud marks a measured
 rate outside the presets. The signed percentage is 100 × (measured − setting) / setting.
-Timing sample limited means only the first 512 complete gaps informed timing. Frame counts
+"Timing from the first 512 gaps only" means only the first 512 complete gaps informed timing. Frame counts
 still cover the decoded record. A changed source, setup or record expires the result.
 
 ### Modbus diagnostics (HDS242S V12)

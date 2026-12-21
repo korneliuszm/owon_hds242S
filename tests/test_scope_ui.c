@@ -442,6 +442,22 @@ static void test_auto_uart_f1(void) {
     CHECK(au_active(), "F1 opens Auto UART");
     key(KEY_BACK);
     key(KEY_BACK);
+    key(KEY_F4);
+    key(KEY_F3);
+    key(KEY_F1);
+    before = scans;
+    key(KEY_F4);  // Back while there are no results
+    key(KEY_F1);
+    CHECK(scans == before, "F4 leaves Auto UART");
+    key(KEY_BACK);
+    key(KEY_BACK);
+    key(KEY_F4);
+    key(KEY_F3);
+    key(KEY_F1);
+    key(KEY_F1);
+    key(KEY_UP);  // of three candidates: the last
+    key(KEY_F1);
+    CHECK(applied == 3, "Up selects a candidate");
     scope_ui_set_setting(UI_DEC_PROTO, 2);  // I2C: no Auto UART, F1 is blank
     key(KEY_F4);
     key(KEY_F3);

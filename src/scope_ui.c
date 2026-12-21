@@ -1104,7 +1104,7 @@ static void scan_key(int key) {
     const struct au_session *a = au_status();
     bool owns = scan_id && a->id == scan_id;
     force = true;
-    if (key == KEY_BACK) {
+    if (key == KEY_BACK || (key == KEY_F4 && !(owns && a->state == AU_READY))) {  // F4 is Back until there are results
         if (owns) au_cancel();
         au_open = false;
         return;
@@ -1119,6 +1119,11 @@ static void scan_key(int key) {
             return;
         }
         if (key == KEY_F2) { scan_view.index = (scan_view.index + 1) % a->result.count; return; }
+        if (key == KEY_DOWN || key == KEY_UP) {
+            unsigned n = a->result.count;
+            scan_view.index = (scan_view.index + (key == KEY_DOWN ? 1 : n - 1)) % n;
+            return;
+        }
         if (key == KEY_F4) { scan_view.details = !scan_view.details; return; }
         if (key != KEY_F3) return;
         scan_view.busy = !au_start(a->deep);
