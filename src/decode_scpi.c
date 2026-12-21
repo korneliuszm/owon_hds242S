@@ -3,6 +3,7 @@
 
 #include <string.h>
 
+#include "autouart_app.h"
 #include "deepread.h"
 #include "hot.h"
 #include "scope.h"
@@ -13,7 +14,7 @@ static struct {
     enum decode_proto proto;
     uint32_t baud;  // 0: detect
     struct uart_fmt fmt;
-    bool invert;
+    uint8_t invert;
     uint8_t uart_src, sda, clk;  // channels; SCL and SPI data are on the other one
     struct spi_cfg spi;
     uint8_t rs485_rx, rs485_inv;  // RS-485: one channel (else CH1 - CH2); idle low
@@ -28,7 +29,6 @@ static struct {
          .can_sp = 750, .can_drate = 2000000, .can_dsp = 750};  // OpenOSC's defaults
 
 static uint8_t bits0[(DEEP_LEN + 7) / 8];  // the first channel; the second is thresholded in place in the record
-static int8_t rec2[DEEP_LEN];  // CH2's record for CH1 - CH2 (RS-485, CAN)
 static struct dec_item items[DECODE_MAX];
 static struct dec_result res = {items, DECODE_MAX, 0, false};
 static struct decode_status st;
@@ -38,6 +38,7 @@ static uint32_t cap_n, raw_n;  // the record's samples, and the UART bytes befor
 static bool fresh;          // res and st come from a decode with the present settings (DEC:DATA? replies them)
 
 static void stale(void) {  // a setting changed: the last result no longer answers for it
+    au_invalidate();
     fresh = false;
     st.state = DECODE_NONE;
 }
@@ -102,6 +103,7 @@ static enum decode_state grab_diff(bool invert, struct dig *d) {
     int8_t *raw = deep_buffer();
     bool held = deep_hold();
     int n = deep_read(1, raw, DEEP_LEN);
+    int8_t *rec2 = au_second_record();
     int n2 = n < 0 ? -1 : deep_read(2, rec2, (unsigned)n);
     deep_resume(held);
     if (n2 < 0) return DECODE_TIMEOUT;
@@ -194,7 +196,17 @@ static bool too_slow(const struct scope_window *w) {
 }
 #endif
 
+unsigned au_source(void) { return cfg.uart_src; }
+void decode_apply_uart(unsigned ch, const struct au_match *m) {
+    decode_set_proto(DECODE_UART);
+    decode_set_source((int)ch);
+    decode_set_baud(m->baud);
+    cfg.fmt = m->fmt;
+    cfg.invert = m->inv;
+}
+
 int decode_capture(void) {
+    if (au_active()) return -1;
     if (usb_tx_busy() || closed()) {  // the reply may still be going out of deep_buffer(), or it is lent
         st.state = DECODE_BUSY;
         return -1;
@@ -575,7 +587,7 @@ static const char *const ch_names[] = {"CHANnel1", "CHANnel2", NULL}, *const ch_
 static const char *const pol_names[] = {"NORMal", "INVerted", NULL}, *const pol_replies[] = {"NORM", "INV"};
 static const char *const order_names[] = {"MSBFirst", "LSBFirst", NULL}, *const order_replies[] = {"MSBF", "LSBF"};
 static const char *const chec_names[] = {"ENHanced", "CLASsic", NULL}, *const chec_replies[] = {"ENH", "CLAS"};
-static uint8_t invert_u8, lsb_u8, classic_u8;
+static uint8_t lsb_u8, classic_u8;
 static const char *const radix_names[] = {"HEX", "ASCii", "DECimal", NULL}, *const radix_replies[] = {"HEX", "ASC", "DEC"};
 
 static int s_choice(const scpi_req_t *req) {
@@ -583,7 +595,6 @@ static int s_choice(const scpi_req_t *req) {
     int i = scpi_param_choice(req->params, c->names);
     if (i < 0) return req->params[0] ? SCPI_ERR_ILLEGAL_VALUE : SCPI_ERR_MISSING_PARAM;
     *c->field = (uint8_t)(i + c->base);
-    cfg.invert = invert_u8;
     cfg.spi.lsb_first = lsb_u8;
     cfg.lin.classic = classic_u8;
     return SCPI_OK;
@@ -597,7 +608,7 @@ static int q_choice(const scpi_req_t *req, scpi_out_t *out) {
 
 static const struct choice ch_uart = {&cfg.uart_src, ch_names, ch_replies, 1},
                            ch_sda = {&cfg.sda, ch_names, ch_replies, 1}, ch_clk = {&cfg.clk, ch_names, ch_replies, 1},
-                           pol = {&invert_u8, pol_names, pol_replies, 0}, order = {&lsb_u8, order_names, order_replies, 0},
+                           pol = {&cfg.invert, pol_names, pol_replies, 0}, order = {&lsb_u8, order_names, order_replies, 0},
                            pol485 = {&cfg.rs485_inv, pol_names, pol_replies, 0},
                            chec = {&classic_u8, chec_names, chec_replies, 0},
                            radix_c = {&radix, radix_names, radix_replies, 0};
@@ -770,6 +781,13 @@ static const scpi_cmd_t cmds[] = {
     {":DECode:PROTocol", s_proto_stale, q_proto, NULL},
     {":DECode:RESult", NULL, q_result, NULL},
     {":DECode:DATA", NULL, q_data, NULL},
+    {":DECode:UART:SCAN", au_scpi_set, NULL, NULL},
+    {":DECode:UART:SCAN:STATus", NULL, au_scpi_query, NULL},
+    {":DECode:UART:SCAN:RESult", NULL, au_scpi_query, (void *)1},
+    {":DECode:UART:SCAN:DETails", NULL, au_scpi_query, (void *)2},
+    {":DECode:UART:SCAN:DATA", NULL, au_scpi_query, (void *)3},
+    {":DECode:UART:SCAN:APPLy", au_scpi_set, NULL, (void *)2},
+    {":DECode:UART:SCAN:ABORt", au_scpi_set, NULL, (void *)1},
     {":DECode:UART:BAUD", s_baud_stale, q_baud, NULL},
     {":DECode:UART:BITS", s_frame_num_stale, q_frame_num, NULL},
     {":DECode:UART:PARity", s_parity_stale, q_parity, NULL},

@@ -62,8 +62,9 @@ set(DECODE_SOURCES ../src/decode/decode.c ../src/decode/uart.c ../src/decode/i2c
 add_executable(test_decode test_decode.c ${DECODE_SOURCES})
 add_executable(test_deepread test_deepread.c ../src/deepread.c)
 target_compile_options(test_deepread PRIVATE -include ${CMAKE_CURRENT_SOURCE_DIR}/fake_fpga.h)
-add_executable(test_decode_scpi test_decode_scpi.c ../src/decode_scpi.c ../src/scpi.c ${DECODE_SOURCES})
-foreach(t decode deepread decode_scpi)
+add_executable(test_decode_scpi test_decode_scpi.c ../src/autouart.c ../src/autouart_app.c ../src/decode_scpi.c ../src/scpi.c ${DECODE_SOURCES})
+add_executable(test_autouart test_autouart.c ../src/autouart.c ${DECODE_SOURCES})
+foreach(t decode deepread decode_scpi autouart)
   target_include_directories(test_${t} PRIVATE ../src)
   target_compile_options(test_${t} PRIVATE ${HOST_FLAGS})
   target_link_options(test_${t} PRIVATE -fsanitize=address,undefined)
@@ -345,7 +346,7 @@ add_test(NAME fastmem COMMAND test_fastmem)
 
 # UI toolkit (src/ui/): drawing, fonts, widgets, menus
 set(UI_SOURCES ../src/ui/gfx.c ../src/ui/fonts.c ../src/ui/fonts_text.c ../src/ui/widgets.c ../src/ui/menu.c ../src/ui/menu_scope.c
-  ../src/ui/scope_screen.c ../src/ui/meter_screen.c ../src/ui/gen_screen.c ../src/ui/loader_screen.c ../src/genwave.c)
+  ../src/ui/autouart_screen.c ../src/ui/scope_screen.c ../src/ui/meter_screen.c ../src/ui/gen_screen.c ../src/ui/loader_screen.c ../src/genwave.c)
 
 # frame.c (the screen in bands) on a fake lcd.c
 add_executable(test_frame test_frame.c ../src/frame.c ${UI_SOURCES})
@@ -394,7 +395,7 @@ if(ZLIB_FOUND)
   add_library(ui_preview_bands OBJECT ui_preview.c)
   target_include_directories(ui_preview_bands PRIVATE ../src)
   target_compile_options(ui_preview_bands PRIVATE -Wall -Wextra -Werror)
-  target_compile_definitions(ui_preview_bands PRIVATE main=preview_main ui_scope_draw=band_scope
+  target_compile_definitions(ui_preview_bands PRIVATE main=preview_main ui_scope_draw=band_scope ui_autouart_draw=band_autouart
     ui_meter_draw=band_meter ui_gen_draw=band_gen ui_loader_screen=band_loader ui_menu_draw=band_menu)
   set_target_properties(ui_preview_bands PROPERTIES C_STANDARD 11)
   add_executable(test_ui_bands ui_bands.c $<TARGET_OBJECTS:ui_preview_bands> ../src/png_enc.c ../src/crc32.c
@@ -605,7 +606,7 @@ endforeach()
 # (uv venv && uv pip install -r tools/requirements.txt) or with -DTOOLS_PYTHON=<python>; skipped without it
 set(TOOLS_PYTHON ${CMAKE_CURRENT_SOURCE_DIR}/../.venv/bin/python CACHE FILEPATH "Python with tools/requirements.txt")
 if(EXISTS ${TOOLS_PYTHON})
-  foreach(t oscupdate c3update hds25s open_idn)
+  foreach(t oscupdate c3update hds25s open_idn autouart_host)
     add_test(NAME ${t} COMMAND ${TOOLS_PYTHON} ${CMAKE_CURRENT_SOURCE_DIR}/test_${t}.py)
   endforeach()
 else()

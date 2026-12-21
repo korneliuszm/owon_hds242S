@@ -8,6 +8,7 @@
 
 #include "widgets.h"
 
+#define UI_CHOICE_CUSTOM (-1)  // current setting is outside the list, forward selects its first entry
 enum { UI_ITEM_MENU, UI_ITEM_CHOICE, UI_ITEM_TOGGLE, UI_ITEM_NUMBER, UI_ITEM_ACTION };
 
 typedef struct {

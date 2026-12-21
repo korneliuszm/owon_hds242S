@@ -719,6 +719,11 @@ static void test_menu(void) {
     CHECK(store[UI_CH1_VDIV] == 18);  // wraps to 10kV: the list runs to 10 V at 1000X
     char buf[24];
     CHECK(!strcmp(ui_menu_value(&m, ui_menu_item(&m), buf), "10kV"));
+    store[UI_CH1_VDIV] = UI_CHOICE_CUSTOM;
+    CHECK(!strcmp(ui_menu_value(&m, ui_menu_item(&m), buf), "Custom"));
+    ui_menu_key(&m, KEY_LEFT);
+    CHECK(store[UI_CH1_VDIV] == 18);
+    store[UI_CH1_VDIV] = UI_CHOICE_CUSTOM;
     CHECK(!strcmp(ui_vdiv_names[5 + 3], "5V") && !strcmp(ui_vdiv_names[9 + 6], "1kV"));  // 500 mV at 10X, 10 V at 100X
     CHECK(!strcmp(ui_vdiv_names[0 + 9], "10V") && !strcmp(ui_vdiv_names[9 + 9], "10kV") && !ui_vdiv_names[19]);  // 1000X
     CHECK(!strcmp(ui_probe_names[3], "1000X") && !ui_probe_names[4]);
