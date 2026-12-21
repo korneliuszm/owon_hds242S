@@ -125,6 +125,7 @@ static const ui_item_t dec_items[] = {
     {"View", UI_ITEM_CHOICE, UI_DEC_VIEW, dec_views},  // the strip over the grid, or a table instead of the traces
     {"Show as", UI_ITEM_CHOICE, UI_DEC_RADIX, dec_radixes},  // UART, RS-232, RS-485 data (DEC:UART:RAD)
     {"Log", UI_ITEM_TOGGLE, UI_DEC_LOG, 0},  // what is decoded, kept in the data flash (DEC:LOG:STAT)
+    {"Auto UART", UI_ITEM_ACTION, UI_DEC_AUTO_UART, 0},
 };
 static PAGE(dec_page, "Decode", dec_items);
 

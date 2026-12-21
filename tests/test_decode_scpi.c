@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "decode_scpi.h"
+#include "autouart_app.h"
 #include "deepread.h"
 #include "scope.h"
 #include "scpi.h"
@@ -25,6 +26,9 @@ static int failures, checks;
 // --- fakes ---------------------------------------------------------------------------------------------
 
 static int8_t rec[2][DEEP_LEN], buf[DEEP_LEN];
+static bool logging;
+bool dlog_app_on(void) { return logging; }
+bool scope_relay_pulsing(void) { return false; }
 static bool fail_read, tx_busy, was_held;
 static unsigned holds, resumes, reads;
 
@@ -671,6 +675,80 @@ int main(void) {
         CHECK(scpi_error_pop() == -224);
         CHECK_Q(":DECode:PROTocol?", "UART");
     }
+
+    rate = 192000;
+    acq_running = false;
+    uart_record(1, 20, "BOOT OK! Test 1234 abcXYZ", 0);
+    set("DEC:UART:SOUR CHAN1");
+    set("DEC:UART:BAUD AUTO");
+    logging = true;
+    CHECK(!au_start(false));
+    logging = false;
+    tx_busy = true;
+    CHECK(!au_start(false));
+    tx_busy = false;
+    before = reads;
+    unsigned tap_count = taps;
+    set("DEC:UART:SCAN QUICK");
+    CHECK_Q("DEC:UART:SCAN:STAT?", "ACQUIRE,1,0,");
+    for (unsigned i = 0; i < 500; i++) au_poll(i);
+    CHECK(au_status()->state == AU_READY && reads == before + 1 && taps == tap_count);
+    CHECK_Q("DEC:UART:BAUD?", "AUTO");
+    CHECK_Q("DEC:UART:SCAN:DATA? 1", "424F4F54204F4B2120546573");
+    const char *ranked = q("DEC:UART:SCAN:RES? 1");
+    unsigned measured = 0;
+    CHECK(sscanf(ranked, "9600,%u,", &measured) == 1 && measured >= 9504 && measured <= 9696 &&
+          strstr(ranked, ",8,NONE,1,NORM,") != NULL);
+    CHECK(strstr(q("DEC:UART:SCAN:DET? 1"), "25,25,0,0") != NULL);
+    CHECK(!au_apply(1, 0) && !au_apply(2, 1));
+    q("DEC:UART:SCAN:APPL 1,0");
+    CHECK(scpi_error_pop() == -222);
+    q("DEC:UART:SCAN:APPL 2,1");
+    CHECK(scpi_error_pop() == -221);
+    set("DEC:UART:SCAN:APPL 1, 1");
+    CHECK_Q("DEC:UART:BAUD?", "9600");
+    CHECK(decode_capture() >= 0);
+    const struct dec_item *preview;
+    CHECK(decode_items(&preview) == 25 && preview[0].value == 'B');
+    set("DEC:UART:SCAN DEEP");
+    au_poll(0);
+    set("DEC:UART:SOUR CHAN2");
+    CHECK(!au_apply(2, 1) && au_status()->state == AU_ERROR);
+    set("DEC:UART:SCAN:ABOR");
+    CHECK_Q("DEC:UART:SCAN:STAT?", "IDLE,0,0,");
+    fail_read = true;
+    CHECK(au_start(false));
+    au_poll(0);
+    CHECK(au_status()->state == AU_ERROR && !au_active());
+    fail_read = false;
+    set("DEC:UART:SOUR CHAN1");
+    acq_running = true;
+    CHECK(au_start(true));
+    for (unsigned i = 0; i < 500; i++) au_poll(i);
+    CHECK(au_status()->state == AU_READY && au_status()->records == 3);
+    dinfo.reads++;
+    CHECK(!au_apply(4, 1) && au_status()->state == AU_ERROR);
+
+    acq_running = false;
+    uart_record(2, 20, "BOOT OK! Test 1234 abcXYZ", 2);
+    for (unsigned i = 0; i < DEEP_LEN; i++) rec[1][i] = -rec[1][i];
+    set("DEC:UART:SOUR CHAN2");
+    set("DEC:UART:SCAN QUICK");
+    for (unsigned i = 0; i < 500; i++) au_poll(i);
+    CHECK(au_status()->state == AU_READY);
+    CHECK(au_apply(5, 1));
+    CHECK_Q("DEC:UART:SOUR?", "CHAN2");
+    CHECK_Q("DEC:UART:PAR?", "EVEN");
+    CHECK_Q("DEC:UART:POL?", "INV");
+    set("DEC:UART:RAD HEX");
+    CHECK_Q("DEC:UART:POL?", "INV");
+    CHECK(decode_capture() >= 0);
+    CHECK(decode_items(&preview) == 25 && preview[0].value == 'B' && !preview[0].flags);
+    CHECK_Q("DEC:UART:STOP?", "1");
+    CHECK_Q("DEC:UART:BITS?", "8");
+    set("DEC:UART:BAUD AUTO");
+    CHECK_Q("DEC:UART:PAR?", "EVEN");
+    CHECK_Q("DEC:UART:BAUD?", "AUTO");
 
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;

@@ -17,6 +17,7 @@
 #include "ui/menu_scope.h"
 #include "ui/meter_screen.h"
 #include "ui/scope_screen.h"
+#include "ui/autouart_screen.h"
 #include "ui/widgets.h"
 
 static uint8_t frame[GFX_FRAME_BYTES];
@@ -701,6 +702,16 @@ int main(int argc, char **argv) {
 
     scope_screen();
     save(argv[1], "scope");
+    struct au_session scan = {.state = AU_READY, .ch = 1, .volts = .04f, .result = {
+        .count = 3, .multiple = true, .fs = 4000000, .level = {2,82,32,52},
+        .best = {{.baud = 115200, .measured = 115147, .fmt = {8,0,1}, .score = 91,
+                  .stats = {.full = 32, .valid = 31, .framing = 1, .bytes = "BOOT OK\r\n.."}}}}};
+    struct au_view av = {.source = 1, .session = &scan};
+    ui_autouart_draw(&av);
+    save(argv[1], "autouart");
+    av.details = true;
+    ui_autouart_draw(&av);
+    save(argv[1], "autouart-details");
     view.cards = false;
     scope_screen();
     save(argv[1], "scope-quiet");
