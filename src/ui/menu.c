@@ -184,6 +184,7 @@ int ui_menu_key(ui_menu_t *m, int key) {
             if (m->ops->action) m->ops->action(act->id);
             return UI_MENU_CHANGED;
         }
+        return UI_MENU_IGNORED;  // no Auto UART for this protocol: F1 is blank
     }
     switch (key) {
     case KEY_UP:
@@ -320,7 +321,6 @@ void ui_menu_keys(const ui_menu_t *m, ui_key_t keys[4]) {
     if (lead_active(m)) {
         const ui_item_t *act = &p->items[p->lead[0]];
         if (enabled(m, act)) keys[0] = (ui_key_t){act->name, "Run", UI_ACCENT, true};
-        else keys[0] = (ui_key_t){it->name, verbs[it->kind], UI_ACCENT, on};
         keys[1] = (ui_key_t){it->name, "Previous", 0, on};
         keys[2] = (ui_key_t){it->name, "Next", 0, on};
     } else if (p->jump) {  // F1-F3 name the rows they jump to

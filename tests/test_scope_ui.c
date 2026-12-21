@@ -431,11 +431,13 @@ static void test_auto_uart_f1(void) {
     CHECK(au_active(), "F1 opens Auto UART");
     key(KEY_BACK);
     key(KEY_BACK);
-    scope_ui_set_setting(UI_DEC_PROTO, 2);  // I2C: no Auto UART, F1 steps as before
+    scope_ui_set_setting(UI_DEC_PROTO, 2);  // I2C: no Auto UART, F1 is blank
     key(KEY_F4);
     key(KEY_F3);
     key(KEY_F1);
-    CHECK(!au_active() && scope_ui_setting(UI_DEC_PROTO) == 3, "F1 steps the protocol elsewhere");
+    CHECK(!au_active() && scope_ui_setting(UI_DEC_PROTO) == 2, "F1 does nothing elsewhere");
+    key(KEY_F3);
+    CHECK(scope_ui_setting(UI_DEC_PROTO) == 3, "F3 steps the protocol on elsewhere");
     key(KEY_F2);
     key(KEY_F2);
     CHECK(scope_ui_setting(UI_DEC_PROTO) == 1, "F2 steps back there too");
