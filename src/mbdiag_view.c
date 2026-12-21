@@ -2,6 +2,7 @@
 #include "keys.h"
 #include "log.h"
 #include "ui/menu.h"
+#include "ui/table.h"
 #include "ui/widgets.h"
 #include <string.h>
 
@@ -220,9 +221,6 @@ static const char *source_name(char c) {
 // Text costs the V12 FPGA's frame store most (frame.c): a page too full for it is painted again lean, with the 12 px
 // font, dotted rules between columns and only the main columns; test_mbdiag checks that every page then fits.
 #define TOP UI_STATUS_H
-#define HEAD_H 15
-#define PITCH UI_MENU_ROW
-#define CELL_H 29
 #define TABLE_W 314  // the list tables leave the scroll bar's columns at the right
 static char text[48];
 #define F(...) (text[log_format(text, sizeof text - 1, __VA_ARGS__)] = 0, text)
@@ -238,43 +236,7 @@ static const char *secs(uint64_t msecs) {
     strcat(text, " s");
     return text;
 }
-static void cell(int x, int y, int w, int h, const char *s, uint8_t c, int align) {
-    gfx_text_box(x + 5, y, w - 10, h, s, gfx_lean ? &font_small : &font_medium, c, align);
-}
-static void rule(int x, int y, int h, uint8_t c) {
-    if (!gfx_lean) gfx_vline(x, y, h, c);
-    else for (int i = 1; i < h; i += 3) gfx_pixel(x, y + i, UI_MUTED);  // dotted: a third of the entries, brighter to be seen
-}
-static void small(int x, int y, int w, int h, const char *s, uint8_t c, int align) {
-    gfx_text_box(x + 5, y, w - 10, h, s, &font_small, c, align);
-}
-static void head(int x, int y, int w, const char *s, int align) {
-    gfx_fill(x, y, w, HEAD_H - 1, UI_PANEL);
-    gfx_hline(x, y + HEAD_H - 1, w, UI_FRAME);
-    small(x, y, w, HEAD_H - 1, s, UI_MUTED, align);
-}
-// A label over its value, N of them across the screen
-static void stat(int i, int n, int y, const char *name, const char *value, uint8_t c) {
-    int w = GFX_W / n, x = i * w;
-    small(x, y + 1, w, 12, name, UI_MUTED, GFX_LEFT);
-    cell(x, y + 12, w, 16, value, c, GFX_LEFT);
-    if (i) rule(x, y, CELL_H, UI_FRAME);
-    if (!i) gfx_hline(0, y + CELL_H - 1, GFX_W, UI_FRAME);
-}
-// Two tables of names and values side by side: COL 0 or 1, ROW from the headers at Y
-static void pair_heads(int y, int rows, const char *left, const char *right) {
-    head(0, y, 160, left, GFX_LEFT);
-    head(160, y, 160, right, GFX_LEFT);
-    for (int i = 1; i <= rows; i++) gfx_hline(0, y + HEAD_H + i * PITCH - 1, GFX_W, UI_FRAME);
-    rule(160, y, HEAD_H + rows * PITCH, UI_FRAME);
-}
-static void pair(int col, int y, int row, const char *name, const char *value, uint8_t c) {
-    int ry = y + HEAD_H + row * PITCH;
-    if (!gfx_rows_visible(ry, PITCH)) return;
-    small(col * 160, ry, 160, PITCH - 1, name, UI_MUTED, GFX_LEFT);
-    cell(col * 160, ry, 160, PITCH - 1, value, c, GFX_RIGHT);
-}
-#define PAIR(col, row, name, ...) pair(col, y, row, name, F(__VA_ARGS__), UI_TEXT)
+#define PAIR(col, row, name, ...) ui_pair(col, y, row, name, F(__VA_ARGS__), UI_TEXT)
 static uint8_t bad(unsigned n) {
     return n ? UI_RED : UI_TEXT;
 }
@@ -287,16 +249,16 @@ static int list_pitch(void) {
     return page == HOME ? 18 : 19;
 }
 static void columns(const struct col *c, unsigned n, int y, int rows) {
-    int x = 0, pitch = list_pitch(), h = HEAD_H + rows * pitch;
+    int x = 0, pitch = list_pitch(), h = UI_HEAD_H + rows * pitch;
     for (unsigned i = 0; i < n; i++) {
-        head(x, y, c[i].w, c[i].name, c[i].align);
+        ui_head(x, y, c[i].w, c[i].name, c[i].align);
         x += c[i].w;
     }
-    for (int i = 1; i <= rows; i++) gfx_hline(0, y + HEAD_H + i * pitch - 1, x, UI_FRAME);
+    for (int i = 1; i <= rows; i++) gfx_hline(0, y + UI_HEAD_H + i * pitch - 1, x, UI_FRAME);
     x = 0;
     for (unsigned i = 0; i + 1 < n; i++) {
         x += c[i].w;
-        rule(x, y, h, UI_FRAME);
+        ui_rule(x, y, h, UI_FRAME);
     }
 }
 static unsigned list_rows(void) {
@@ -314,7 +276,7 @@ static const char *value_text(char *b, unsigned v) {
 }
 static void list_row(const struct col *c, unsigned i, int y, bool sel) {
     int x = 0;
-#define COL(s, colour) (cell(x, y, c->w, list_pitch() - 1, s, sel && (colour) == UI_RED ? UI_TEXT : (colour), c->align), x += c->w, c++)
+#define COL(s, colour) (ui_cell(x, y, c->w, list_pitch() - 1, s, sel && (colour) == UI_RED ? UI_TEXT : (colour), c->align), x += c->w, c++)
     if (page == HOME) {
         const struct mb_device *d = mb.dev + i;
         COL(F("%u", d->id), UI_ACCENT);
@@ -351,7 +313,7 @@ static void draw_list(const struct col *c, unsigned ncols, int y) {
     unsigned rows = list_rows(), n = row / rows * rows, total = matches();
     columns(c, ncols, y, (int)rows);
     for (unsigned j = 0; j < rows && n < total; j++, n++) {
-        int ry = y + HEAD_H + (int)j * list_pitch();
+        int ry = y + UI_HEAD_H + (int)j * list_pitch();
         if (!gfx_rows_visible(ry, list_pitch())) continue;
         if (row == n) {
             gfx_fill(0, ry, TABLE_W, list_pitch() - 1, UI_SELECT);
@@ -360,13 +322,13 @@ static void draw_list(const struct col *c, unsigned ncols, int y) {
         list_row(c, nth(n), ry, row == n);
     }
     if (total > rows) {
-        int h = (int)rows * list_pitch(), sy = y + HEAD_H;
+        int h = (int)rows * list_pitch(), sy = y + UI_HEAD_H;
         gfx_fill(GFX_W - 4, sy, 2, h, UI_PANEL);
         gfx_fill(GFX_W - 4, sy + h * (int)(row / rows * rows) / (int)total, 2, h * (int)rows / (int)total + 1, UI_MUTED);
     }
 }
 static void notice(int y, const char *s) {
-    int h = HEAD_H + (int)list_rows() * list_pitch(), w = gfx_text_width(s, &font_medium) + 20;
+    int h = UI_HEAD_H + (int)list_rows() * list_pitch(), w = gfx_text_width(s, &font_medium) + 20;
     gfx_fill((TABLE_W - w) / 2, y + h / 2 - 12, w, 24, UI_BG);
     gfx_text_box(0, y + h / 2 - 12, TABLE_W, 24, s, &font_medium, UI_MUTED, GFX_CENTRE);
 }
@@ -439,18 +401,18 @@ static void draw_home(void) {
     static const struct col cols[] = {{"ID", 44, GFX_RIGHT}, {"Frames", 72, GFX_RIGHT}, {"CRC errors", 72, GFX_RIGHT},
                                       {"Exceptions", 70, GFX_RIGHT}, {"Avg ms", 56, GFX_RIGHT}};
     int c = mb_coverage(), y = TOP;
-    if (gfx_rows_visible(y, 2 * CELL_H)) {
-        stat(0, 4, y, "Frames", F("%u", mb.frames), UI_TEXT);
-        stat(1, 4, y, "Valid", F("%u", mb.valid), UI_GREEN);
-        stat(2, 4, y, "CRC errors", F("%u", mb.crc), bad(mb.crc));
-        stat(3, 4, y, "Captured", c < 0 ? "-" : F("%d.%d %%", c / 10, c % 10), UI_TEXT);
-        y += CELL_H;
-        stat(0, 4, y, "Exceptions", F("%u", mb.exceptions), mb.exceptions ? UI_ACCENT : UI_TEXT);
-        stat(1, 4, y, "Matched", F("%u", mb.pairs), UI_TEXT);
-        stat(2, 4, y, "UART errors", F("%u", mb.uart), bad(mb.uart));
-        stat(3, 4, y, "Cut frames", F("%u", mb.cut), UI_TEXT);
+    if (gfx_rows_visible(y, 2 * UI_STAT_H)) {
+        ui_stat(0, 4, y, "Frames", F("%u", mb.frames), UI_TEXT);
+        ui_stat(1, 4, y, "Valid", F("%u", mb.valid), UI_GREEN);
+        ui_stat(2, 4, y, "CRC errors", F("%u", mb.crc), bad(mb.crc));
+        ui_stat(3, 4, y, "Captured", c < 0 ? "-" : F("%d.%d %%", c / 10, c % 10), UI_TEXT);
+        y += UI_STAT_H;
+        ui_stat(0, 4, y, "Exceptions", F("%u", mb.exceptions), mb.exceptions ? UI_ACCENT : UI_TEXT);
+        ui_stat(1, 4, y, "Matched", F("%u", mb.pairs), UI_TEXT);
+        ui_stat(2, 4, y, "UART errors", F("%u", mb.uart), bad(mb.uart));
+        ui_stat(3, 4, y, "Cut frames", F("%u", mb.cut), UI_TEXT);
     }
-    y = TOP + 2 * CELL_H;
+    y = TOP + 2 * UI_STAT_H;
     draw_list(cols, 5, y);
     if (!mb.devices)
         notice(y, mb.state == MB_WAIT     ? "Waiting for acquisition: run the scope"
@@ -463,29 +425,29 @@ static void draw_device(const struct mb_device *d) {
     static const uint8_t shown[] = {2, 3, 5, 7, 9};
     int y = TOP;
     unsigned ratio = d->checked ? (unsigned)(10000ULL * d->crc / d->checked) : 0;
-    pair_heads(y, 7, "Traffic", "Request and response");
+    ui_pair_heads(y, 7, "Traffic", "Request and response");
     PAIR(0, 0, "Frames", "%u", d->frames);
     PAIR(0, 1, "Valid", "%u", d->valid);
-    pair(0, y, 2, "CRC errors", F("%u", d->crc), bad(d->crc));
-    pair(0, y, 3, "CRC error rate", F("%u.%02u %%", ratio / 100, ratio % 100), bad(d->crc));
-    pair(0, y, 4, "Exceptions", F("%u", d->exceptions), d->exceptions ? UI_ACCENT : UI_TEXT);
-    pair(0, y, 5, "First seen", secs(d->first), UI_TEXT);
-    pair(0, y, 6, "Last seen", secs(d->seen), UI_TEXT);
+    ui_pair(0, y, 2, "CRC errors", F("%u", d->crc), bad(d->crc));
+    ui_pair(0, y, 3, "CRC error rate", F("%u.%02u %%", ratio / 100, ratio % 100), bad(d->crc));
+    ui_pair(0, y, 4, "Exceptions", F("%u", d->exceptions), d->exceptions ? UI_ACCENT : UI_TEXT);
+    ui_pair(0, y, 5, "First seen", secs(d->first), UI_TEXT);
+    ui_pair(0, y, 6, "Last seen", secs(d->seen), UI_TEXT);
     PAIR(1, 0, "Requests", "%u", d->requests);
     PAIR(1, 1, "Responses", "%u", d->replies);
     PAIR(1, 2, "Uncertain", "%u", d->uncertain);
     PAIR(1, 3, "Matched", "%u", d->pairs);
-    pair(1, y, 4, "Min, ms", d->pairs ? ms(d->min) : "-", UI_TEXT);
-    pair(1, y, 5, "Average, ms", d->pairs ? ms((unsigned)(d->sum / d->pairs)) : "-", UI_TEXT);
-    pair(1, y, 6, "Max, ms", d->pairs ? ms(d->max) : "-", UI_TEXT);
-    y += HEAD_H + 7 * PITCH;
+    ui_pair(1, y, 4, "Min, ms", d->pairs ? ms(d->min) : "-", UI_TEXT);
+    ui_pair(1, y, 5, "Average, ms", d->pairs ? ms((unsigned)(d->sum / d->pairs)) : "-", UI_TEXT);
+    ui_pair(1, y, 6, "Max, ms", d->pairs ? ms(d->max) : "-", UI_TEXT);
+    y += UI_HEAD_H + 7 * UI_MENU_ROW;
     if (!gfx_rows_visible(y, UI_KEYS_Y - y)) return;
     for (int i = 0; i < 5; i++) {
         char name[6];
         name[log_format(name, 5, "FC%02u", mb_codes[shown[i]])] = 0;
-        stat(i, 5, y, name, F("%u", d->fc[shown[i]]), UI_TEXT);
+        ui_stat(i, 5, y, name, F("%u", d->fc[shown[i]]), UI_TEXT);
     }
-    if (!gfx_lean) small(0, y + CELL_H, GFX_W, UI_KEYS_Y - y - CELL_H, UI_TRI_RIGHT " All functions", UI_MUTED, GFX_LEFT);
+    if (!gfx_lean) ui_small(0, y + UI_STAT_H, GFX_W, UI_KEYS_Y - y - UI_STAT_H, UI_TRI_RIGHT " All functions", UI_MUTED, GFX_LEFT);
 }
 static void draw_counts(const struct mb_device *d) {
     static const char *const names[] = {"Read coils",      "Read discrete", "Read holding",    "Read input",
@@ -495,109 +457,109 @@ static void draw_counts(const struct mb_device *d) {
     static const char *const errors[] = {"Function",  "Address",     "Value",        "Failure",       "Accepted",
                                          "Busy",      "Memory",      "Gateway",     "No reply", "Other"};
     const int pitch = 15;
-    head(0, TOP, 30, "FC", GFX_RIGHT);
-    head(30, TOP, 90, "Function", GFX_LEFT);
-    head(120, TOP, 50, "Count", GFX_RIGHT);
-    head(170, TOP, 30, "EX", GFX_RIGHT);
-    head(200, TOP, 72, "Exception", GFX_LEFT);
-    head(272, TOP, 48, "Count", GFX_RIGHT);
+    ui_head(0, TOP, 30, "FC", GFX_RIGHT);
+    ui_head(30, TOP, 90, "Function", GFX_LEFT);
+    ui_head(120, TOP, 50, "Count", GFX_RIGHT);
+    ui_head(170, TOP, 30, "EX", GFX_RIGHT);
+    ui_head(200, TOP, 72, "Exception", GFX_LEFT);
+    ui_head(272, TOP, 48, "Count", GFX_RIGHT);
     for (int i = 0; i < 11; i++) {
-        int y = TOP + HEAD_H + i * pitch;
+        int y = TOP + UI_HEAD_H + i * pitch;
         gfx_hline(0, y + pitch - 1, GFX_W, UI_FRAME);
         if (!gfx_rows_visible(y, pitch)) continue;
-        small(0, y, 30, pitch - 1, i < 10 ? F("%02u", mb_codes[i]) : "-", UI_MUTED, GFX_RIGHT);
-        small(30, y, 90, pitch - 1, names[i], d->fc[i] ? UI_TEXT : UI_MUTED, GFX_LEFT);
-        small(120, y, 50, pitch - 1, d->fc[i] ? F("%u", d->fc[i]) : "-", d->fc[i] ? UI_TEXT : UI_MUTED, GFX_RIGHT);
+        ui_small(0, y, 30, pitch - 1, i < 10 ? F("%02u", mb_codes[i]) : "-", UI_MUTED, GFX_RIGHT);
+        ui_small(30, y, 90, pitch - 1, names[i], d->fc[i] ? UI_TEXT : UI_MUTED, GFX_LEFT);
+        ui_small(120, y, 50, pitch - 1, d->fc[i] ? F("%u", d->fc[i]) : "-", d->fc[i] ? UI_TEXT : UI_MUTED, GFX_RIGHT);
         if (i == 10) continue;
-        small(170, y, 30, pitch - 1, codes[i], UI_MUTED, GFX_RIGHT);
-        if (!gfx_lean) small(200, y, 72, pitch - 1, errors[i], d->ex[i] ? UI_ACCENT : UI_MUTED, GFX_LEFT);
-        small(272, y, 48, pitch - 1, d->ex[i] ? F("%u", d->ex[i]) : "-", d->ex[i] ? UI_ACCENT : UI_MUTED, GFX_RIGHT);
+        ui_small(170, y, 30, pitch - 1, codes[i], UI_MUTED, GFX_RIGHT);
+        if (!gfx_lean) ui_small(200, y, 72, pitch - 1, errors[i], d->ex[i] ? UI_ACCENT : UI_MUTED, GFX_LEFT);
+        ui_small(272, y, 48, pitch - 1, d->ex[i] ? F("%u", d->ex[i]) : "-", d->ex[i] ? UI_ACCENT : UI_MUTED, GFX_RIGHT);
     }
-    rule(170, TOP, HEAD_H + 11 * pitch, UI_FRAME);
+    ui_rule(170, TOP, UI_HEAD_H + 11 * pitch, UI_FRAME);
 }
 static void draw_timing(const struct mb_device *d) {
     static const char *const bin[] = {"< 5", "5 - 10", "10 - 20", "20 - 50", "50 - 100", "> 100"};
     const int pitch = 20;
     int y = TOP;
-    stat(0, 5, y, "Min, ms", d->pairs ? ms(d->min) : "-", UI_TEXT);
-    stat(1, 5, y, "Avg, ms", d->pairs ? ms((unsigned)(d->sum / d->pairs)) : "-", UI_GREEN);
-    stat(2, 5, y, "Max, ms", d->pairs ? ms(d->max) : "-", UI_TEXT);
-    stat(3, 5, y, "Last, ms", d->pairs ? ms(d->last) : "-", UI_TEXT);
-    stat(4, 5, y, "Matched", F("%u", d->pairs), UI_TEXT);
-    y += CELL_H;
-    head(0, y, 76, "Range, ms", GFX_RIGHT);
-    head(76, y, 64, "Count", GFX_RIGHT);
-    head(140, y, 180, "Share", GFX_LEFT);
+    ui_stat(0, 5, y, "Min, ms", d->pairs ? ms(d->min) : "-", UI_TEXT);
+    ui_stat(1, 5, y, "Avg, ms", d->pairs ? ms((unsigned)(d->sum / d->pairs)) : "-", UI_GREEN);
+    ui_stat(2, 5, y, "Max, ms", d->pairs ? ms(d->max) : "-", UI_TEXT);
+    ui_stat(3, 5, y, "Last, ms", d->pairs ? ms(d->last) : "-", UI_TEXT);
+    ui_stat(4, 5, y, "Matched", F("%u", d->pairs), UI_TEXT);
+    y += UI_STAT_H;
+    ui_head(0, y, 76, "Range, ms", GFX_RIGHT);
+    ui_head(76, y, 64, "Count", GFX_RIGHT);
+    ui_head(140, y, 180, "Share", GFX_LEFT);
     for (int i = 0; i < 6; i++) {
-        int ry = y + HEAD_H + i * pitch;
+        int ry = y + UI_HEAD_H + i * pitch;
         gfx_hline(0, ry + pitch - 1, GFX_W, UI_FRAME);
         if (!gfx_rows_visible(ry, pitch)) continue;
         unsigned share = d->pairs ? (unsigned)(100ULL * d->hist[i] / d->pairs) : 0;
-        cell(0, ry, 76, pitch - 1, bin[i], UI_TEXT, GFX_RIGHT);
-        cell(76, ry, 64, pitch - 1, F("%u", d->hist[i]), UI_TEXT, GFX_RIGHT);
+        ui_cell(0, ry, 76, pitch - 1, bin[i], UI_TEXT, GFX_RIGHT);
+        ui_cell(76, ry, 64, pitch - 1, F("%u", d->hist[i]), UI_TEXT, GFX_RIGHT);
         gfx_fill(146, ry + 5, (int)share * 126 / 100 + (d->hist[i] != 0), 9, UI_CH2);
-        cell(270, ry, 50, pitch - 1, F("%u %%", share), UI_MUTED, GFX_RIGHT);
+        ui_cell(270, ry, 50, pitch - 1, F("%u %%", share), UI_MUTED, GFX_RIGHT);
     }
-    rule(76, y, HEAD_H + 6 * pitch, UI_FRAME);
-    rule(140, y, HEAD_H + 6 * pitch, UI_FRAME);
-    small(0, y + HEAD_H + 6 * pitch, GFX_W, UI_KEYS_Y - y - HEAD_H - 6 * pitch,
+    ui_rule(76, y, UI_HEAD_H + 6 * pitch, UI_FRAME);
+    ui_rule(140, y, UI_HEAD_H + 6 * pitch, UI_FRAME);
+    ui_small(0, y + UI_HEAD_H + 6 * pitch, GFX_W, UI_KEYS_Y - y - UI_HEAD_H - 6 * pitch,
           F("Unmatched frames: %u", d->valid - 2 * d->pairs), UI_MUTED, GFX_LEFT);
 }
 static void draw_register(const struct mb_reg *r) {
     int y = TOP;
-    stat(0, 4, y, r->input ? "Input" : "Holding", F("%u", r->offset), UI_ACCENT);
-    stat(1, 4, y, "UINT16", r->reads ? F("%u", r->value) : "-", UI_TEXT);
-    stat(2, 4, y, "INT16", r->reads ? F("%d", (int16_t)r->value) : "-", UI_TEXT);
-    stat(3, 4, y, "HEX", r->reads ? F("%04X", r->value) : "-", UI_TEXT);
-    y += CELL_H;
-    if (gfx_rows_visible(y, CELL_H)) {
+    ui_stat(0, 4, y, r->input ? "Input" : "Holding", F("%u", r->offset), UI_ACCENT);
+    ui_stat(1, 4, y, "UINT16", r->reads ? F("%u", r->value) : "-", UI_TEXT);
+    ui_stat(2, 4, y, "INT16", r->reads ? F("%d", (int16_t)r->value) : "-", UI_TEXT);
+    ui_stat(3, 4, y, "HEX", r->reads ? F("%04X", r->value) : "-", UI_TEXT);
+    y += UI_STAT_H;
+    if (gfx_rows_visible(y, UI_STAT_H)) {
         for (int i = 0; i < 16; i++) {
             int bit = (r->value >> (15 - i)) & 1;
             gfx_text_box(i * 20, y, 20, 13, F("%d", 15 - i), &font_small, UI_MUTED, GFX_CENTRE);
             gfx_text_box(i * 20, y + 12, 20, 16, r->reads ? bit ? "1" : "0" : "-", &font_medium, bit && r->reads ? UI_GREEN : UI_TEXT, GFX_CENTRE);
-            if (i && i % 4 == 0) rule(i * 20, y, CELL_H, UI_FRAME);
+            if (i && i % 4 == 0) ui_rule(i * 20, y, UI_STAT_H, UI_FRAME);
         }
     }
-    y += CELL_H;
-    pair_heads(y, 6, "Values", "Activity");
+    y += UI_STAT_H;
+    ui_pair_heads(y, 6, "Values", "Activity");
     bool seen = r->reads != 0;
-    pair(0, y, 0, "Previous", r->changes ? F("%u", r->prev) : "-", UI_TEXT);
-    pair(0, y, 1, "Lowest", seen ? F("%u", r->min) : "-", UI_TEXT);
-    pair(0, y, 2, "Highest", seen ? F("%u", r->max) : "-", UI_TEXT);
-    pair(0, y, 3, "Baseline", r->baseline ? F("%u", r->base) : "-", UI_TEXT);
-    pair(0, y, 4, "Change from it", r->baseline && seen ? F("%d", (int)r->value - r->base) : "-",
+    ui_pair(0, y, 0, "Previous", r->changes ? F("%u", r->prev) : "-", UI_TEXT);
+    ui_pair(0, y, 1, "Lowest", seen ? F("%u", r->min) : "-", UI_TEXT);
+    ui_pair(0, y, 2, "Highest", seen ? F("%u", r->max) : "-", UI_TEXT);
+    ui_pair(0, y, 3, "Baseline", r->baseline ? F("%u", r->base) : "-", UI_TEXT);
+    ui_pair(0, y, 4, "Change from it", r->baseline && seen ? F("%d", (int)r->value - r->base) : "-",
          r->baseline && r->value != r->base ? UI_GREEN : UI_TEXT);
-    pair(0, y, 5, "Reference", r->offset < 9999 ? F("%u", r->offset + (r->input ? 30001 : 40001)) : "-", UI_TEXT);
+    ui_pair(0, y, 5, "Reference", r->offset < 9999 ? F("%u", r->offset + (r->input ? 30001 : 40001)) : "-", UI_TEXT);
     PAIR(1, 0, "Reads", "%u", r->reads);
     PAIR(1, 1, "Changes", "%u", r->changes);
-    pair(1, y, 2, "Last read", seen ? secs(r->time / 1000) : "-", UI_TEXT);
-    pair(1, y, 3, "Last change", r->changes ? secs(r->changed) : "-", UI_TEXT);
-    pair(1, y, 4, "Written", r->write_source ? F("%u", r->write) : "-", UI_TEXT);
-    pair(1, y, 5, "Write status", r->write_source ? source_name(r->write_source) : "-", UI_TEXT);
+    ui_pair(1, y, 2, "Last read", seen ? secs(r->time / 1000) : "-", UI_TEXT);
+    ui_pair(1, y, 3, "Last change", r->changes ? secs(r->changed) : "-", UI_TEXT);
+    ui_pair(1, y, 4, "Written", r->write_source ? F("%u", r->write) : "-", UI_TEXT);
+    ui_pair(1, y, 5, "Write status", r->write_source ? source_name(r->write_source) : "-", UI_TEXT);
 }
 static void draw_event(const struct mb_event *e) {
     int y = TOP;
     bool fault = e->flags & ~(MB_EXCEPTION | MB_UNKNOWN), crc = !(e->flags & (MB_SHORT | MB_CUT | MB_OVERFLOW));
-    pair_heads(y, 5, "Frame", "Check and request");
-    pair(0, y, 0, "Time, s", fixed(e->ms, 3), UI_TEXT);
-    pair(0, y, 1, "Event", reason(e->flags), fault ? UI_RED : e->flags ? UI_ACCENT : UI_GREEN);
-    pair(0, y, 2, fault ? "Device (uncertain)" : "Device", F("%u", e->data[0]), UI_TEXT);
-    pair(0, y, 3, "Function", e->len > 1 ? F("%u", e->data[1] & 127) : "-", UI_TEXT);
+    ui_pair_heads(y, 5, "Frame", "Check and request");
+    ui_pair(0, y, 0, "Time, s", fixed(e->ms, 3), UI_TEXT);
+    ui_pair(0, y, 1, "Event", reason(e->flags), fault ? UI_RED : e->flags ? UI_ACCENT : UI_GREEN);
+    ui_pair(0, y, 2, fault ? "Device (uncertain)" : "Device", F("%u", e->data[0]), UI_TEXT);
+    ui_pair(0, y, 3, "Function", e->len > 1 ? F("%u", e->data[1] & 127) : "-", UI_TEXT);
     PAIR(0, 4, "Length, bytes", "%u", e->len);
-    pair(1, y, 0, "CRC received", crc ? F("%04X", e->got) : "-", e->flags & MB_CRC ? UI_RED : UI_TEXT);
-    pair(1, y, 1, "CRC calculated", crc ? F("%04X", e->calc) : "-", UI_TEXT);
-    pair(1, y, 2, "Offset", e->qty ? F("%u", e->offset) : "-", UI_TEXT);
-    pair(1, y, 3, "Quantity", e->qty ? F("%u", e->qty) : "-", UI_TEXT);
+    ui_pair(1, y, 0, "CRC received", crc ? F("%04X", e->got) : "-", e->flags & MB_CRC ? UI_RED : UI_TEXT);
+    ui_pair(1, y, 1, "CRC calculated", crc ? F("%04X", e->calc) : "-", UI_TEXT);
+    ui_pair(1, y, 2, "Offset", e->qty ? F("%u", e->offset) : "-", UI_TEXT);
+    ui_pair(1, y, 3, "Quantity", e->qty ? F("%u", e->qty) : "-", UI_TEXT);
     PAIR(1, 4, "Flags", "%03X", e->flags);
-    y += HEAD_H + 5 * PITCH + 8;
+    y += UI_HEAD_H + 5 * UI_MENU_ROW + 8;
     for (int i = 0; i < 8; i++) {
-        head(i * 40, y, 40, i == 0 ? "ID" : i == 1 ? "FC" : F("%d", i + 1), GFX_CENTRE);
-        gfx_text_box(i * 40, y + HEAD_H, 40, 19, i < e->len ? F("%02X", e->data[i]) : "", &font_medium, UI_CH2, GFX_CENTRE);
-        if (i) rule(i * 40, y, HEAD_H + 20, UI_FRAME);
+        ui_head(i * 40, y, 40, i == 0 ? "ID" : i == 1 ? "FC" : F("%d", i + 1), GFX_CENTRE);
+        gfx_text_box(i * 40, y + UI_HEAD_H, 40, 19, i < e->len ? F("%02X", e->data[i]) : "", &font_medium, UI_CH2, GFX_CENTRE);
+        if (i) ui_rule(i * 40, y, UI_HEAD_H + 20, UI_FRAME);
     }
-    gfx_hline(0, y + HEAD_H + 19, GFX_W, UI_FRAME);
+    gfx_hline(0, y + UI_HEAD_H + 19, GFX_W, UI_FRAME);
     if (e->flags & MB_EXCEPTION)
-        cell(0, y + HEAD_H + 22, GFX_W, 20, F("Exception %02X: %s", e->data[2], mb_exception(e->data[2])), UI_ACCENT, GFX_LEFT);
+        ui_cell(0, y + UI_HEAD_H + 22, GFX_W, 20, F("Exception %02X: %s", e->data[2], mb_exception(e->data[2])), UI_ACCENT, GFX_LEFT);
 }
 static void draw_options(void) {
     static const char *const names[] = {"Device filter", "Function filter", "Register type", "Value format", "Address shown as",
@@ -605,14 +567,14 @@ static void draw_options(void) {
                                         "Capture quality", "Return to scope"};
     static const char *const formats[] = {"UINT16", "INT16", "HEX"};
     for (unsigned i = 0; i < 11; i++) {
-        int y = TOP + 3 + (int)i * PITCH + (i > 5 ? 5 : 0);
-        if (!gfx_rows_visible(y, PITCH)) continue;
+        int y = TOP + 3 + (int)i * UI_MENU_ROW + (i > 5 ? 5 : 0);
+        if (!gfx_rows_visible(y, UI_MENU_ROW)) continue;
         bool sel = i == row;
         if (sel) {
-            gfx_fill(0, y, GFX_W, PITCH, UI_SELECT);
-            gfx_fill(0, y, 2, PITCH, UI_ACCENT);
+            gfx_fill(0, y, GFX_W, UI_MENU_ROW, UI_SELECT);
+            gfx_fill(0, y, 2, UI_MENU_ROW, UI_ACCENT);
         }
-        cell(0, y, 200, PITCH, names[i], UI_TEXT, GFX_LEFT);
+        ui_cell(0, y, 200, UI_MENU_ROW, names[i], UI_TEXT, GFX_LEFT);
         const char *v = i == 0   ? mb_opt.id ? F("%u", mb_opt.id) : "All"
                         : i == 1 ? mb_opt.fc ? F("%u", mb_opt.fc) : "All"
                         : i == 2 ? mb_opt.input ? "Input" : "Holding"
@@ -621,7 +583,7 @@ static void draw_options(void) {
                         : i == 5 ? mb_opt.changed ? "ON" : "OFF"
                                  : "";
         if (i > 5) continue;
-        int ty = gfx_text_top(y, PITCH, &font_medium), r = GFX_W - 6;  // the menus' rows: < value > on the selected one
+        int ty = gfx_text_top(y, UI_MENU_ROW, &font_medium), r = GFX_W - 6;  // the menus' rows: < value > on the selected one
         if (sel) {
             r -= gfx_char_width('>', &font_medium);
             gfx_text(r, ty, ">", &font_medium, UI_MUTED);
@@ -631,24 +593,24 @@ static void draw_options(void) {
         gfx_text(r, ty, v, &font_medium, sel ? UI_ACCENT : i == 5 ? mb_opt.changed ? UI_GREEN : UI_MUTED : UI_TEXT);
         if (sel) gfx_text(r - 3 - gfx_char_width('<', &font_medium), ty, "<", &font_medium, UI_MUTED);
     }
-    gfx_hline(0, TOP + 3 + 6 * PITCH + 2, GFX_W, UI_FRAME);
+    gfx_hline(0, TOP + 3 + 6 * UI_MENU_ROW + 2, GFX_W, UI_FRAME);
 }
 static void draw_coverage(void) {
     int y = TOP, c = mb_coverage();
-    pair_heads(y, 9, "Capture", "Frames");
-    pair(0, y, 0, "Captured", c < 0 ? "-" : F("%d.%d %%", c / 10, c % 10), UI_GREEN);
-    pair(0, y, 1, "Session", secs(mb.active / 1000), UI_TEXT);
-    pair(0, y, 2, "Observed", secs(mb.observed / 1000), UI_TEXT);
-    pair(0, y, 3, "Not observed", secs((mb.active - mb.observed) / 1000), UI_TEXT);
+    ui_pair_heads(y, 9, "Capture", "Frames");
+    ui_pair(0, y, 0, "Captured", c < 0 ? "-" : F("%d.%d %%", c / 10, c % 10), UI_GREEN);
+    ui_pair(0, y, 1, "Session", secs(mb.active / 1000), UI_TEXT);
+    ui_pair(0, y, 2, "Observed", secs(mb.observed / 1000), UI_TEXT);
+    ui_pair(0, y, 3, "Not observed", secs((mb.active - mb.observed) / 1000), UI_TEXT);
     PAIR(0, 4, "Records", "%u", mb.captures);
     PAIR(0, 5, "Gaps", "%u", mb.gaps);
-    pair(0, y, 6, "Longest gap", secs(mb.longest / 1000), UI_TEXT);
-    pair(0, y, 7, "Devices skipped", F("%u", mb.devfull), bad(mb.devfull));
-    pair(0, y, 8, "Registers skipped", F("%u", mb.mapfull), bad(mb.mapfull));
+    ui_pair(0, y, 6, "Longest gap", secs(mb.longest / 1000), UI_TEXT);
+    ui_pair(0, y, 7, "Devices skipped", F("%u", mb.devfull), bad(mb.devfull));
+    ui_pair(0, y, 8, "Registers skipped", F("%u", mb.mapfull), bad(mb.mapfull));
     PAIR(1, 0, "CRC checks", "%u", mb.checked);
-    pair(1, y, 1, "CRC errors", F("%u", mb.crc), bad(mb.crc));
-    pair(1, y, 2, "UART errors", F("%u", mb.uart), bad(mb.uart));
-    pair(1, y, 3, "Length errors", F("%u", mb.length), bad(mb.length));
+    ui_pair(1, y, 1, "CRC errors", F("%u", mb.crc), bad(mb.crc));
+    ui_pair(1, y, 2, "UART errors", F("%u", mb.uart), bad(mb.uart));
+    ui_pair(1, y, 3, "Length errors", F("%u", mb.length), bad(mb.length));
     PAIR(1, 4, "Short frames", "%u", mb.short_frame);
     PAIR(1, 5, "Cut frames", "%u", mb.cut);
     PAIR(1, 6, "Gaps in frames", "%u", mb.gap);

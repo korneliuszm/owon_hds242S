@@ -705,13 +705,34 @@ int main(int argc, char **argv) {
     struct au_session scan = {.state = AU_READY, .ch = 1, .volts = .04f, .result = {
         .count = 3, .multiple = true, .fs = 4000000, .level = {2,82,32,52},
         .best = {{.baud = 115200, .measured = 115147, .fmt = {8,0,1}, .score = 91,
-                  .stats = {.full = 32, .valid = 31, .framing = 1, .bytes = "BOOT OK\r\n.."}}}}};
+                  .stats = {.full = 32, .valid = 31, .framing = 1, .bytes = "BOOT OK\r\n.."}},
+                 {.baud = 115200, .measured = 115147, .fmt = {7,2,1}, .score = 90,
+                  .stats = {.full = 32, .valid = 30, .parity = 2, .bytes = "BOOT OK\r\n.."}},
+                 {.baud = 114873, .measured = 114873, .fmt = {8,0,2}, .score = 82, .custom = true, .inv = true,
+                  .stats = {.full = 51, .valid = 48, .framing = 3, .bytes = "BOOT OK\r\n.."}}}}};
     struct au_view av = {.source = 1, .session = &scan};
     ui_autouart_draw(&av);
     save(argv[1], "autouart");
     av.details = true;
     ui_autouart_draw(&av);
     save(argv[1], "autouart-details");
+    scan.result.count = AU_KEEP;
+    scan.result.limited = true;
+    for (int i = 3; i < AU_KEEP; i++) scan.result.best[i] = scan.result.best[2];
+    av.details = false;
+    av.index = 2;
+    ui_autouart_draw(&av);
+    save(argv[1], "autouart-full");
+    scan.state = AU_SCAN;
+    ui_autouart_draw(&av);
+    save(argv[1], "autouart-scan");
+    scan.state = AU_ERROR;
+    scan.result.reason = "Too few valid frames";
+    ui_autouart_draw(&av);
+    save(argv[1], "autouart-error");
+    av = (struct au_view){.source = 2, .busy = true};
+    ui_autouart_draw(&av);
+    save(argv[1], "autouart-start");
     view.cards = false;
     scope_screen();
     save(argv[1], "scope-quiet");
