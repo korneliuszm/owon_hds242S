@@ -6,9 +6,10 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-// Sine 25 MHz (stock 10): -1.6 dB, spurs under -36 dB there (Tools-Bench hds25s/results/bandwidth.md).
+// Sine 30 MHz (stock 10; 25 MHz on the HDS25S until 2026-12-21): the top of the unit's own flatness record (cal.c), which
+// holds a 30 MHz point on this board; the HDS25S bench: -1.6 dB at 25 MHz, spurs under -36 dB (Tools-Bench hds25s/results/bandwidth.md).
 // Square and pulse 10 MHz (stock 5; edges 10-12 ns there), ramp and the library 1 MHz as stock's ramp (gen_freq_max).
-#define GEN_FREQ_MAX_HZ 25e6
+#define GEN_FREQ_MAX_HZ 30e6
 #define GEN_FREQ_DEBUG_MAX_HZ 50e6  // :DEBug:GEN:FREQuency only: past 35 MHz it is no longer a sine
 #define GEN_AMP_MIN_MV 10
 #define GEN_AMP_MAX_MV 5000   // the record's last calibrated point (5 Vpp, High-Z)

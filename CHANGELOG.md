@@ -6,6 +6,7 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
 
 ## Unreleased
 
+- Generator: the sine goes up to 30 MHz (was 25; owner, 2026-12-21), the top of the unit's own flatness record (`cal.c`). `:DEBug:GEN:FREQuency` still reaches 50 MHz. Not yet measured on the HDS242S V12's output stage: the spurs above 25 MHz (DDS table at 3-4 points a cycle) were measured on the HDS25S only.
 - Decode log (owner, 2026-12-20; HDS242S V12 first): Decode > Log (`:DECode:LOG:STATe ON`) stores every frame the decoder reads
   into the data flash `0x170000`-`0x1FFFFF` (576 KB, up to 8 logs), until the area is full: Modbus RTU and UART as frames
   (time in microseconds, duration, baud, the bytes, flags for a bad CRC, a frame cut by the record's edge, framing and parity
