@@ -25,6 +25,7 @@
 #include "settings.h"
 #include "sysmenu.h"
 #include "uart_scpi.h"
+#include "ui/menu_scope.h"
 #include "ui/scope_screen.h"
 #include "ui_time.h"
 #include "usb.h"
@@ -99,14 +100,6 @@ static uint32_t stat_baud;  // the last decode's rate, for the tag
 enum decode_proto decode_proto(void) { return proto; }
 void decode_set_proto(enum decode_proto p) { proto = p; }
 int decode_capture(void) { return 0; }
-#ifdef BOARD_HDS242S_V12
-#include "fft_app.h"
-#include "ui/menu_scope.h"
-// fft_app.c stubbed: its fields, and the arrows it takes
-static int fft_val[FFT_FIELDS], fft_arrows;
-int fft_app_get(enum fft_field f) { return fft_val[f]; }
-void fft_app_set(enum fft_field f, int v) { fft_val[f] = v; }
-void fft_app_poll(uint32_t now) { (void)now; }
 static bool log_on;
 bool dlog_app_on(void) { return log_on; }
 bool dlog_app_set(bool on, uint32_t now) {
@@ -118,6 +111,13 @@ void dlog_app_text(char *out, size_t cap) {
     (void)cap;
     strcpy(out, log_on ? "REC 7" : "");
 }
+#ifdef BOARD_HDS242S_V12
+#include "fft_app.h"
+// fft_app.c stubbed: its fields, and the arrows it takes
+static int fft_val[FFT_FIELDS], fft_arrows;
+int fft_app_get(enum fft_field f) { return fft_val[f]; }
+void fft_app_set(enum fft_field f, int v) { fft_val[f] = v; }
+void fft_app_poll(uint32_t now) { (void)now; }
 bool fft_app_key(int key, unsigned rep) {
     (void)rep;
     if (key != KEY_LEFT && key != KEY_RIGHT && key != KEY_UP && key != KEY_DOWN) return false;
