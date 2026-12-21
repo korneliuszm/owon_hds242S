@@ -10,6 +10,7 @@
 #include "scpi.h"
 #include "keys.h"
 #include "ui/gfx.h"
+#include "frame.h"
 
 #define CHECK(x)                                                                                                       \
     do {                                                                                                               \
@@ -270,11 +271,103 @@ static void transactions(void) {
     CHECK(scpi_error_pop() == 0);
 }
 static uint8_t fb[GFX_FRAME_BYTES];
-static void draw(int key) {
-    mb_key(key);
+static const char *out_dir;
+static unsigned most, leans;
+static unsigned entries(void) {  // as frame.c counts them: runs of one value, at most 255 pixels
+    unsigned n = 0, len = 0, prev = 256;
+    for (int y = 0; y < GFX_H; y++)
+        for (int x = 0; x < GFX_W; x++) {
+            unsigned v = gfx_get(x, y);
+            if (v != prev || len == 255) n++, len = 0, prev = v;
+            len++;
+        }
+    return n;
+}
+// The page as it is: drawing changes nothing, every band equals the whole frame, and it fits the V12 FPGA's store
+static void paint(void) {
+    static unsigned shots;
     struct mb_stats before = mb;
+    gfx_init(fb);
     mb_draw();
     CHECK(!memcmp(&before, &mb, sizeof mb));
+    unsigned n = entries();
+    if (n > FRAME_ENTRIES_MAX) {  // goes out lean, as frame.c does it
+        gfx_lean = true;
+        gfx_init(fb);
+        mb_draw();
+        leans++;
+        printf("page %u: %u entries, lean %u\n", shots, n, entries());
+        n = entries();
+    }
+    if (n > most) most = n;
+    CHECK(n <= FRAME_ENTRIES_MAX);
+    static uint8_t band[FRAME_BAND_ROWS * GFX_W / 2];
+    for (int y = 0; y < GFX_H; y += FRAME_BAND_ROWS) {
+        gfx_band(band, y, FRAME_BAND_ROWS);
+        mb_draw();
+        CHECK(!memcmp(band, fb + y * GFX_W / 2, sizeof band));
+    }
+    gfx_init(fb);
+    mb_draw();
+    if (out_dir) {
+        char name[300];
+        snprintf(name, sizeof name, "%s/mb%02u.ppm", out_dir, shots);
+        FILE *f = fopen(name, "wb");
+        CHECK(f);
+        fprintf(f, "P6 320 240 255\n");
+        for (int y = 0; y < GFX_H; y++)
+            for (int x = 0; x < GFX_W; x++) {
+                uint16_t c = gfx_rgb565(gfx_get(x, y));
+                fputc((c >> 11) << 3, f), fputc((c >> 5 & 63) << 2, f), fputc((c & 31) << 3, f);
+            }
+        fclose(f);
+    }
+    gfx_lean = false;
+    shots++;
+}
+static void draw(int key) {
+    mb_key(key);
+    paint();
+}
+// Every page with full tables and large counts
+static void crowded(void) {
+    static struct mb_stats kept;
+    kept = mb;
+    mb.frames = mb.checked = 1234567, mb.valid = 1230000, mb.crc = 4567, mb.pairs = 600000, mb.uart = 321, mb.cut = 9876;
+    mb.exceptions = 777, mb.active = 7384000000ULL, mb.observed = 3700000000ULL;
+    mb.devices = MB_DEVS, mb.regs = MB_REGS, mb.errors = MB_ERRORS, mb.recent_count = MB_FRAMES, mb.baseline = true;
+    for (unsigned i = 0; i < MB_DEVS; i++) {
+        struct mb_device *d = mb.dev + i;
+        *d = (struct mb_device){.id = (uint8_t)(i * 15 + 1), .frames = 98765 - i, .valid = 98000, .crc = i % 3 ? 0 : 765, .checked = 98765,
+             .exceptions = i % 4 ? 0 : 42, .requests = 49000, .replies = 48900, .uncertain = 12, .pairs = 48000,
+             .sum = 48000ULL * 12340, .min = 3740, .max = 104570, .last = 12850, .first = 1439, .seen = 7383822};
+        for (unsigned j = 0; j < 11; j++) d->fc[j] = 1000 * j + 88;
+        for (unsigned j = 0; j < 10; j++) d->ex[j] = j * 3;
+        for (unsigned j = 0; j < 6; j++) d->hist[j] = 8000;
+    }
+    for (unsigned i = 0; i < MB_REGS; i++)
+        mb.reg[i] = (struct mb_reg){.id = 208, .offset = (uint16_t)(40000 + i), .value = (uint16_t)(60000 + i), .prev = 58888, .min = 1000,
+            .max = 65000, .base = 60001, .baseline = i % 5 != 0, .reads = 48000, .changes = 12345, .changed = 7383000,
+            .time = 7383822000ULL, .source = 'R', .write_source = 'A', .write = 60000};
+    for (unsigned i = 0; i < MB_ERRORS; i++)
+        mb.err[i] = (struct mb_event){.ms = 7383000 + i, .flags = i % 2 ? MB_CRC : MB_EXCEPTION, .got = 0xBEEF, .calc = 0xCAFE,
+            .offset = 40000, .qty = 8, .len = 21, .data = {208, i % 2 ? 3 : 131, 2, 0xA0, 0xBE, 0xEF, 0x88, 0x99}};
+    for (unsigned i = 0; i < MB_FRAMES; i++) mb.recent[i] = mb.err[i];
+    mb_open();
+    paint();
+    static const int keys[] = {KEY_DOWN, KEY_F1, KEY_RIGHT, KEY_F4, KEY_F4, KEY_F4, KEY_F1, KEY_F1, KEY_F4, KEY_BACK, KEY_F2, KEY_F1,
+                               KEY_BACK, KEY_BACK, KEY_F3, KEY_RIGHT, KEY_F1, KEY_BACK, KEY_BACK, KEY_BACK, KEY_F4};
+    for (unsigned i = 0; i < sizeof keys / sizeof *keys; i++) draw(keys[i]);
+    for (unsigned i = 0; i < 9; i++) draw(KEY_DOWN);
+    draw(KEY_F1);  // Capture quality
+    draw(KEY_BACK);
+    draw(KEY_F2);
+    draw(KEY_F4);  // Clear errors?
+    draw(KEY_F4);  // F4 there cancels
+    CHECK(mb.errors == MB_ERRORS);
+    draw(KEY_BACK);
+    CHECK(!mb_visible);
+    mb = kept;
 }
 int main(int argc, char **argv) {
     scpi_init("test", "0");
@@ -285,19 +378,10 @@ int main(int argc, char **argv) {
     CHECK(mb_active() && fresh && dlog_app_set(true, 0));
     shared();
     transactions();
-    gfx_init(fb);
+    if (argc > 1) out_dir = argv[1];
+    crowded();
     mb_open();
-    mb_draw();
-    if (argc > 1) {
-        FILE *f = fopen(argv[1], "wb");
-        CHECK(f);
-        for (int y = 0; y < 240; y++)
-            for (int x = 0; x < 320; x++) {
-                uint16_t rgb = gfx_rgb565(gfx_get(x, y));
-                fwrite(&rgb, 2, 1, f);
-            }
-        fclose(f);
-    }
+    paint();
     draw(KEY_F1);
     draw(KEY_F4);
     draw(KEY_BACK);
@@ -377,5 +461,5 @@ int main(int argc, char **argv) {
     cmd("ERR? 0,9");
     CHECK(scpi_error_pop() == -222);
     CHECK(!strcmp(cmd("STAT?"), "STOPPED"));
-    printf("Modbus diagnostics passed, stats %zu bytes\n", sizeof mb);
+    printf("Modbus diagnostics passed, stats %zu bytes, at most %u frame entries, %u lean\n", sizeof mb, most, leans);
 }

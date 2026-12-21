@@ -665,7 +665,7 @@ add_test(NAME fft COMMAND test_fft)
 if(FREEHDS_BOARD STREQUAL "HDS242S_V12")
   add_executable(test_mbdiag test_mbdiag.c ../src/mbdiag.c ../src/mbdiag_app.c ../src/mbdiag_view.c
     ../src/mbdiag_scpi.c ../src/scpi.c ../src/decode/modbus.c ../src/log.c ../src/dlog_app.c
-    ../src/ui/gfx.c ../src/ui/fonts.c ../src/ui/fonts_text.c)
+    ${UI_SOURCES})
   target_include_directories(test_mbdiag PRIVATE ../src)
   target_compile_options(test_mbdiag PRIVATE ${HOST_FLAGS})
   target_link_options(test_mbdiag PRIVATE -fsanitize=address,undefined)
