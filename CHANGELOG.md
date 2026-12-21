@@ -6,6 +6,10 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
 
 ## Unreleased
 
+- HDS242S V12: Decode > Diagnostics for passive Modbus RTU sessions. Per-device errors, same-record
+  response timing, register changes, capture coverage and CSV export with `tools/host/mbdiag.py`.
+  Shares records with Decode Log and preserves its file format.
+
 - Auto UART in Decode. Quick and Deep scans compare rates, formats and polarities on a captured
   record with HEX/ASCII preview, diagnostics and explicit Apply. Added `DEC:UART:SCAN`, Python
   session methods and an offline reference tool. Decode's Protocol row: F1 opens Auto UART (UART, RS-232, RS-485, Modbus), F2 and F3 step the protocol back and forward. The existing baud-only Auto is unchanged.

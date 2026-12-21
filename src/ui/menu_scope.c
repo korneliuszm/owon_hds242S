@@ -126,6 +126,9 @@ static const ui_item_t dec_items[] = {
     {"Show as", UI_ITEM_CHOICE, UI_DEC_RADIX, dec_radixes},  // UART, RS-232, RS-485 data (DEC:UART:RAD)
     {"Log", UI_ITEM_TOGGLE, UI_DEC_LOG, 0},  // what is decoded, kept in the data flash (DEC:LOG:STAT)
     {"Auto UART", UI_ITEM_ACTION, UI_DEC_AUTO_UART, 0},
+#ifdef BOARD_HDS242S_V12
+    {"Diagnostics", UI_ITEM_ACTION, UI_DEC_DIAG, 0},
+#endif
 };
 static const uint8_t dec_lead[2] = {8, 0};  // on Protocol (UART, RS-232): F1 Auto UART
 static const ui_page_t dec_page = {"Decode", dec_items, COUNT(dec_items), 0, dec_lead};

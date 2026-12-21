@@ -447,6 +447,32 @@ class HDS25S:
         times = ("PER", "PWID", "NWID", "RTIM", "FTIM")
         return value * 1e-12 if item.upper().startswith(times) else value  # times reply in ps
 
+    def mbdiag(self, command: str) -> str:
+        """One Modbus diagnostics command, e.g. 'STAT 1', 'SUMM?' or 'DEV? 1' (V12)."""
+        line = f":DEC:MODB:DIAG:{command}"
+        if "?" in command:
+            return self.query(line)
+        self.write(line)
+        return self.query(":DEC:MODB:DIAG:STAT?")
+
+    def mbdiag_rows(self, table: str, device: int = 0):
+        """Iterate history or a register map, advancing by the actual (buffer-limited) page size."""
+        if table == "errors":
+            prefix, limit = "ERR? ", 32
+        elif table in ("holding", "input") and 1 <= device <= 247:
+            kind = "HOLD" if table == "holding" else "INPUT"
+            prefix, limit = f"MAP? {device},{kind},", 128
+        else:
+            raise ValueError("use errors, or holding/input with a device ID in 1..247")
+        offset = 0
+        while offset < limit:
+            page = self.mbdiag(f"{prefix}{offset},8")
+            if page == "NONE":
+                break
+            for row in page.split(";"):
+                yield row.split(",")
+                offset += 1
+
     def uart_scan(self, deep: bool = False) -> int:
         """Start a scan. Poll uart_scan_status until READY or ERROR."""
         old = self.uart_scan_status()["id"]

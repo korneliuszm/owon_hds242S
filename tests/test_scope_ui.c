@@ -113,6 +113,14 @@ void dlog_app_text(char *out, size_t cap) {
 }
 #ifdef BOARD_HDS242S_V12
 #include "fft_app.h"
+#include "mbdiag.h"
+struct mb_stats mb;
+bool mb_visible;
+bool mb_active(void) { return mb.state == MB_RUN; }
+void mb_open(void) { mb_visible = true; }
+void mb_draw(void) {}
+void mb_key(int key) { if (key == KEY_BACK) mb_visible = false; }
+#include "ui/menu_scope.h"
 // fft_app.c stubbed: its fields, and the arrows it takes
 static int fft_val[FFT_FIELDS], fft_arrows;
 int fft_app_get(enum fft_field f) { return fft_val[f]; }
@@ -403,6 +411,9 @@ static void test_auto_uart(void) {
         key(KEY_F4);
         key(KEY_F3);
         key(KEY_UP);  // last row of Decode
+#ifdef BOARD_HDS242S_V12
+        key(KEY_UP);  // V12: Diagnostics follows Auto UART
+#endif
         key(KEY_F1);
         key(pass ? KEY_F2 : KEY_F1);
         CHECK(au_active() && scan.deep == (bool)pass, "scan from Decode");
@@ -458,6 +469,18 @@ int main(void) {
     test_auto_uart_f1();
 #ifdef BOARD_HDS242S_V12
     test_fft_view();
+    proto = DECODE_UART;
+    CHECK(!scope_ui_setting_enabled(UI_DEC_DIAG), "diagnostics requires Modbus");
+    proto = DECODE_MODBUS;
+    CHECK(scope_ui_setting_enabled(UI_DEC_DIAG), "diagnostics available on Modbus");
+    key(KEY_SYSTEM);
+    for (unsigned i = 0; i < 6; i++) key(KEY_DOWN);
+    key(KEY_RIGHT);
+    key(KEY_UP);  // wrap from Protocol to Diagnostics
+    key(KEY_F1);
+    CHECK(mb_visible, "Decode > Diagnostics opens its own view");
+    key(KEY_BACK);
+    CHECK(!mb_visible && !scope_ui_state(), "Back leaves Diagnostics and the menu");
 #endif
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;

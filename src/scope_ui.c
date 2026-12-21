@@ -18,6 +18,7 @@
 #include "hot.h"
 #ifdef BOARD_HDS242S_V12
 #include "fft_app.h"
+#include "mbdiag.h"
 #endif
 #include "ui/gen_screen.h"
 #include "keys.h"
@@ -351,6 +352,13 @@ static bool ch2_on(void) {
 
 SLOW static void op_action(uint16_t id) {
     char buf[40];
+#ifdef BOARD_HDS242S_V12
+    if (id == UI_DEC_DIAG) {
+        menu.depth = 0;
+        mb_open();
+        return;
+    }
+#endif
     if (id == UI_DEC_AUTO_UART) {
         menu.depth = 0;
         au_open = true;
@@ -407,6 +415,9 @@ static bool op_enabled(uint16_t id) {
     case UI_DEC_AUTO_UART: return decode_proto() == DECODE_UART || decode_proto() == DECODE_RS232 || decode_proto() == DECODE_RS485 || decode_proto() == DECODE_MODBUS;
     case UI_GEN_LOAD: return !gen_levels_fixed();
     case UI_GEN_WAVE: return gen_shape_now() == GEN_ARB;
+#ifdef BOARD_HDS242S_V12
+    case UI_DEC_DIAG: return decode_proto() == DECODE_MODBUS;
+#endif
     case UI_DEC_VIEW: case UI_DEC_LOG: return decode_proto() != DECODE_OFF;
 #ifdef BOARD_HDS242S_V12
     case UI_FFT_SHOW: case UI_FFT_WINDOW: case UI_FFT_POINTS: case UI_FFT_UNIT: case UI_FFT_MARKER: return true;
@@ -903,8 +914,20 @@ static void fill(ui_scope_view_t *v) {
 }
 
 static void paint(void) {
+#ifdef BOARD_HDS242S_V12
+    if (mb_visible && !view.msg_title && !view.prog_title[0]) {
+        mb_draw();
+        return;
+    }
+#endif
     if (au_open) ui_autouart_draw(&scan_view);
     else ui_scope_draw(&view, &menu);
+#ifdef BOARD_HDS242S_V12
+    if (!au_open && (mb_active() || mb.state == MB_HOLD) && !ui_menu_is_open(&menu) && !view.msg_title) {
+        gfx_fill(250, 22, 65, 16, UI_PANEL);
+        gfx_text(254, 23, mb.state == MB_RUN ? "MB RUN" : "MB HOLD", &font_small, UI_ACCENT);
+    }
+#endif
 }
 
 static void redraw(uint32_t now) {
@@ -1132,6 +1155,13 @@ void scope_ui_key(int key, uint32_t now) {
         }
         return;
     }
+#ifdef BOARD_HDS242S_V12
+    if (mb_visible) {
+        mb_key(key);
+        force = true;
+        return;
+    }
+#endif
     if (autoset_active() && key != KEY_AUTO && key != KEY_BACK) return;  // the bar says what cancels it
     if (!ui_menu_is_open(&menu)) {
         direct_key(key, 0, now);
@@ -1155,6 +1185,9 @@ void scope_ui_key(int key, uint32_t now) {
 
 // A held arrow repeating: it steps the mode's value; in a menu only Up/Down and the number editor take it
 void scope_ui_repeat(int key, unsigned n, uint32_t now) {
+#ifdef BOARD_HDS242S_V12
+    if (mb_visible) { mb_key(key); force = true; return; }
+#endif
     if (au_open) return;
     cards_key(key, now);
     if (view.msg_title || autoset_active() || selfcal_active()) return;
@@ -1167,6 +1200,9 @@ void scope_ui_repeat(int key, unsigned n, uint32_t now) {
 
 // F1-F4 or Play held (main.c): the tap that began the hold has already acted, and the hold takes it back
 void scope_ui_hold(int key, uint32_t now) {
+#ifdef BOARD_HDS242S_V12
+    if (mb_visible) { return; }
+#endif
     if (au_open) return;
     char buf[40];
     if (view.msg_title || ui_menu_is_open(&menu) || autoset_active() || selfcal_active()) return;
@@ -1234,7 +1270,11 @@ bool scope_ui_poll(uint32_t now) {
     // Not while the attenuator relays switch: the record would straddle the switch, and on V12 every read started then
     // timed out (2 <-> 5 V/div with a 10x probe, 4 of 4, 2026-12-20)
     decode_may = decode_may && !scope_relay_pulsing();
-    if (!au_active() && decode_may && decode_proto() != DECODE_OFF && (now - last_decode >= (dlog_app_on() ? 0U : decode_gap) || last_decode == 0)) {
+    bool fast_decode = dlog_app_on();
+#ifdef BOARD_HDS242S_V12
+    fast_decode |= mb_active();
+#endif
+    if (!au_active() && decode_may && decode_proto() != DECODE_OFF && (now - last_decode >= (fast_decode ? 0U : decode_gap) || last_decode == 0)) {
 #ifdef BOARD_HDS242S_V12
         uint32_t t0 = board_millis();
 #endif
@@ -1255,7 +1295,16 @@ bool scope_ui_poll(uint32_t now) {
     }
     // Not into view: fill() clears it (the cards never showed, 2026-12-05)
     if (cards_on && (now - cards_start >= CARDS_MS || box_open())) cards_on = false;
-    if (now - last_draw < (dlog_app_on() ? 500U : DRAW_MS) || (!force && now - last_check < CHECK_MS)) return false;
+    unsigned draw_ms = DRAW_MS;
+#ifdef BOARD_HDS242S_V12
+    static bool was_visible;
+    static enum mb_state prev_mb;
+    if (mb_visible || was_visible || prev_mb != mb.state) force = true;
+    was_visible = mb_visible;
+    prev_mb = mb.state;
+    if (mb_visible) draw_ms = 250;
+#endif
+    if (now - last_draw < (dlog_app_on() ? 500U : draw_ms) || (!force && now - last_check < CHECK_MS)) return false;
     last_check = now;
     fill(&view);
     if (!force && gfx_view_hash(&view, sizeof view) == shown) {

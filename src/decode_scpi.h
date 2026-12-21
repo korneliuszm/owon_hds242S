@@ -67,6 +67,8 @@ struct decode_tap {
     double rate_hz;
     struct uart_fmt fmt;
     bool running;
+    bool overflow;
+    const uint8_t *crc_detail;
 };
 void decode_set_tap(void (*tap)(const struct decode_tap *));
 
@@ -89,6 +91,7 @@ void decode_set_baud(uint32_t baud);
 int decode_source(void);  // the protocol's own line: UART data, I2C SDA, SPI clock (the other line on the other channel)
 void decode_set_source(int ch);
 void decode_uart_format(struct uart_fmt *f);  // the UART data format in use (Modbus and RS-485 take it too)
+bool decode_modbus_inv(void);
 bool decode_rx(void);  // RS-485, CAN or Modbus from one channel (an RO or RXD pin, decode_source()); else CH1 - CH2
 void decode_set_rx(bool rx);
 
