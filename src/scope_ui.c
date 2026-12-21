@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "autoset.h"
+#include "ui/autouart_screen.h"
 #include "battery.h"
 #include "beep.h"
 #include "board.h"
@@ -63,6 +64,9 @@ static uint32_t cards_start;  // the F-key or arrow that brought the cards up
 static bool cards_on;         // a latch, not a deadline (no wrap); fill() copies it into the view it clears
 #define CARDS_MS 4000U
 
+static bool au_open;
+static struct au_view scan_view;
+static unsigned scan_id;
 static bool box_open(void) { return view.msg_title || autoset_active() || selfcal_active(); }
 
 // F1-F4 and the arrows bring up the cards: their titles say what the arrows move (owner, 2026-12-05). Not under a
@@ -242,7 +246,7 @@ static int32_t op_get(uint16_t id) {
         for (int i = 0; i < UI_BAUD_N; i++) {
             if (ui_baud_rates[i] == (long)decode_baud()) return i;
         }
-        return 0;  // a rate set over SCPI that the list lacks: shown as Auto
+        return UI_CHOICE_CUSTOM;  // numeric baud from SCPI or Auto UART
     case UI_DEC_BITRATE:
         for (int i = 0; i < UI_CAN_RATE_N; i++) {
             if (ui_can_rates[i] == (long)decode_baud()) return i;
@@ -355,7 +359,13 @@ SLOW static void op_action(uint16_t id) {
         return;
     }
 #endif
-    if (id == UI_AN_AUTOSET) {
+    if (id == UI_DEC_AUTO_UART) {
+        menu.depth = 0;
+        au_open = true;
+        scan_view = (struct au_view){.source = au_source(), .busy = au_active()};
+        scan_id = 0;
+        force = true;
+    } else if (id == UI_AN_AUTOSET) {
         menu.depth = 0;
         auto_toggle(board_millis());
     } else if (id == UI_AN_HOME || id == UI_AN_LEVEL50) {  // the same as the F2 and F3 holds; the menu closes
@@ -402,6 +412,7 @@ static bool op_enabled(uint16_t id) {
     case UI_GEN_OUTPUT: case UI_SYS_DIM: case UI_SYS_AUTOOFF: case UI_SYS_DEFAULTS: case UI_SYS_WAKE: case UI_SYS_SCHEME:
     case UI_GEN_FREQ: case UI_GEN_AMP: case UI_GEN_OFFSET: case UI_GEN_SHAPE: case UI_DEC_PROTO:
         return true;
+    case UI_DEC_AUTO_UART: return decode_proto() == DECODE_UART || decode_proto() == DECODE_RS232 || decode_proto() == DECODE_RS485 || decode_proto() == DECODE_MODBUS;
     case UI_GEN_LOAD: return !gen_levels_fixed();
     case UI_GEN_WAVE: return gen_shape_now() == GEN_ARB;
 #ifdef BOARD_HDS242S_V12
@@ -909,9 +920,10 @@ static void paint(void) {
         return;
     }
 #endif
-    ui_scope_draw(&view, &menu);
+    if (au_open) ui_autouart_draw(&scan_view);
+    else ui_scope_draw(&view, &menu);
 #ifdef BOARD_HDS242S_V12
-    if ((mb_active() || mb.state == MB_HOLD) && !ui_menu_is_open(&menu) && !view.msg_title) {
+    if (!au_open && (mb_active() || mb.state == MB_HOLD) && !ui_menu_is_open(&menu) && !view.msg_title) {
         gfx_fill(250, 22, 65, 16, UI_PANEL);
         gfx_text(254, 23, mb.state == MB_RUN ? "MB RUN" : "MB HOLD", &font_small, UI_ACCENT);
     }
@@ -955,6 +967,7 @@ void scope_ui_set_grid(bool on) {
 }
 
 void scope_ui_init(const char *version) {
+    au_open = false;
     static bool keys_ready;  // the mode and the cursors stay as they were over a trip to the meter
     if (!keys_ready) sk_init();
     keys_ready = true;
@@ -1086,7 +1099,37 @@ static void direct_key(int key, unsigned rep, uint32_t now) {
     force = true;
 }
 
+static void scan_key(int key) {
+    const struct au_session *a = au_status();
+    bool owns = scan_id && a->id == scan_id;
+    force = true;
+    if (key == KEY_BACK) {
+        if (owns) au_cancel();
+        au_open = false;
+        return;
+    }
+    if (!owns || a->state == AU_ERROR) {
+        if (key != KEY_F1 && key != KEY_F2) return;
+        scan_view.busy = au_active() || !au_start(key == KEY_F2);
+    } else if (a->state == AU_READY) {
+        if (key == KEY_F1) {
+            if (au_apply(scan_id, scan_view.index + 1)) { au_open = false; last_decode = 0; }
+            else scan_view.busy = true;
+            return;
+        }
+        if (key == KEY_F2) { scan_view.index = (scan_view.index + 1) % a->result.count; return; }
+        if (key == KEY_F4) { scan_view.details = !scan_view.details; return; }
+        if (key != KEY_F3) return;
+        scan_view.busy = !au_start(a->deep);
+    } else return;
+    if (!scan_view.busy) {
+        scan_id = a->id;
+        scan_view = (struct au_view){.session = a, .source = a->ch};
+    }
+}
+
 void scope_ui_key(int key, uint32_t now) {
+    if (au_open) { scan_key(key); return; }
     cards_key(key, now);
     if (view.msg_title && selfcal_ui_shown()) {
         selfcal_ui_key(key, now);
@@ -1145,6 +1188,7 @@ void scope_ui_repeat(int key, unsigned n, uint32_t now) {
 #ifdef BOARD_HDS242S_V12
     if (mb_visible) { mb_key(key); force = true; return; }
 #endif
+    if (au_open) return;
     cards_key(key, now);
     if (view.msg_title || autoset_active() || selfcal_active()) return;
     if (!ui_menu_is_open(&menu)) {
@@ -1159,6 +1203,7 @@ void scope_ui_hold(int key, uint32_t now) {
 #ifdef BOARD_HDS242S_V12
     if (mb_visible) { return; }
 #endif
+    if (au_open) return;
     char buf[40];
     if (view.msg_title || ui_menu_is_open(&menu) || autoset_active() || selfcal_active()) return;
     if (sk_hold(key, now, buf, sizeof buf)) {
@@ -1178,6 +1223,16 @@ void scope_ui_hold(int key, uint32_t now) {
 }
 
 bool scope_ui_poll(uint32_t now) {
+    au_poll(now);
+    if (au_open) {
+        const struct au_session *a = au_status();
+        if (scan_id != a->id) {
+            scan_view.session = NULL;
+            scan_view.busy = au_active();
+        }
+        scan_view.source = au_source();
+        force = true;
+    }
     if (view.msg_title && sysmenu_about_tick(about_text)) force = true;  // About's clock
     if (autoset_active()) {
         char buf[40];
@@ -1188,7 +1243,7 @@ bool scope_ui_poll(uint32_t now) {
         last_meas = now ? now : 1;
         last_decode = now ? now : 1;
     }
-    if (now - last_meas >= MEAS_MS || last_meas == 0) {
+    if (!au_active() && (now - last_meas >= MEAS_MS || last_meas == 0)) {
         measure_refresh();
         last_meas = now ? now : 1;
     }
@@ -1219,7 +1274,7 @@ bool scope_ui_poll(uint32_t now) {
 #ifdef BOARD_HDS242S_V12
     fast_decode |= mb_active();
 #endif
-    if (decode_may && decode_proto() != DECODE_OFF && (now - last_decode >= (fast_decode ? 0U : decode_gap) || last_decode == 0)) {
+    if (!au_active() && decode_may && decode_proto() != DECODE_OFF && (now - last_decode >= (fast_decode ? 0U : decode_gap) || last_decode == 0)) {
 #ifdef BOARD_HDS242S_V12
         uint32_t t0 = board_millis();
 #endif
@@ -1233,7 +1288,7 @@ bool scope_ui_poll(uint32_t now) {
         last_decode = now ? now : 1;
     }
 #ifdef BOARD_HDS242S_V12
-    fft_app_poll(now);
+    if (!au_active()) fft_app_poll(now);
 #endif
     if (view.toast[0] && (int32_t)(now - toast_until) >= 0) {
         view.toast[0] = 0;

@@ -4,7 +4,7 @@
 #include "../meterfmt.h"
 
 #define COUNT(a) ((uint8_t)(sizeof(a) / sizeof((a)[0])))
-#define PAGE(name, title, items) const ui_page_t name = {title, items, COUNT(items), 0}
+#define PAGE(name, title, items) const ui_page_t name = {title, items, COUNT(items), 0, 0}
 
 const char *const ui_vdiv_names[] = {"10mV", "20mV", "50mV", "100mV", "200mV", "500mV", "1V", "2V", "5V",
                                      "10V",  "20V",  "50V",  "100V",  "200V",  "500V",  "1kV",   "2kV",   "5kV",   "10kV", 0};
@@ -125,11 +125,13 @@ static const ui_item_t dec_items[] = {
     {"View", UI_ITEM_CHOICE, UI_DEC_VIEW, dec_views},  // the strip over the grid, or a table instead of the traces
     {"Show as", UI_ITEM_CHOICE, UI_DEC_RADIX, dec_radixes},  // UART, RS-232, RS-485 data (DEC:UART:RAD)
     {"Log", UI_ITEM_TOGGLE, UI_DEC_LOG, 0},  // what is decoded, kept in the data flash (DEC:LOG:STAT)
+    {"Auto UART", UI_ITEM_ACTION, UI_DEC_AUTO_UART, 0},
 #ifdef BOARD_HDS242S_V12
     {"Diagnostics", UI_ITEM_ACTION, UI_DEC_DIAG, 0},
 #endif
 };
-static PAGE(dec_page, "Decode", dec_items);
+static const uint8_t dec_lead[2] = {8, 0};  // on Protocol (UART, RS-232): F1 Auto UART
+static const ui_page_t dec_page = {"Decode", dec_items, COUNT(dec_items), 0, dec_lead};
 
 #ifdef BOARD_HDS242S_V12
 // The FFT view (fft_app.c): a spectrum of the stopped or running record over the grid
@@ -167,7 +169,7 @@ static const ui_item_t analyze_items[] = {
     {"Readouts", UI_ITEM_TOGGLE, UI_DISP_READOUTS, 0},
 };
 static const uint8_t analyze_jump[3] = {0, 1, 2};
-const ui_page_t ui_analyze_menu = {"Analyze", analyze_items, COUNT(analyze_items), analyze_jump};
+const ui_page_t ui_analyze_menu = {"Analyze", analyze_items, COUNT(analyze_items), analyze_jump, 0};
 
 static const ui_item_t disp_items[] = {
     {"Grid", UI_ITEM_TOGGLE, UI_DISP_GRID, 0},  // frame and dots together: one palette entry (CD)
@@ -249,7 +251,7 @@ static const ui_item_t meter_root_items[] = {
     {"Meter", UI_ITEM_MENU, 0, &meter_page},
     {"System", UI_ITEM_MENU, 0, &ui_system_menu},
 };
-const ui_page_t ui_meter_settings = {"Settings", meter_root_items, COUNT(meter_root_items), 0};
+const ui_page_t ui_meter_settings = {"Settings", meter_root_items, COUNT(meter_root_items), 0, 0};
 
 #define ROOT_HEAD                                          \
     {"Channel 1", UI_ITEM_MENU, 0, &ui_ch1_menu},          \
@@ -272,5 +274,5 @@ static const ui_item_t root_nogen_items[] = {
 };
 // System opens Settings; F1-F3 jump to Channel 1, Channel 2 and Trigger (two presses), the rest by Up/Down
 static const uint8_t root_jump[3] = {0, 1, 2};
-const ui_page_t ui_settings_menu = {"Settings", root_items, COUNT(root_items), root_jump};
-const ui_page_t ui_settings_nogen_menu = {"Settings", root_nogen_items, COUNT(root_nogen_items), root_jump};
+const ui_page_t ui_settings_menu = {"Settings", root_items, COUNT(root_items), root_jump, 0};
+const ui_page_t ui_settings_nogen_menu = {"Settings", root_nogen_items, COUNT(root_nogen_items), root_jump, 0};

@@ -395,6 +395,36 @@ records are not continuous (about half the time at 5 ms/div), so the log marks e
 flag. Fetch it as the file `DLOGnnn.BIN` on the USB drive (the list refreshes when a log starts or ends, like the meter logs) and convert it with `tools/host/declog.py csv DLOG001.BIN`, or fetch it over SCPI ([scpi.md](scpi.md#decode-log)); 576 KB hold about 10 minutes of 8-byte frames every 20 ms.
 The log stops when the area is full. Settings (protocol, channel, timebase) are best fixed before it starts.
 
+### Auto UART
+
+Connect one probe and select UART, RS-232, RS-485 or Modbus and its Source in System > Decode (RS-485 and Modbus read that one channel as a receiver's output; Apply keeps the protocol and sets Input to Receiver). On the Protocol row F1 opens **Auto UART** for these protocols, F2 and F3 step the protocol back and forward. Open **Auto UART** and
+check the channel in the header. F1 starts Quick Scan on one record. F2 starts Deep Scan,
+which tries more formats and nonstandard rates. Both check normal and inverted polarity.
+A running Deep Scan can check the shortlist on two more records. Stop first for a one-off
+capture. In Stop, every scan uses the held waveform. The scan does not change the timebase,
+trigger, generator or meter. An active Decode Log or a busy capture buffer prevents starting.
+
+Aim for at least 16 samples per bit, preferably 32 (1.8432 or 3.6864 MSa/s at 115200 baud).
+Shorten the timebase for more samples per bit. Lengthen it if too few complete frames fit.
+Adjust the input range for clipping or a small swing. The low and high readings marked with
+a tilde are approximate, for example on AC coupling. They do not identify an electrical standard.
+
+- **F1 Apply** sets UART, channel, numeric baud, data bits, parity, stop and polarity together.
+  The decoder keeps automatic level detection. A numeric baud outside the menu list shows as Custom.
+  Step forward to Auto to return to rate-only detection.
+- **F2 Next** compares up to five candidates on the first record. The preview shows the first
+  twelve full bytes as hex and ASCII, with dots for nonprinting bytes.
+- **F3 Rescan** starts over, taking a new record in Run.
+- **F4 Details** switches between the preview and bit time, samples per bit, idle, threshold,
+  stop and parity errors, and possible cut frames at the ends. Back cancels without applying.
+
+Match measures quality on a 0–100 scale. Multiple matches means the two highest scores are
+within two points. For example, an eighth data bit may look like parity, or an idle interval
+may look like a second stop bit. Compare candidates before applying. CUSTOM marks a measured
+rate outside the presets. The signed percentage is 100 × (measured − setting) / setting.
+Timing sample limited means only the first 512 complete gaps informed timing. Frame counts
+still cover the decoded record. A changed source, setup or record expires the result.
+
 ### Modbus diagnostics (HDS242S V12)
 
 Select **System > Decode > Modbus**, configure the input and serial format, run the scope, then open

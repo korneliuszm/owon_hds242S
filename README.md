@@ -1,4 +1,30 @@
-# FreeHDS
+# FreeHDS for the Owon HDS242S
+
+[Polska wersja README](README.pl.md)
+
+> [!NOTE]
+> **This repository is a fork of [jlpoltrack/FreeHDS](https://github.com/jlpoltrack/FreeHDS)** (GPL-3.0), which adds the
+> **Owon HDS242S V12 board** (GD32F303VGT6, 1 MB flash, stock firmware V11/V12). It is kept in step with upstream
+> (`upstream` remote); the HDS25S build stays byte-identical to upstream's. FreeHDS in turn follows
+> [OpenOSC](https://github.com/bve/OpenOSC) (UI and SCPI), without copying its firmware code. See [NOTICE.md](NOTICE.md) for
+> provenance and licences.
+
+**What this fork adds** (all under [`hds242s/`](hds242s/README.md) and `-DFREEHDS_BOARD=HDS242S_V12`):
+
+- A V12 flash layout (stage 0 at `0x0800D000`, main image `0x0800D800`, loader slots in flash bank 0; Owon's bootloader,
+  flag page, unit record and calibration are never written) and a V12 build of the emulator and tools.
+- A fix for the V12 FPGA's frame format (at most 8192 run-length entries per frame) and for its deep read (register `4E`
+  raised only after `11=1` repeated every ms), with the UART decode verified on hardware.
+- A first-install bundle (data-flash backup, install over SWD, way back to stock) and notes on the V12.1 flash map and
+  Owon's `Scope.upp` format.
+- Status: runs on one HDS242S unit; USB works after removing U25 on that unit. Not ported: the browser flasher.
+
+Build and details: [hds242s/README.md](hds242s/README.md). Everything below is upstream FreeHDS's README, still true
+for the common code.
+
+---
+
+# FreeHDS (upstream README)
 
 Open-source replacement firmware for the Owon HDS25S handheld oscilloscope, multimeter and signal generator
 (GD32F303VET6 MCU, Anlogic EG4X20 FPGA). It replaces Owon's application and leaves Owon's bootloader and the unit's
