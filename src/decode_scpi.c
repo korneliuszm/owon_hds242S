@@ -198,11 +198,17 @@ static bool too_slow(const struct scope_window *w) {
 
 unsigned au_source(void) { return cfg.uart_src; }
 void decode_apply_uart(unsigned ch, const struct au_match *m) {
-    decode_set_proto(DECODE_UART);
+    bool rs485 = cfg.proto == DECODE_RS485 || cfg.proto == DECODE_MODBUS;  // these keep their protocol: the scan read one channel
+    if (!rs485) decode_set_proto(DECODE_UART);
     decode_set_source((int)ch);
     decode_set_baud(m->baud);
     cfg.fmt = m->fmt;
-    cfg.invert = m->inv;
+    if (rs485) {
+        cfg.rs485_rx = 1;  // a receiver's output on that channel, as scanned
+        cfg.rs485_inv = m->inv;
+    } else {
+        cfg.invert = m->inv;
+    }
 }
 
 int decode_capture(void) {

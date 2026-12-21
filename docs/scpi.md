@@ -272,7 +272,7 @@ that we have not built `-241`.
 ### Auto UART scan
 
 FreeHDS extension. The ordinary `DEC:UART:BAUD AUTO` still detects only the rate.
-Use the UART source selected by `DEC:UART:SOUR`. The scan is asynchronous. Wait for READY
+Use the UART source selected by `DEC:UART:SOUR`; with `DEC:PROT RS485` or `MODBUS` Apply keeps the protocol, sets `DEC:RS485:SOUR` to that channel and `DEC:RS485:POL` to the scanned polarity. The scan is asynchronous. Wait for READY
 before reading results. Finish with Apply or Abort to resume periodic decoding. Trial frames
 stay private to the scan. Reading another waveform can expire the session.
 

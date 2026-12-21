@@ -397,7 +397,7 @@ The log stops when the area is full. Settings (protocol, channel, timebase) are 
 
 ### Auto UART
 
-Connect one probe and select UART and its Source in System > Decode. Open **Auto UART** and
+Connect one probe and select UART, RS-232, RS-485 or Modbus and its Source in System > Decode (RS-485 and Modbus read that one channel as a receiver's output; Apply keeps the protocol and sets Input to Receiver). On the Protocol row F1 opens **Auto UART** for these protocols, F2 and F3 step the protocol back and forward. Open **Auto UART** and
 check the channel in the header. F1 starts Quick Scan on one record. F2 starts Deep Scan,
 which tries more formats and nonstandard rates. Both check normal and inverted polarity.
 A running Deep Scan can check the shortlist on two more records. Stop first for a one-off
