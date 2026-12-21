@@ -151,11 +151,11 @@ static void select(ui_menu_level_t *s, int row) {
     }
 }
 
-// The page's lead action is on offer: its row is the selected one and the action is enabled
+// The page's lead row is the selected one: F2 and F3 step it back and forward, F1 runs the action while it is enabled
 static bool lead_active(const ui_menu_t *m) {
     const ui_menu_level_t *s = &m->stack[m->depth - 1];
     const uint8_t *l = s->page->lead;
-    return l && l[0] < s->page->count && s->sel == l[1] && enabled(m, &s->page->items[l[0]]);
+    return l && l[0] < s->page->count && s->sel == l[1];
 }
 
 int ui_menu_key(ui_menu_t *m, int key) {
@@ -175,12 +175,15 @@ int ui_menu_key(ui_menu_t *m, int key) {
     }
     if (lead_active(m) && key >= KEY_F1 && key <= KEY_F3) {
         const ui_item_t *act = &s->page->items[s->page->lead[0]];
-        if (key == KEY_F1) {
+        if (key != KEY_F1) {
+            if (!enabled(m, it)) return UI_MENU_IGNORED;
+            step(m, it, key == KEY_F2 ? -1 : 1);
+            return UI_MENU_CHANGED;
+        }
+        if (enabled(m, act)) {
             if (m->ops->action) m->ops->action(act->id);
             return UI_MENU_CHANGED;
         }
-        step(m, it, key == KEY_F2 ? 1 : -1);
-        return UI_MENU_CHANGED;
     }
     switch (key) {
     case KEY_UP:
@@ -316,9 +319,10 @@ void ui_menu_keys(const ui_menu_t *m, ui_key_t keys[4]) {
     const ui_page_t *p = m->stack[m->depth - 1].page;
     if (lead_active(m)) {
         const ui_item_t *act = &p->items[p->lead[0]];
-        keys[0] = (ui_key_t){act->name, "Run", UI_ACCENT, true};
-        keys[1] = (ui_key_t){it->name, "Next", 0, on};
-        keys[2] = (ui_key_t){it->name, "Previous", 0, on};
+        if (enabled(m, act)) keys[0] = (ui_key_t){act->name, "Run", UI_ACCENT, true};
+        else keys[0] = (ui_key_t){it->name, verbs[it->kind], UI_ACCENT, on};
+        keys[1] = (ui_key_t){it->name, "Previous", 0, on};
+        keys[2] = (ui_key_t){it->name, "Next", 0, on};
     } else if (p->jump) {  // F1-F3 name the rows they jump to
         for (int i = 0; i < 3; i++) {
             const ui_item_t *j = p->jump[i] < p->count ? &p->items[p->jump[i]] : 0;

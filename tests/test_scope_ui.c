@@ -414,17 +414,17 @@ static void test_auto_uart(void) {
     }
 }
 
-// On Decode's Protocol row F1 is Auto UART (UART, RS-232) and F2 the next protocol
+// On Decode's Protocol row F1 is Auto UART (UART, RS-232), F2 the previous protocol and F3 the next
 static void test_auto_uart_f1(void) {
     scope_ui_set_setting(UI_DEC_PROTO, 1);
     key(KEY_F4);
     key(KEY_F3);  // Decode, its Protocol row selected
     unsigned before = scans;
-    key(KEY_F2);
-    CHECK(scope_ui_setting(UI_DEC_PROTO) == 2 && scans == before, "F2 steps the protocol");
-    scope_ui_set_setting(UI_DEC_PROTO, 1);
     key(KEY_F3);
-    CHECK(scope_ui_setting(UI_DEC_PROTO) == 0, "F3 steps it back");
+    CHECK(scope_ui_setting(UI_DEC_PROTO) == 2 && scans == before, "F3 steps the protocol on");
+    scope_ui_set_setting(UI_DEC_PROTO, 1);
+    key(KEY_F2);
+    CHECK(scope_ui_setting(UI_DEC_PROTO) == 0, "F2 steps it back");
     scope_ui_set_setting(UI_DEC_PROTO, 1);
     key(KEY_F1);  // the Auto UART screen
     key(KEY_F1);  // its Quick Scan
@@ -436,6 +436,9 @@ static void test_auto_uart_f1(void) {
     key(KEY_F3);
     key(KEY_F1);
     CHECK(!au_active() && scope_ui_setting(UI_DEC_PROTO) == 3, "F1 steps the protocol elsewhere");
+    key(KEY_F2);
+    key(KEY_F2);
+    CHECK(scope_ui_setting(UI_DEC_PROTO) == 1, "F2 steps back there too");
     key(KEY_BACK);
     key(KEY_BACK);
     scope_ui_set_setting(UI_DEC_PROTO, 0);
