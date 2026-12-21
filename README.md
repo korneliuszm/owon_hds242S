@@ -1,5 +1,7 @@
 # FreeHDS for the Owon HDS242S
 
+[Polska wersja README](README.pl.md)
+
 > [!NOTE]
 > **This repository is a fork of [jlpoltrack/FreeHDS](https://github.com/jlpoltrack/FreeHDS)** (GPL-3.0), which adds the
 > **Owon HDS242S V12 board** (GD32F303VGT6, 1 MB flash, stock firmware V11/V12). It is kept in step with upstream
