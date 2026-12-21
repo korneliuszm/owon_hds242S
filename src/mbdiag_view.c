@@ -243,7 +243,7 @@ static void cell(int x, int y, int w, int h, const char *s, uint8_t c, int align
 }
 static void rule(int x, int y, int h, uint8_t c) {
     if (!gfx_lean) gfx_vline(x, y, h, c);
-    else for (int i = 1; i < h; i += 3) gfx_pixel(x, y + i, c);  // dotted: a third of the entries
+    else for (int i = 1; i < h; i += 3) gfx_pixel(x, y + i, UI_MUTED);  // dotted: a third of the entries, brighter to be seen
 }
 static void small(int x, int y, int w, int h, const char *s, uint8_t c, int align) {
     gfx_text_box(x + 5, y, w - 10, h, s, &font_small, c, align);
@@ -265,7 +265,7 @@ static void stat(int i, int n, int y, const char *name, const char *value, uint8
 static void pair_heads(int y, int rows, const char *left, const char *right) {
     head(0, y, 160, left, GFX_LEFT);
     head(160, y, 160, right, GFX_LEFT);
-    for (int i = 1; i <= rows; i++) gfx_hline(0, y + HEAD_H + i * PITCH - 1, GFX_W, i == rows ? UI_FRAME : UI_PANEL);
+    for (int i = 1; i <= rows; i++) gfx_hline(0, y + HEAD_H + i * PITCH - 1, GFX_W, UI_FRAME);
     rule(160, y, HEAD_H + rows * PITCH, UI_FRAME);
 }
 static void pair(int col, int y, int row, const char *name, const char *value, uint8_t c) {
@@ -292,7 +292,7 @@ static void columns(const struct col *c, unsigned n, int y, int rows) {
         head(x, y, c[i].w, c[i].name, c[i].align);
         x += c[i].w;
     }
-    for (int i = 1; i <= rows; i++) gfx_hline(0, y + HEAD_H + i * pitch - 1, x, UI_PANEL);
+    for (int i = 1; i <= rows; i++) gfx_hline(0, y + HEAD_H + i * pitch - 1, x, UI_FRAME);
     x = 0;
     for (unsigned i = 0; i + 1 < n; i++) {
         x += c[i].w;
@@ -503,7 +503,7 @@ static void draw_counts(const struct mb_device *d) {
     head(272, TOP, 48, "Count", GFX_RIGHT);
     for (int i = 0; i < 11; i++) {
         int y = TOP + HEAD_H + i * pitch;
-        gfx_hline(0, y + pitch - 1, GFX_W, UI_PANEL);
+        gfx_hline(0, y + pitch - 1, GFX_W, UI_FRAME);
         if (!gfx_rows_visible(y, pitch)) continue;
         small(0, y, 30, pitch - 1, i < 10 ? F("%02u", mb_codes[i]) : "-", UI_MUTED, GFX_RIGHT);
         small(30, y, 90, pitch - 1, names[i], d->fc[i] ? UI_TEXT : UI_MUTED, GFX_LEFT);
@@ -530,7 +530,7 @@ static void draw_timing(const struct mb_device *d) {
     head(140, y, 180, "Share", GFX_LEFT);
     for (int i = 0; i < 6; i++) {
         int ry = y + HEAD_H + i * pitch;
-        gfx_hline(0, ry + pitch - 1, GFX_W, UI_PANEL);
+        gfx_hline(0, ry + pitch - 1, GFX_W, UI_FRAME);
         if (!gfx_rows_visible(ry, pitch)) continue;
         unsigned share = d->pairs ? (unsigned)(100ULL * d->hist[i] / d->pairs) : 0;
         cell(0, ry, 76, pitch - 1, bin[i], UI_TEXT, GFX_RIGHT);
