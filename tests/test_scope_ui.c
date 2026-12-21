@@ -411,6 +411,9 @@ static void test_auto_uart(void) {
         key(KEY_F4);
         key(KEY_F3);
         key(KEY_UP);  // last row of Decode
+#ifdef BOARD_HDS242S_V12
+        key(KEY_UP);  // V12: Diagnostics follows Auto UART
+#endif
         key(KEY_F1);
         key(pass ? KEY_F2 : KEY_F1);
         CHECK(au_active() && scan.deep == (bool)pass, "scan from Decode");
