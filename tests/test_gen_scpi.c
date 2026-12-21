@@ -297,7 +297,7 @@ int main(void) {
     CHECK(expect("SOUR:FREQ?", "2.500000e+03\n"));
     CHECK(err_of("SOUR:FREQ 2kHz") == 0 && freq == 2000);
     CHECK(err_of("SOUR:FREQ 2MHz") == 0 && freq == 2e6);  // SCPI: MHZ is mega, not milli
-    CHECK(err_of("SOUR:FREQ 30000000") == -222);
+    CHECK(err_of("SOUR:FREQ 26000000") == -222);
     CHECK(err_of("SOUR:FREQ x") == SCPI_ERR_DATA_TYPE);
     CHECK(err_of("SOUR:VOLT 2") == 0 && amp_mv == 2000);
     CHECK(err_of("SOUR:VOLT 500mV") == 0 && amp_mv == 500);

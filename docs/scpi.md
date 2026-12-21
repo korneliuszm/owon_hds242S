@@ -101,8 +101,8 @@ Errors, as OpenOSC's: an unknown path or a name not offered `-224`, a number not
 | `SOUR:ARB:SRAT <S/s>`, `?` | OpenOSC's: the table's sample rate, a whole number 1-20,000,000 (`-222` otherwise); 1,024,000 at power-up |
 | `SOUR:ARB:POIN?` | OpenOSC's: the table's points, `0` while none |
 | `SOUR:ARB:SOUR?` | OpenOSC's: where the table came from, `NONE` or `REM` (OpenOSC's `FILE`, a table from its drive, isn't built) |
-| `SOUR:ARB:WAVE <name>\|USER`, `?` | Ours (OpenOSC has no library): the library shape `ARB` plays, `STAIRUP`, `STAIRDN`, `STAIRUD`, `EXPRISE`, `EXPFALL`, `LOG`, `SINC`, `GAUSS`, `LORENTZ`, `HSINE`, `AMPALT`, `ATTALT`, `BESSELJ`, `BESSELY` (stock's list; up to 1 MHz); kept in the settings (2026-12-04). `USER` plays the host's table again (`-221` while none); a library name leaves the table loaded |
-| `SOUR:FREQ <Hz>`, `?` | Up to 25 MHz for the sine (stock 10), 10 MHz square and pulse (stock 5), 1 MHz ramp; a shape change lowers it to the shape's limit. `MHz` is mega here (SCPI's `MHZ`). While `ARB` plays the host's table, as OpenOSC: it sets `SOUR:ARB:SRAT` to round(f x points) (`-222` past its range) and `?` replies rate / points; the shapes' own frequency stays |
+| `SOUR:ARB:WAVE <name>\|USER`, `?` | Ours (OpenOSC has no library): the library shape `ARB` plays, `STAIRUP`, `STAIRDN`, `STAIRUD`, `EXPRISE`, `EXPFALL`, `LOG`, `SINC`, `GAUSS`, `LORENTZ`, `HSINE`, `AMPALT`, `ATTALT`, `BESSELJ`, `BESSELY` (stock's list; up to 25 MHz); kept in the settings (2026-12-04). `USER` plays the host's table again (`-221` while none); a library name leaves the table loaded |
+| `SOUR:FREQ <Hz>`, `?` | Up to 25 MHz for every shape (stock: sine 10, square and pulse 5). `MHz` is mega here (SCPI's `MHZ`). While `ARB` plays the host's table, as OpenOSC: it sets `SOUR:ARB:SRAT` to round(f x points) (`-222` past its range) and `?` replies rate / points; the shapes' own frequency stays |
 | `SOUR:VOLT <Vpp>`, `?` | Amplitude at the load (`2`, `500mV`; `OUTP:LOAD`), from the unit's calibration record |
 | `SOUR:VOLT:OFFS <V>`, `?` | Ours: the offset, at the load |
 | `SOUR:PULS:DCYC <%>`, `?` | The pulse's high time, 1-99 % (OpenOSC's duty, on its square) |
@@ -121,7 +121,7 @@ OpenOSC's AWG (its `docs/AWG.md`, `src/scpi/arbitrary.cpp`), so Fyfar's OpenOSC 
 
 - *Limits (HDS25S).* 2-1024 points (OpenOSC's ZT703S; its ZT706S 20-255), codes 0-4095, 1 S/s to 20 MS/s. The DDS
   table has 8192 entries, so 1024 points hold 8 each; at 20 MS/s a point lasts 6.25 of the DAC's 125 MHz clocks and two
-  points repeat at 10 MHz, the square's limit. The panel's model for the HDS25S should carry `minPts 2, maxPts 1024,
+  points repeat at 10 MHz. The panel's model for the HDS25S should carry `minPts 2, maxPts 1024,
   maxRate 20e6`.
 - *Levels.* Code 0 is the low level (offset - amplitude/2), 4095 the high one: `SOUR:VOLT` and `SOUR:VOLT:OFFS` scale
   the table as they do the other shapes, at the load (`OUTP:LOAD`). The table isn't stretched to its own range.

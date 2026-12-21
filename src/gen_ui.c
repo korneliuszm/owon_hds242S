@@ -53,7 +53,7 @@ static const struct {
     const char *unit;
     bool grid;
 } nums[] = {
-    [UI_GEN_ROW_FREQ] = {1, 25000000, 0, 8, "Hz", true},  // gen.h: the sine's limit; other shapes clamped lower
+    [UI_GEN_ROW_FREQ] = {1, 25000000, 0, 8, "Hz", true},  // gen.h: the limit, every shape
     [UI_GEN_ROW_AMP] = {GEN_AMP_MIN_MV, GEN_AMP_MAX_MV, 3, 4, "Vpp", false},
     [UI_GEN_ROW_OFFSET] = {-GEN_OFFSET_MAX_MV, GEN_OFFSET_MAX_MV, 3, 4, "V", false},
     [UI_GEN_ROW_DUTY] = {1, 99, 0, 2, "%", false},

@@ -6,6 +6,10 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
 
 ## Unreleased
 
+- Generator: every shape goes up to 25 MHz (owner, 2026-12-21): square and pulse from 10 MHz, ramp and the library from
+  1 MHz. The sine stays at 25 MHz. At 25 MHz a period is 5 samples of the 125 MS/s DAC and the output stage's edges are
+  10-20 ns, so square, pulse, ramp and library shapes are far from their form at the top of the range.
+
 - HDS242S V12: Decode > Diagnostics for passive Modbus RTU sessions. Per-device errors, same-record
   response timing, register changes, capture coverage and CSV export with `tools/host/mbdiag.py`.
   Shares records with Decode Log and preserves its file format. Its pages are tables with ruled rows and columns in

@@ -6,8 +6,9 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-// Sine 25 MHz (stock 10): -1.6 dB, spurs under -36 dB there (Tools-Bench hds25s/results/bandwidth.md).
-// Square and pulse 10 MHz (stock 5; edges 10-12 ns there), ramp and the library 1 MHz as stock's ramp (gen_freq_max).
+// One limit for every shape (owner, 2026-12-21). The sine (stock 10): -1.6 dB there on the HDS25S, spurs under -36 dB
+// (Tools-Bench hds25s/results/bandwidth.md). The others are far from their shape that high: 5 DAC samples a period,
+// edges 10-20 ns.
 #define GEN_FREQ_MAX_HZ 25e6
 #define GEN_FREQ_DEBUG_MAX_HZ 50e6  // :DEBug:GEN:FREQuency only: past 35 MHz it is no longer a sine
 #define GEN_AMP_MIN_MV 10

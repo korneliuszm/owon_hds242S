@@ -40,7 +40,7 @@ Szczegóły techniczne i budowanie: [hds242s/README.md](hds242s/README.md) (po a
   Auto Setup, samokalibracja; dekodowanie UART, RS-232, RS-485, LIN, CAN, Modbus RTU, 1-Wire, I2C, SPI i innych.
 - **Multimetr:** napięcie, prąd, rezystancja, ciągłość, dioda, pojemność, częstotliwość. Prąd nigdy nie jest wybierany
   bez Twojej decyzji.
-- **Generator:** sinus, prostokąt, impuls, piła; wyjście zawsze startuje wyłączone.
+- **Generator:** sinus, prostokąt, impuls, piła, każdy przebieg do 25 MHz (powyżej kilku MHz prostokąt, impuls i piła tracą kształt); wyjście zawsze startuje wyłączone.
 - **Łączność:** polecenia SCPI jak w OpenOSC przez USB i przez BLE (mostek ESP32-C3 w obudowie).
 - **Bezpieczne aktualizacje:** rezydentny loader w dwóch slotach; przerwana aktualizacja zawsze zostawia działający loader.
 
