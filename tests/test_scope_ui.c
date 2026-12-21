@@ -98,14 +98,6 @@ static uint32_t stat_baud;  // the last decode's rate, for the tag
 enum decode_proto decode_proto(void) { return proto; }
 void decode_set_proto(enum decode_proto p) { proto = p; }
 int decode_capture(void) { return 0; }
-#ifdef BOARD_HDS242S_V12
-#include "fft_app.h"
-#include "ui/menu_scope.h"
-// fft_app.c stubbed: its fields, and the arrows it takes
-static int fft_val[FFT_FIELDS], fft_arrows;
-int fft_app_get(enum fft_field f) { return fft_val[f]; }
-void fft_app_set(enum fft_field f, int v) { fft_val[f] = v; }
-void fft_app_poll(uint32_t now) { (void)now; }
 static bool log_on;
 bool dlog_app_on(void) { return log_on; }
 bool dlog_app_set(bool on, uint32_t now) {
@@ -117,6 +109,21 @@ void dlog_app_text(char *out, size_t cap) {
     (void)cap;
     strcpy(out, log_on ? "REC 7" : "");
 }
+#ifdef BOARD_HDS242S_V12
+#include "fft_app.h"
+#include "mbdiag.h"
+struct mb_stats mb;
+bool mb_visible;
+bool mb_active(void) { return mb.state == MB_RUN; }
+void mb_open(void) { mb_visible = true; }
+void mb_draw(void) {}
+void mb_key(int key) { if (key == KEY_BACK) mb_visible = false; }
+#include "ui/menu_scope.h"
+// fft_app.c stubbed: its fields, and the arrows it takes
+static int fft_val[FFT_FIELDS], fft_arrows;
+int fft_app_get(enum fft_field f) { return fft_val[f]; }
+void fft_app_set(enum fft_field f, int v) { fft_val[f] = v; }
+void fft_app_poll(uint32_t now) { (void)now; }
 bool fft_app_key(int key, unsigned rep) {
     (void)rep;
     if (key != KEY_LEFT && key != KEY_RIGHT && key != KEY_UP && key != KEY_DOWN) return false;
@@ -388,6 +395,18 @@ int main(void) {
     test_cards_boxes();
 #ifdef BOARD_HDS242S_V12
     test_fft_view();
+    proto = DECODE_UART;
+    CHECK(!scope_ui_setting_enabled(UI_DEC_DIAG), "diagnostics requires Modbus");
+    proto = DECODE_MODBUS;
+    CHECK(scope_ui_setting_enabled(UI_DEC_DIAG), "diagnostics available on Modbus");
+    key(KEY_SYSTEM);
+    for (unsigned i = 0; i < 6; i++) key(KEY_DOWN);
+    key(KEY_RIGHT);
+    key(KEY_UP);  // wrap from Protocol to Diagnostics
+    key(KEY_F1);
+    CHECK(mb_visible, "Decode > Diagnostics opens its own view");
+    key(KEY_BACK);
+    CHECK(!mb_visible && !scope_ui_state(), "Back leaves Diagnostics and the menu");
 #endif
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;

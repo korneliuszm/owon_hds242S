@@ -44,6 +44,11 @@
 #include "settings.h"
 #include "shots.h"
 #include "dlog_app.h"
+#ifdef BOARD_HDS242S_V12
+#include "mbdiag.h"
+#else
+#define mb_active() false
+#endif
 #include "logs_app.h"
 #include "shots_scpi.h"
 #include "refs.h"
@@ -342,6 +347,9 @@ int main(void) {
     shots_init(&debug_screen_hw, (uint8_t *)deep_buffer(), scheme_palette, modes_palette_cd);  // after the settings opened the data flash
     refs_init();
     logs_app_init();  // the meter log and the waveform records
+#ifdef BOARD_HDS242S_V12
+    mb_reset();  // explicitly initialise the NOLOAD statistics in RAM2
+#endif
     dlog_app_init();  // the decode log
     modes_init(boot, VERSION);  // after usb_start: the screen shows the USB state
     powermgr_init(board_millis());
@@ -391,6 +399,9 @@ int main(void) {
         clock_poll(now);
         logs_app_poll(now, modes_current() == MODE_SCOPE, modes_current() == MODE_METER);
         dlog_app_poll(now);
+#ifdef BOARD_HDS242S_V12
+        mb_poll(modes_current() == MODE_SCOPE);
+#endif
         char shot_msg[24];
         if (shots_take_message(shot_msg, sizeof shot_msg)) modes_toast(shot_msg, now);
         if (logs_app_take_message(shot_msg, sizeof shot_msg)) modes_toast(shot_msg, now);
@@ -426,7 +437,7 @@ int main(void) {
         }
 
         // Auto-off waits while a host has configured USB or the generator drives its output
-        enum pm_event pe = powermgr_poll(now, battery_mv(), usb_configured() || gen_is_on() || selfcal_active() || logs_app_meter_log() || dlog_app_on());
+        enum pm_event pe = powermgr_poll(now, battery_mv(), usb_configured() || gen_is_on() || selfcal_active() || logs_app_meter_log() || dlog_app_on() || mb_active());
         if (pe == PM_BATTERY_WARN) modes_toast("Battery low", now);
         else if (pe == PM_AUTO_OFF) power_off("auto off", "Powering off");
         else if (pe == PM_BATTERY_OFF) power_off("battery low", "Battery low");

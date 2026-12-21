@@ -1,0 +1,381 @@
+// Feed the real shared DLOG callback with grouped Modbus items on a fake clock.
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "mbdiag.h"
+#include "dlog_app.h"
+#include "dlog.h"
+#include "deepread.h"
+#include "scope.h"
+#include "scpi.h"
+#include "keys.h"
+#include "ui/gfx.h"
+
+#define CHECK(x)                                                                                                       \
+    do {                                                                                                               \
+        if (!(x)) {                                                                                                    \
+            fprintf(stderr, "line %d: %s\n", __LINE__, #x);                                                            \
+            exit(1);                                                                                                   \
+        }                                                                                                              \
+    } while (0)
+static uint32_t now = UINT32_MAX - 1000, rate = 9600;
+static bool fresh, logging, run = true;
+static unsigned logged;
+static void (*tap)(const struct decode_tap *);
+uint32_t df_now_us(void) {
+    return now;
+}
+uint32_t board_millis(void) {
+    return now / 1000;
+}
+void scope_info(struct scope_info *s) {
+    *s = (struct scope_info){.running = run, .state = run ? SCOPE_AUTO : SCOPE_STOP};
+}
+uint32_t decode_baud(void) {
+    return rate;
+}
+bool decode_rx(void) {
+    return false;
+}
+int decode_source(void) {
+    return 1;
+}
+bool decode_modbus_inv(void) {
+    return false;
+}
+enum decode_proto decode_proto(void) {
+    return DECODE_MODBUS;
+}
+void decode_uart_format(struct uart_fmt *f) {
+    *f = (struct uart_fmt){8, UART_PARITY_EVEN, 1};
+}
+void deep_set_fresh(bool on) {
+    fresh = on;
+}
+void deep_set_clock(uint32_t (*fn)(void)) {
+    (void)fn;
+}
+void deep_set_idle(void (*fn)(uint32_t)) {
+    (void)fn;
+}
+void decode_set_tap(void (*fn)(const struct decode_tap *)) {
+    tap = fn;
+}
+bool decode_scpi_ready(void) {
+    return true;
+}
+int8_t *deep_buffer(void) {
+    return NULL;
+}
+void dlog_init(void) {}
+void dlog_set_clock(uint32_t (*fn)(void)) {
+    (void)fn;
+}
+void dlog_count_capture(void) {}
+bool dlog_running(void) {
+    return logging;
+}
+bool dlog_start(uint8_t a, uint8_t b, uint32_t t) {
+    (void)a;
+    (void)b;
+    (void)t;
+    return logging = true;
+}
+void dlog_stop(void) {
+    logging = false;
+}
+void dlog_flush(void) {}
+unsigned dlog_list(struct dlog_view v[DLOG_VIEWS]) {
+    (void)v;
+    return 0;
+}
+enum dlog_end dlog_last_end(void) {
+    return 0;
+}
+void dlog_poll(uint32_t t) {
+    (void)t;
+}
+void dlog_stats(struct dlog_stats *s) {
+    (void)s;
+}
+uint64_t dlog_time(uint32_t t) {
+    return t;
+}
+void dlog_dead(uint64_t a, uint32_t b, unsigned c) {
+    (void)a;
+    (void)b;
+    (void)c;
+}
+bool dlog_read_sector(uint32_t a, uint32_t b, uint8_t *c) {
+    (void)a;
+    (void)b;
+    (void)c;
+    return false;
+}
+bool dlog_item(uint64_t t, unsigned p, uint32_t d, uint32_t v, unsigned f) {
+    (void)t;
+    (void)p;
+    (void)d;
+    (void)v;
+    (void)f;
+    return false;
+}
+bool dlog_frame(uint64_t t, unsigned f, uint32_t d, uint32_t b, const uint8_t *p, unsigned n) {
+    (void)t;
+    (void)f;
+    (void)d;
+    (void)b;
+    CHECK(n >= 4 && p[0] == 1);
+    logged++;
+    return true;
+}
+static struct decode_tap c = {.proto = DECODE_MODBUS,
+                              .running = true,
+                              .rate_hz = 1000000,
+                              .samples = 20000,
+                              .baud = 9600,
+                              .fmt = {8, UART_PARITY_EVEN, 1}};
+static const char *cmd(const char *arg) {
+    char line[128] = "DEC:MODB:DIAG:";
+    strcat(line, arg);
+    static char buf[513];
+    scpi_out_t out = {.buf = buf, .cap = 512};
+    scpi_execute(line, strlen(line), &out);
+    CHECK(!out.overflow);
+    buf[out.len] = 0;
+    buf[strcspn(buf, "\r\n")] = 0;
+    return buf;
+}
+static void capture(void) {
+    now += 40000;
+    c.ready_us = now;
+    CHECK(mb_begin(&c));
+}
+static uint16_t crc(const uint8_t *p, unsigned n) {
+    uint16_t x = 65535;
+    for (unsigned i = 0; i < n; i++)
+        x = modbus_crc(x, p[i]);
+    return x;
+}
+static void send_frame(uint8_t *p, unsigned n, unsigned pos) {
+    uint16_t x = crc(p, n);
+    p[n] = x;
+    p[n + 1] = x >> 8;
+    mb_accept(p, n + 2, 0, pos, pos + 999);
+}
+#define SEND(pos, ...)                                                                                                 \
+    do {                                                                                                               \
+        uint8_t data[] = {__VA_ARGS__, 0, 0};                                                                          \
+        send_frame(data, sizeof data - 2, pos);                                                                        \
+    } while (0)
+static void shared(void) {
+    struct dec_item items[16];
+    uint8_t raw[] = {1, 3, 0, 100, 0, 2, 0, 0, 1, 3, 4, 0, 230, 0, 50, 0, 0};
+    uint16_t x = crc(raw, 6), y = crc(raw + 8, 7);
+    raw[6] = x;
+    raw[7] = x >> 8;
+    raw[15] = y;
+    raw[16] = y >> 8;
+    struct dec_item buf[17];
+    uint8_t extra[17] = {0};
+    for (unsigned i = 0; i < 17; i++) {
+        unsigned t = 5000 + i * 100 + (i >= 8 ? 5100 : 0);
+        buf[i] = (struct dec_item){t, t + 99, raw[i], 0};
+    }
+    struct dec_result r = {buf, 17, 17, false};
+    modbus_frames_meta(&r, 20000, 10, &c.fmt, 9600, 1, extra);
+    CHECK(r.n == 15 && !extra[6] && !extra[14]);
+    // Test the side channel independently of DLOG's legacy parity/CRC combination.
+    struct dec_item raw_crc[] = {
+        {1000, 1099, 1, 0}, {1100, 1199, 3, 0}, {1400, 1499, 0, DEC_F_PARITY}, {1500, 1599, 0, 0}};
+    struct dec_result check = {raw_crc, 4, 4, false};
+    uint8_t meta[4] = {0};
+    modbus_frames_meta(&check, 2200, 10, &c.fmt, 9600, 1, meta);
+    CHECK(check.n == 3 && meta[2] == (MB_CRC_PARITY | MB_CRC_GAP));
+    memcpy(items, buf, r.n * sizeof *buf);
+    c.item = items;
+    c.raw = 17;
+    c.n = r.n;
+    c.crc_detail = extra;
+    now += 40000;
+    c.ready_us = now;
+    tap(&c);
+    CHECK(mb.frames == 2 && mb.valid == 2 && mb.regs == 2 && mb.pairs == 1 && logged == 2);
+    CHECK(mb.dev[0].last == 5100 && mb.dev[0].hist[1] == 1 && mb_coverage() == 500);
+    CHECK(mb.reg[0].offset == 100 && mb.reg[0].value == 230 && mb.reg[1].value == 50);
+    tap(&c);
+    CHECK(mb.frames == 2);
+    CHECK(dlog_app_set(false, 0) && fresh);
+    items[6].flags |= DEC_F_PARITY;
+    extra[6] = MB_CRC_PARITY;
+    now += 40000;
+    c.ready_us = now;
+    tap(&c);
+    CHECK(mb.uart == 1 && mb.crc == 0 && mb.pairs == 1 && mb.reg[0].reads == 1);
+    items[6].value ^= 1;
+    now += 40000;
+    c.ready_us = now;
+    tap(&c);
+    CHECK(mb.uart == 2 && mb.crc == 1 && mb.pairs == 1);
+    c.overflow = true;
+    now += 40000;
+    c.ready_us = now;
+    tap(&c);
+    CHECK(mb.overflow == 1 && mb.frames == 6);
+    c.overflow = false;
+    c.item = NULL;
+    c.crc_detail = NULL;
+}
+static void transactions(void) {
+    cmd("BASE");
+    capture();
+    SEND(100, 1, 3, 0, 100, 0, 2);
+    SEND(6000, 1, 3, 4, 0, 229, 0, 50);
+    CHECK(mb.reg[0].changes == 1 && mb.reg[0].base == 230 && mb.reg[1].changes == 0);
+    SEND(10000, 1, 3, 0, 100, 0, 2);
+    mb_end(2);
+    capture();
+    SEND(100, 1, 3, 4, 0, 1, 0, 2);
+    CHECK(mb.reg[0].value == 229 && mb.lost == 2 && mb.pairs == 2);
+    SEND(2000, 1, 4, 0, 100, 0, 1);
+    SEND(8000, 1, 4, 2, 0, 42);
+    CHECK(mb.reg[2].input && mb.reg[2].value == 42);
+    SEND(11000, 1, 6, 0, 100, 0, 7);
+    SEND(15000, 1, 6, 0, 100, 0, 7);
+    CHECK(mb.reg[0].source == '?' && mb.reg[0].value == 229 && mb.pairs == 3);
+    capture();
+    SEND(0, 1, 16, 0, 100, 0, 1, 2, 0, 9);
+    CHECK(mb.reg[0].source == 'W');
+    SEND(5000, 1, 16, 0, 100, 0, 1);
+    CHECK(mb.reg[0].source == 'A' && mb.reg[0].write == 9 && mb.reg[0].value == 229);
+    SEND(8000, 1, 23, 0, 101, 0, 1, 0, 100, 0, 1, 2, 0, 11);
+    SEND(15000, 1, 23, 2, 0, 77);
+    CHECK(mb.reg[0].write == 11 && mb.reg[1].value == 77);
+    capture();
+    SEND(0, 1, 3, 0, 100, 0, 1);
+    SEND(6000, 1, 131, 2);
+    CHECK(mb.exceptions == 1 && mb.err[mb.head - 1].offset == 100);
+    SEND(8000, 0, 6, 0, 100, 0, 1);
+    SEND(10000, 248, 3, 0, 1, 0, 1);
+    SEND(12000, 247, 3, 255, 255, 0, 2);
+    CHECK(mb.devices == 1 && mb.length == 2);
+    SEND(14000, 247, 3, 255, 255, 0, 1);
+    SEND(16000, 247, 3, 2, 0, 8);
+    CHECK(mb.devices == 2 && mb.reg[3].offset == 65535);
+    CHECK(!strcmp(cmd("LIST?"), "1,247"));
+    CHECK(strstr(cmd("MAP? 1,HOLD,0,8"), "1,0,100,229,230,229,230,2,1,"));
+    CHECK(!strcmp(cmd("MAP? 1,INPUT,1,8"), "NONE"));
+    CHECK(strstr(cmd("TIM? 1"), "6,"));
+    CHECK(!strcmp(cmd("STAT?"), "RUN"));
+    CHECK(scpi_error_pop() == 0);
+}
+static uint8_t fb[GFX_FRAME_BYTES];
+static void draw(int key) {
+    mb_key(key);
+    struct mb_stats before = mb;
+    mb_draw();
+    CHECK(!memcmp(&before, &mb, sizeof mb));
+}
+int main(int argc, char **argv) {
+    scpi_init("test", "0");
+    mb_register();
+    dlog_app_init();
+    cmd("STAT 1");
+    mb_poll(true);
+    CHECK(mb_active() && fresh && dlog_app_set(true, 0));
+    shared();
+    transactions();
+    gfx_init(fb);
+    mb_open();
+    mb_draw();
+    if (argc > 1) {
+        FILE *f = fopen(argv[1], "wb");
+        CHECK(f);
+        for (int y = 0; y < 240; y++)
+            for (int x = 0; x < 320; x++) {
+                uint16_t rgb = gfx_rgb565(gfx_get(x, y));
+                fwrite(&rgb, 2, 1, f);
+            }
+        fclose(f);
+    }
+    draw(KEY_F1);
+    draw(KEY_F4);
+    draw(KEY_BACK);
+    draw(KEY_RIGHT);
+    draw(KEY_BACK);
+    draw(KEY_F2);
+    draw(KEY_F3);
+    draw(KEY_F1);
+    draw(KEY_BACK);
+    draw(KEY_BACK);
+    draw(KEY_F3);
+    draw(KEY_F1);
+    draw(KEY_BACK);
+    draw(KEY_BACK);
+    draw(KEY_BACK);
+    draw(KEY_BACK);
+    CHECK(!mb_visible && mb_active());
+    cmd("HOLD 1");
+    CHECK(!fresh && !mb_active());
+    cmd("HOLD 0");
+    mb_poll(true);
+    run = false;
+    mb_poll(true);
+    CHECK(mb.state == MB_WAIT);
+    run = true;
+    mb_poll(true);
+    CHECK(mb.state == MB_RUN);
+    rate = 19200;
+    mb_poll(true);
+    CHECK(mb.state == MB_CONFIG);
+    cmd("RES");
+    mb_poll(true);
+    capture();
+    for (unsigned i = 0; i < MB_REGS + 2; i++)
+        SEND(0, 1, 6, 0, i, 0, 1);
+    CHECK(mb.mapfull == 2 && mb.regs == MB_REGS);
+    for (unsigned i = 2; i <= 20; i++)
+        SEND(0, i, 3, 0, 0, 0, 1);
+    CHECK(mb.devfull == 4 && mb.devices == MB_DEVS);
+    for (unsigned i = 0; i < 45; i++)
+        mb_accept((uint8_t[]){1, 3}, 2, MB_CUT, 0, 1);
+    CHECK(mb.errors == MB_ERRORS && mb.cut == 45 && !mb.crc);
+    CHECK(!strcmp(cmd("STAT?"), "RUN"));
+    cmd("STAT 0");
+    CHECK(!fresh);
+    cmd("STAT 1");
+    mb_poll(true);
+    capture();
+    SEND(0, 1, 3, 0, 0, 0, 2);
+    SEND(3000, 1, 3, 2, 0, 3); // uncorrelated byte count
+    CHECK(!mb.pairs && !mb.regs);
+    SEND(6000, 1, 3, 0, 0, 0, 2);
+    SEND(9000, 1, 3, 4, 0, 1); // malformed length
+    CHECK(mb.length == 1 && !mb.regs);
+    SEND(10000, 1, 3, 0, 0, 0, 2);
+    mb_accept((uint8_t[]){1, 3}, 2, MB_SHORT | MB_FRAME, 11000, 11200);
+    SEND(14000, 1, 3, 4, 0, 1, 0, 2);
+    CHECK(mb.short_frame == 1 && !mb.uart && !mb.pairs);
+    SEND(17000, 1, 65, 13, 14);
+    CHECK(mb.dev[0].fc[10] == 1);
+    CHECK(dlog_app_set(true, 0));
+    cmd("STAT 0");
+    CHECK(fresh);
+    CHECK(dlog_app_set(false, 0) && !fresh);
+    CHECK(!strcmp(cmd("SHOW?"), "0"));
+    cmd("SHOW 1");
+    CHECK(mb_visible);
+    draw(KEY_F4);
+    for (unsigned i = 0; i < 9; i++)
+        draw(KEY_DOWN);
+    draw(KEY_F1);
+    draw(KEY_BACK);
+    draw(KEY_BACK);
+    CHECK(!mb_visible);
+    cmd("ID 248");
+    CHECK(scpi_error_pop() == -222);
+    cmd("ERR? 0,9");
+    CHECK(scpi_error_pop() == -222);
+    CHECK(!strcmp(cmd("STAT?"), "STOPPED"));
+    printf("Modbus diagnostics passed, stats %zu bytes\n", sizeof mb);
+}

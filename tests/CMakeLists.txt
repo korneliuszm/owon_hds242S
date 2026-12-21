@@ -605,6 +605,7 @@ endforeach()
 # (uv venv && uv pip install -r tools/requirements.txt) or with -DTOOLS_PYTHON=<python>; skipped without it
 set(TOOLS_PYTHON ${CMAKE_CURRENT_SOURCE_DIR}/../.venv/bin/python CACHE FILEPATH "Python with tools/requirements.txt")
 if(EXISTS ${TOOLS_PYTHON})
+  add_test(NAME mbdiag_python COMMAND ${TOOLS_PYTHON} ${CMAKE_CURRENT_SOURCE_DIR}/test_mbdiag.py)
   foreach(t oscupdate c3update hds25s open_idn)
     add_test(NAME ${t} COMMAND ${TOOLS_PYTHON} ${CMAKE_CURRENT_SOURCE_DIR}/test_${t}.py)
   endforeach()
@@ -659,3 +660,14 @@ target_compile_options(test_fft PRIVATE ${HOST_FLAGS})
 target_link_options(test_fft PRIVATE -fsanitize=address,undefined)
 set_target_properties(test_fft PROPERTIES C_STANDARD 11)
 add_test(NAME fft COMMAND test_fft)
+
+if(FREEHDS_BOARD STREQUAL "HDS242S_V12")
+  add_executable(test_mbdiag test_mbdiag.c ../src/mbdiag.c ../src/mbdiag_app.c ../src/mbdiag_view.c
+    ../src/mbdiag_scpi.c ../src/scpi.c ../src/decode/modbus.c ../src/log.c ../src/dlog_app.c
+    ../src/ui/gfx.c ../src/ui/fonts.c ../src/ui/fonts_text.c)
+  target_include_directories(test_mbdiag PRIVATE ../src)
+  target_compile_options(test_mbdiag PRIVATE ${HOST_FLAGS})
+  target_link_options(test_mbdiag PRIVATE -fsanitize=address,undefined)
+  set_target_properties(test_mbdiag PROPERTIES C_STANDARD 11)
+  add_test(NAME mbdiag COMMAND test_mbdiag)
+endif()

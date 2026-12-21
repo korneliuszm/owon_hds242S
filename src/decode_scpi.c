@@ -34,6 +34,12 @@ static struct dec_result res = {items, DECODE_MAX, 0, false};
 static struct decode_status st;
 static bool (*gate)(void);  // false while deep_buffer() is lent to another screen (main.c: the meter's trend)
 static void (*tap_fn)(const struct decode_tap *);
+#ifdef BOARD_HDS242S_V12
+static uint8_t crc_detail[DECODE_MAX];
+#else
+#define crc_detail NULL
+#endif
+bool decode_modbus_inv(void) { return cfg.rs485_inv; }
 static uint32_t cap_n, raw_n;  // the record's samples, and the UART bytes before Modbus's grouping
 static bool fresh;          // res and st come from a decode with the present settings (DEC:DATA? replies them)
 
@@ -151,7 +157,7 @@ static enum decode_state run_serial(void) {
     }
     else uart_decode(&d, spb, &cfg.fmt, &res);
     raw_n = res.n;
-    if (p == DECODE_MODBUS) modbus_frames(&res, d.n, spb, &cfg.fmt, st.baud, (float)st.rate_hz / 1e6f);
+    if (p == DECODE_MODBUS) modbus_frames_meta(&res, d.n, spb, &cfg.fmt, st.baud, (float)st.rate_hz / 1e6f, crc_detail);
     return DECODE_OK;
 }
 
@@ -226,7 +232,7 @@ int decode_capture(void) {
         struct scope_info si;
         scope_info(&si);
         struct decode_tap t = {cfg.proto, res.item, res.n, raw_n ? raw_n : res.n,
-                               cap_n, st.baud, deep_stats()->start_us, deep_stats()->ready_us, st.rate_hz, cfg.fmt, si.running};
+                               cap_n, st.baud, deep_stats()->start_us, deep_stats()->ready_us, st.rate_hz, cfg.fmt, si.running, res.overflow, crc_detail};
         tap_fn(&t);
     }
     return st.state == DECODE_OK ? res.n : -1;

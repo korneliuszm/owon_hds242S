@@ -466,3 +466,34 @@ Checked on the scope on battery: `*IDN?`, `:SYSTem:LOADer:SLOTs?`, scope queries
 the deep record, and (at 115200 baud, as RGB565) five `DISP:DATA? PNG` in a row (18.0-18.1 s each, no loss) with the fixed bridge image (the
 scope-off check needs the line low for 1 ms: `docs/bridge-ota.md`). How the link is built (rings,
 RAM, pacing): [internals.md](internals.md#scpi-over-usart0).
+
+## Modbus diagnostics (HDS242S V12)
+
+FreeHDS extension `:DECode:MODBus:DIAGnostic:`, abbreviated `DEC:MODB:DIAG:`. Use the same commands
+over USB and USART/BLE. Select `DEC:PROT MODBUS` first. Diagnostics shares the normal decoder's records.
+No new capture is made by a query. Times are active session time unless marked as durations.
+
+| Suffix | Function or response, fields in wire order |
+|---|---|
+| `STAT 1`, `STAT 0`, `STAT?` | Start/resume, stop retaining results, or query OFF/RUN/WAIT/HOLD/CONFIG/STOPPED |
+| `HOLD 0\|1`, `HOLD?` | Resume or freeze statistics, query 0/1 |
+| `SHOW 0\|1`, `SHOW?` | Close/open Diagnostics on the scope as from the menu, query 0/1 |
+| `RES`, `BASE` | Reset and start, or snapshot current readings for comparison |
+| `SUMM?` | frames,valid,crc,uart,exceptions,cut,devices,pairs,coverage_percent (NA before first usable observation) |
+| `CAP?` | active_us,observed_us,unobserved_us,captures,gaps,longest_gap_us,discarded_bytes,overflow,device_skips,map_skips,crc_checks,internal_gaps,short,length |
+| `LIST?` | Comma-separated confirmed device IDs, or NONE |
+| `DEV? id` | id,frames,valid,crc,checked,exceptions,requests,replies,uncertain,first_ms,last_ms, then counts by decimal FC 1,2,3,4,5,6,15,16,17,23,other and hex exception 01,02,03,04,05,06,08,0A,0B,other |
+| `TIM? id` | pairs,min_us,avg_us,max_us,last_us, then six disjoint bins with upper limits 5,10,20,50,100 ms (exclusive) and the remaining values. No pairs gives NA for times |
+| `ERR? first,count` | Newest first, ms,flags,length,received_crc,calculated_crc,offset,quantity,b0,...,b7. Byte preview zero-padded. CRC unavailable for cut/short/overflow, quantity 0 if no request range |
+| `MAP? id,HOLD\|INPUT,first,count` | id,input,offset,value,previous,min,max,reads,changes,last_read_us,source,write,baseline,write_source. Input 0 holding, 1 input. NA for absent reads/baseline. Ignore write when write_source is - |
+| `ID`, `FC` | Display filters 0 (all) or 1–247 and 1–127 respectively, decimal |
+| `TYPE`, `FORM`, `ADDR`, `CHANG` | Display settings 0/1 holding/input, 0/1/2 unsigned/signed/hex, 0/1 offset/reference, 0/1 all/changed. Each filter or setting accepts an integer or a query |
+
+Page start is a zero-based row index after selecting the device and register type. Request 1–8 rows.
+Replies use decimal numbers, commas between fields and semicolons between rows, or NONE. Advance by
+the number actually received. Pages may be short to fit the shared 512-byte buffer. HOLD before paging
+for a stable snapshot. Display filters do not affect exported data.
+
+Error flags are additive. 1 CRC mismatch, 2 cut, 4 framing, 8 parity, 16 internal gap, 32 short, 64
+length/address, 128 exception, 256 unknown function, 512 overflow. CRC and UART flags can coexist.
+A short frame can also carry the decoder's synthetic framing marker. CRC failures do not confirm IDs.

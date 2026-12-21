@@ -245,18 +245,28 @@ def linked(base: int, n: int = 5000) -> bytes:
     return bytes(img)
 
 
+# Independent expected layouts for the board selected by CTest (src/layout.h).
+if oscupdate.BOARD == "HDS242S_V12":
+    EXPECTED_APP = (0x0800D800, 0x62000)
+    EXPECTED_SLOTS = (0x0806F800, 0x08077800)
+else:
+    EXPECTED_APP = (0x0800D000, 0x5F800)
+    EXPECTED_SLOTS = (0x0806C800, 0x08074800)
+V3_REPLY = "%08X,%d,3," % EXPECTED_APP
+
+
 class Layouts(unittest.TestCase):
     """One layout, V3 (loader V21 on): the loader must say so, and the image must be linked for it."""
 
     def test_constants(self):
-        self.assertEqual((oscupdate.APP_BASE, oscupdate.APP_MAX), (0x0800D000, 0x5F800))
-        self.assertEqual((oscupdate.SLOT_A_BASE, oscupdate.SLOT_B_BASE), (0x0806C800, 0x08074800))
+        self.assertEqual((oscupdate.APP_BASE, oscupdate.APP_MAX), EXPECTED_APP)
+        self.assertEqual((oscupdate.SLOT_A_BASE, oscupdate.SLOT_B_BASE), EXPECTED_SLOTS)
         self.assertFalse(hasattr(oscupdate, "V1_APP_BASE"))
 
     def test_parse_layout(self):
-        self.assertEqual(oscupdate.parse_layout("0800D000,391168,3,0"), oscupdate.LAYOUT_V3)
-        self.assertEqual(oscupdate.parse_layout("0800D000,391168,3,1\r\n"),
-                         oscupdate.Layout(3, 0x0800D000, 391168, True))
+        self.assertEqual(oscupdate.parse_layout(V3_REPLY + "0"), oscupdate.LAYOUT_V3)
+        self.assertEqual(oscupdate.parse_layout(V3_REPLY + "1\r\n"),
+                         oscupdate.Layout(3, *EXPECTED_APP, True))
 
     def test_a_loader_that_does_not_say_is_refused(self):  # review H1: no guess of V1 from a failed reply
         asked = []
@@ -272,7 +282,7 @@ class Layouts(unittest.TestCase):
 
             def query(self, cmd):
                 self.n += 1
-                return "OpenScopemeter,HDS25S,1,loader V10" if self.n == 1 else "0800D000,391168,3,0"
+                return "OpenScopemeter,HDS25S,1,loader V10" if self.n == 1 else V3_REPLY + "0"
 
         with self.assertRaises(SystemExit) as e:
             oscupdate.loader_layout(Old())
@@ -283,7 +293,7 @@ class Layouts(unittest.TestCase):
     def test_image_must_match_the_loader(self):
         self.assertIsNone(oscupdate.check_image(linked(oscupdate.APP_BASE), oscupdate.LAYOUT_V3))
         why = oscupdate.check_image(linked(0x08025000), oscupdate.LAYOUT_V3)  # an old build of the first layout
-        self.assertIn("not a main image linked at 0x800d000", why)
+        self.assertIn(f"not a main image linked at {EXPECTED_APP[0]:#x}", why)
         self.assertIn("not a main image", oscupdate.check_image(linked(0x08100000), oscupdate.LAYOUT_V3))
         v1 = oscupdate.Layout(1, 0x08025000, 0x56800)
         self.assertIn("knows only V3", oscupdate.check_image(linked(0x08025000), v1))

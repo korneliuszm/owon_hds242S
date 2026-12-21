@@ -6,6 +6,10 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
 
 ## Unreleased
 
+- HDS242S V12: Decode > Diagnostics for passive Modbus RTU sessions. Per-device errors, same-record
+  response timing, register changes, capture coverage and CSV export with `tools/host/mbdiag.py`.
+  Shares records with Decode Log and preserves its file format.
+
 - Decode log (owner, 2026-12-20; HDS242S V12 first): Decode > Log (`:DECode:LOG:STATe ON`) stores every frame the decoder reads
   into the data flash `0x170000`-`0x1FFFFF` (576 KB, up to 8 logs), until the area is full: Modbus RTU and UART as frames
   (time in microseconds, duration, baud, the bytes, flags for a bad CRC, a frame cut by the record's edge, framing and parity
