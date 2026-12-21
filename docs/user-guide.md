@@ -432,26 +432,30 @@ Select **System > Decode > Modbus**, configure the input and serial format, run 
 With AUTO baud, check the displayed rate against the device. A fixed rate is preferable for sparse traffic.
 The analyzer listens on the existing differential or receiver input. It never sends Modbus requests.
 
-* **Overview** shows observed frames, valid frames (including exceptions), CRC mismatches, UART errors,
-  short and cut frames, internal gaps, length errors and matched transactions. The list shows confirmed
-  addresses, observed frame count, suspected CRC errors, exceptions and average response in microseconds.
+The screens are tables in the menus' style: the session's state and time on top, the keys' cards at the bottom,
+errors in red, exceptions in orange. **F4** is Back wherever its card says so. A page with too much text for the
+scope's frame store is drawn with a smaller font, dotted lines between columns and fewer columns.
+
+* **Overview** shows observed frames, valid frames (including exceptions), CRC errors, the captured share of the
+  time, exceptions, matched request/response pairs, UART errors and cut frames. The table lists confirmed
+  addresses, observed frame count, suspected CRC errors, exceptions and average response in milliseconds.
   Up/Down selects a row, Left/Right moves a page. An address in a corrupt frame is tentative. It can add
   to a known address's error count but cannot create a device.
-* **F1 Detail** shows counts and timing for that address. Right shows function and exception totals.
+* **F1 Details** shows counts and timing for that address. Right shows function and exception totals.
   F1 opens the last 16 frames, F2 errors, F3 the register map and F4 the timing histogram.
   Times run from the final request bit to the first response bit. The analyzer pairs only consecutive,
   unambiguous frames in the same capture. It skips FC05/06 echoes, broadcasts and ambiguous bit reads.
   An unmatched frame is not evidence of a timeout.
-* **F2 Errors** shows the last 32 events, newest first. FC and data bytes here are hex. F1 shows flags,
+* **F2 Errors** shows the last 32 events, newest first: function in decimal, data bytes in hex. F1 shows flags,
   up to eight bytes, CRC values when available and exception details. F2 opens filters. F3 freezes the
   displayed list while counters keep running. F4 clears the error list after confirmation.
-* **F3 Map** shows up to 128 registers shared among devices. F4 switches Holding/Input, F2 cycles
-  unsigned, signed and hex. @ means a zero-based offset. Reference mode adds 40001 (Holding) or 30001
-  (Input) when the reference fits its usual range. F1 shows the previous value, unsigned extrema, binary
-  bits and change counts. Only matched FC03/04/23 replies supply readings (R). FC16/23 write requests
-  (W) and acknowledgements (A) stay separate. FC06 is ambiguous (?). A write does not prove a readback.
+* **F3 Registers** shows up to 128 registers shared among devices. F4 switches Holding/Input, F2 cycles
+  unsigned, signed and hex. Reference mode adds 40001 (Holding) or 30001
+  (Input) when the reference fits its usual range (else @ and the offset). F1 shows the previous value, unsigned extrema, binary
+  bits and change counts. Only matched FC03/04/23 replies supply readings (Read). FC16/23 write requests
+  (Write) and acknowledgements (Ack) stay separate. FC06 is ambiguous (?). A write does not prove a readback.
   Use **Options > Set baseline** before changing a setting on the equipment. **Changed** shows differences
-  from that snapshot and NEW entries. Without a baseline the first F3 in Map takes one.
+  from that snapshot and New entries, and values that differ are green. Without a baseline the first F3 in Registers takes one.
 * **F4 Options** lets you filter addresses and functions, choose map display, set a baseline, reset/start
   a session, stop, inspect capture quality or return to the scope. Adjust with Left/Right or select with F1.
   Filters affect display only. Function filtering matches history and the device list (unlisted functions
@@ -462,9 +466,9 @@ The analyzer listens on the existing differential or receiver input. It never se
   Use Reset to start over. Stop preserves results in RAM until reset or power-off. A session writes no
   flash by itself. Decode > Log can run independently to save the underlying captures.
 
-CAP estimates the share of active session time covered by usable, non-overlapping records. Blank time
+Captured estimates the share of active session time covered by usable, non-overlapping records. Blank time
 between reads, failed decodes and overflowing records reduce coverage. A dash means no estimate yet.
-CUT, overflow and capture gaps describe limits of observation. Do not infer bus utilization or device
+Cut frames, overflows and capture gaps describe limits of observation. Do not infer bus utilization or device
 failure from these counts. DEV FULL (16 addresses) and MAP FULL retain earlier entries and count skipped
 observations. The decoder's existing 200-byte capture limit applies even to a single long RTU exchange.
 

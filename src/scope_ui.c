@@ -924,8 +924,9 @@ static void paint(void) {
     else ui_scope_draw(&view, &menu);
 #ifdef BOARD_HDS242S_V12
     if (!au_open && (mb_active() || mb.state == MB_HOLD) && !ui_menu_is_open(&menu) && !view.msg_title) {
-        gfx_fill(250, 22, 65, 16, UI_PANEL);
-        gfx_text(254, 23, mb.state == MB_RUN ? "MB RUN" : "MB HOLD", &font_small, UI_ACCENT);
+        const char *tag = mb.state == MB_RUN ? "MB RUN" : "MB HOLD";
+        ui_tag(UI_GRID_X + UI_GRID_W - 10 - gfx_text_width(tag, &font_small), 22, 15, tag, &font_small,
+               mb.state == MB_RUN ? UI_GREEN : UI_ACCENT, UI_BLACK);
     }
 #endif
 }
