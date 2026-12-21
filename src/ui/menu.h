@@ -36,6 +36,9 @@ struct ui_page {
     // Optional: the row F1-F3 jump to and open (F4 stays Back); UI_NO_JUMP leaves the key as it is. Their cards
     // show those rows. A short way into a long list.
     const uint8_t *jump;
+    // Optional {action row, row}: on that row F2 and F3 step it back and forward, and F1 runs the action while the
+    // action row is enabled (else F1 is blank). Puts Decode's Auto UART under F1 of the Protocol row.
+    const uint8_t *lead;
 };
 
 typedef struct {

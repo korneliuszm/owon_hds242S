@@ -749,6 +749,14 @@ int main(void) {
     set("DEC:UART:BAUD AUTO");
     CHECK_Q("DEC:UART:PAR?", "EVEN");
     CHECK_Q("DEC:UART:BAUD?", "AUTO");
+    set("DEC:PROT MODBUS");  // Modbus and RS-485 keep their protocol; Apply makes the scanned channel their receiver
+    set("DEC:UART:SCAN QUICK");
+    for (unsigned i = 0; i < 500; i++) au_poll(i);
+    CHECK(au_status()->state == AU_READY);
+    CHECK(au_apply(au_status()->id, 1));
+    CHECK_Q("DEC:PROT?", "MODBUS");
+    CHECK_Q("DEC:RS485:SOUR?", "CHAN2");
+    set("DEC:PROT UART");
 
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;

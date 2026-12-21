@@ -402,8 +402,9 @@ static bool op_enabled(uint16_t id) {
     case UI_CH2_ON: case UI_CH1_VDIV: case UI_CH2_VDIV: case UI_TB_SCALE: case UI_TRIG_EDGE: case UI_TRIG_LEVEL:
     case UI_TRIG_SWEEP: case UI_TRIG_COUPLING: case UI_TRIG_SAVE: case UI_DISP_READOUTS: case UI_SYS_BRIGHTNESS: case UI_SYS_ABOUT:
     case UI_GEN_OUTPUT: case UI_SYS_DIM: case UI_SYS_AUTOOFF: case UI_SYS_DEFAULTS: case UI_SYS_WAKE: case UI_SYS_SCHEME:
-    case UI_GEN_FREQ: case UI_GEN_AMP: case UI_GEN_OFFSET: case UI_GEN_SHAPE: case UI_DEC_PROTO: case UI_DEC_AUTO_UART:
+    case UI_GEN_FREQ: case UI_GEN_AMP: case UI_GEN_OFFSET: case UI_GEN_SHAPE: case UI_DEC_PROTO:
         return true;
+    case UI_DEC_AUTO_UART: return decode_proto() == DECODE_UART || decode_proto() == DECODE_RS232 || decode_proto() == DECODE_RS485 || decode_proto() == DECODE_MODBUS;
     case UI_GEN_LOAD: return !gen_levels_fixed();
     case UI_GEN_WAVE: return gen_shape_now() == GEN_ARB;
     case UI_DEC_VIEW: case UI_DEC_LOG: return decode_proto() != DECODE_OFF;

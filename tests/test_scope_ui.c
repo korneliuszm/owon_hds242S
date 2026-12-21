@@ -398,6 +398,7 @@ bool au_apply(unsigned id, unsigned i) {
 }
 
 static void test_auto_uart(void) {
+    scope_ui_set_setting(UI_DEC_PROTO, 1);  // UART: Auto UART is only on offer there
     for (int pass = 0; pass < 2; pass++) {
         key(KEY_F4);
         key(KEY_F3);
@@ -413,6 +414,38 @@ static void test_auto_uart(void) {
     }
 }
 
+// On Decode's Protocol row F1 is Auto UART (UART, RS-232), F2 the previous protocol and F3 the next
+static void test_auto_uart_f1(void) {
+    scope_ui_set_setting(UI_DEC_PROTO, 1);
+    key(KEY_F4);
+    key(KEY_F3);  // Decode, its Protocol row selected
+    unsigned before = scans;
+    key(KEY_F3);
+    CHECK(scope_ui_setting(UI_DEC_PROTO) == 2 && scans == before, "F3 steps the protocol on");
+    scope_ui_set_setting(UI_DEC_PROTO, 1);
+    key(KEY_F2);
+    CHECK(scope_ui_setting(UI_DEC_PROTO) == 0, "F2 steps it back");
+    scope_ui_set_setting(UI_DEC_PROTO, 1);
+    key(KEY_F1);  // the Auto UART screen
+    key(KEY_F1);  // its Quick Scan
+    CHECK(au_active(), "F1 opens Auto UART");
+    key(KEY_BACK);
+    key(KEY_BACK);
+    scope_ui_set_setting(UI_DEC_PROTO, 2);  // I2C: no Auto UART, F1 is blank
+    key(KEY_F4);
+    key(KEY_F3);
+    key(KEY_F1);
+    CHECK(!au_active() && scope_ui_setting(UI_DEC_PROTO) == 2, "F1 does nothing elsewhere");
+    key(KEY_F3);
+    CHECK(scope_ui_setting(UI_DEC_PROTO) == 3, "F3 steps the protocol on elsewhere");
+    key(KEY_F2);
+    key(KEY_F2);
+    CHECK(scope_ui_setting(UI_DEC_PROTO) == 1, "F2 steps back there too");
+    key(KEY_BACK);
+    key(KEY_BACK);
+    scope_ui_set_setting(UI_DEC_PROTO, 0);
+}
+
 int main(void) {
     scope_init();
     scope_ui_init("test");
@@ -422,6 +455,7 @@ int main(void) {
     test_cards_timer();
     test_cards_boxes();
     test_auto_uart();
+    test_auto_uart_f1();
 #ifdef BOARD_HDS242S_V12
     test_fft_view();
 #endif

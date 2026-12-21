@@ -8,7 +8,7 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
 
 - Auto UART in Decode. Quick and Deep scans compare rates, formats and polarities on a captured
   record with HEX/ASCII preview, diagnostics and explicit Apply. Added `DEC:UART:SCAN`, Python
-  session methods and an offline reference tool. The existing baud-only Auto is unchanged.
+  session methods and an offline reference tool. Decode's Protocol row: F1 opens Auto UART (UART, RS-232, RS-485, Modbus), F2 and F3 step the protocol back and forward. The existing baud-only Auto is unchanged.
 - Decode log (owner, 2026-12-20; HDS242S V12 first): Decode > Log (`:DECode:LOG:STATe ON`) stores every frame the decoder reads
   into the data flash `0x170000`-`0x1FFFFF` (576 KB, up to 8 logs), until the area is full: Modbus RTU and UART as frames
   (time in microseconds, duration, baud, the bytes, flags for a bad CRC, a frame cut by the record's edge, framing and parity
