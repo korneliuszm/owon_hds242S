@@ -59,15 +59,15 @@ int main(void) {
     CHECK(gen_set_duty(25), "duty 25 while square");
     CHECK(gen_duty() == 25 && regs[0x8B] == 3, "the pulse's duty is kept, square unchanged");
 
-    CHECK(gen_set_freq(10e6) && regs[0x8B] == 3 && r48(0x80) == dds(10e6), "10 MHz: the square's limit");
-    CHECK(!gen_set_freq(10.001e6), "past 10 MHz refused");
+    CHECK(gen_set_freq(25e6) && regs[0x8B] == 3 && r48(0x80) == dds(25e6), "25 MHz: the limit");
+    CHECK(!gen_set_freq(25.001e6), "past 25 MHz refused");
 
     CHECK(gen_set_freq(100), "back to 100 Hz");
     CHECK(regs[0x8B] == 1 && r48(0x80) == 0x0E38E38E38E3ULL, "100 Hz: back on the square engine");
     CHECK(r48(0x85) == 625000 - 10, "100 Hz: half period, got %llu", r48(0x85));
 
     CHECK(gen_load(GEN_PULSE, false) && regs[0x8B] == 3, "pulse at 100 Hz: pulse engine");
-    CHECK(gen_freq_max(GEN_PULSE) == 10e6 && gen_freq_max(GEN_RAMP) == 1e6, "pulse 10 MHz, ramp 1 MHz");
+    CHECK(gen_freq_max(GEN_PULSE) == 25e6 && gen_freq_max(GEN_RAMP) == 25e6, "pulse and ramp 25 MHz");
     CHECK(gen_load(GEN_SINE, false) && regs[0x8B] == 0, "sine: table engine");
     CHECK(gen_set_freq(1e6) && regs[0x8B] == 0, "sine frequency change leaves the engine alone");
 

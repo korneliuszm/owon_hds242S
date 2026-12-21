@@ -447,6 +447,77 @@ class HDS25S:
         times = ("PER", "PWID", "NWID", "RTIM", "FTIM")
         return value * 1e-12 if item.upper().startswith(times) else value  # times reply in ps
 
+    def mbdiag(self, command: str) -> str:
+        """One Modbus diagnostics command, e.g. 'STAT 1', 'SUMM?' or 'DEV? 1' (V12)."""
+        line = f":DEC:MODB:DIAG:{command}"
+        if "?" in command:
+            return self.query(line)
+        self.write(line)
+        return self.query(":DEC:MODB:DIAG:STAT?")
+
+    def mbdiag_rows(self, table: str, device: int = 0):
+        """Iterate history or a register map, advancing by the actual (buffer-limited) page size."""
+        if table == "errors":
+            prefix, limit = "ERR? ", 32
+        elif table in ("holding", "input") and 1 <= device <= 247:
+            kind = "HOLD" if table == "holding" else "INPUT"
+            prefix, limit = f"MAP? {device},{kind},", 128
+        else:
+            raise ValueError("use errors, or holding/input with a device ID in 1..247")
+        offset = 0
+        while offset < limit:
+            page = self.mbdiag(f"{prefix}{offset},8")
+            if page == "NONE":
+                break
+            for row in page.split(";"):
+                yield row.split(",")
+                offset += 1
+
+    def uart_scan(self, deep: bool = False) -> int:
+        """Start a scan. Poll uart_scan_status until READY or ERROR."""
+        old = self.uart_scan_status()["id"]
+        self.write("DEC:UART:SCAN " + ("DEEP" if deep else "QUICK"))
+        status = self.uart_scan_status()
+        if status["id"] == old or not status["id"]:
+            raise BusyError("Auto UART unavailable")
+        return status["id"]
+
+    def uart_scan_status(self) -> dict:
+        state, session, count, reason = self.query("DEC:UART:SCAN:STAT?").split(",", 3)
+        return dict(state=state, id=int(session), count=int(count), reason=reason)
+
+    def uart_scan_results(self) -> list[dict]:
+        status = self.uart_scan_status()
+        if status["state"] != "READY":
+            raise HDS25SError(f"Auto UART: {status}")
+        results = []
+        for i in range(1, status["count"] + 1):
+            baud, measured, bits, parity, stop, pol, score, custom, ch = self.query(
+                f"DEC:UART:SCAN:RES? {i}").split(",")
+            fields = self.query(f"DEC:UART:SCAN:DET? {i}").split(",")
+            metrics = dict(zip(("valid", "full", "parity_errors", "stop_errors", "cut", "records",
+                                "limited", "uncertain"), map(int, fields[:8]), strict=True))
+            metrics.update(zip(("fs", "low", "high", "threshold"), map(float, fields[8:]), strict=True))
+            results.append(dict(id=status["id"], index=i, baud=int(baud), measured=int(measured),
+                                bits=int(bits), parity=parity, stop=int(stop), polarity=pol, score=int(score),
+                                custom=bool(int(custom)), channel=int(ch), metrics=metrics,
+                                preview=bytes.fromhex(self.query(f"DEC:UART:SCAN:DATA? {i}"))))
+        if self.uart_scan_status() != status:
+            raise HDS25SError("Auto UART result expired")
+        return results
+
+    def uart_scan_apply(self, session: int, index: int):
+        """Apply a one-based candidate from the specified session."""
+        status = self.uart_scan_status()
+        if status["id"] != session or not 1 <= index <= status["count"]:
+            raise HDS25SError("Expired scan or invalid candidate")
+        self.write(f"DEC:UART:SCAN:APPL {int(session)},{int(index)}")
+        if self.uart_scan_status()["state"] != "IDLE":
+            raise HDS25SError("Auto UART Apply failed")
+
+    def uart_scan_abort(self):
+        self.write("DEC:UART:SCAN:ABOR")
+
     def decode_items(self) -> list[tuple[int, int, int, int, str]]:
         """The scope screen's last serial decode (DEC:DATA?; a protocol must be on with DEC:PROT, and a decode run
         since the last setting change, about every 0.5 s): (start, end, value, flags, text) per item, samples

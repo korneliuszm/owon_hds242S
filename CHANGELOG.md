@@ -6,7 +6,19 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
 
 ## Unreleased
 
-- Generator: the sine goes up to 30 MHz (was 25; owner, 2026-12-21), the top of the unit's own flatness record (`cal.c`). `:DEBug:GEN:FREQuency` still reaches 50 MHz. Not yet measured on the HDS242S V12's output stage: the spurs above 25 MHz (DDS table at 3-4 points a cycle) were measured on the HDS25S only.
+- Generator: every shape goes up to 25 MHz (owner, 2026-12-21): square and pulse from 10 MHz, ramp and the library from
+  1 MHz. The sine stays at 25 MHz. At 25 MHz a period is 5 samples of the 125 MS/s DAC and the output stage's edges are
+  10-20 ns, so square, pulse, ramp and library shapes are far from their form at the top of the range.
+
+- HDS242S V12: Decode > Diagnostics for passive Modbus RTU sessions. Per-device errors, same-record
+  response timing, register changes, capture coverage and CSV export with `tools/host/mbdiag.py`.
+  Shares records with Decode Log and preserves its file format. Its pages are tables with ruled rows and columns in
+  the menus' fonts, colours and key cards; response times in milliseconds.
+
+- Auto UART in Decode. Quick and Deep scans compare rates, formats and polarities on a captured
+  record with HEX/ASCII preview, diagnostics and explicit Apply. Added `DEC:UART:SCAN`, Python
+  session methods and an offline reference tool. Decode's Protocol row: F1 opens Auto UART (UART, RS-232, RS-485, Modbus), F2 and F3 step the protocol back and forward. The existing baud-only Auto is unchanged. Its pages are ruled tables
+  in the menus' style, as Modbus diagnostics: all candidates in one list, Up/Down selects, F4 is Back until there are results.
 - Decode log (owner, 2026-12-20; HDS242S V12 first): Decode > Log (`:DECode:LOG:STATe ON`) stores every frame the decoder reads
   into the data flash `0x170000`-`0x1FFFFF` (576 KB, up to 8 logs), until the area is full: Modbus RTU and UART as frames
   (time in microseconds, duration, baud, the bytes, flags for a bad CRC, a frame cut by the record's edge, framing and parity

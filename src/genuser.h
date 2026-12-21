@@ -8,7 +8,7 @@
 #include <stdint.h>
 
 // OpenOSC's ZT703S table (2-1024 points): 8 DDS entries a point at 1024. Rate: every point at least 6 DAC clocks
-// (125 MHz), and 2 points repeat at 10 MHz, the square's limit (gen.h). docs/scpi.md "Arbitrary waveform".
+// (125 MHz), and 2 points repeat at 10 MHz. docs/scpi.md "Arbitrary waveform".
 #define GENUSER_POINTS_MIN 2U
 #define GENUSER_POINTS_MAX 1024U
 #define GENUSER_CODE_MAX 4095U

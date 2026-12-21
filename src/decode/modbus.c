@@ -8,6 +8,10 @@ uint16_t modbus_crc(uint16_t crc, uint8_t b) {
 }
 
 void modbus_frames(struct dec_result *r, uint32_t n, float spb, const struct uart_fmt *f, uint32_t baud, float spus) {
+    modbus_frames_meta(r,n,spb,f,baud,spus,0);
+}
+
+void modbus_frames_meta(struct dec_result *r, uint32_t n, float spb, const struct uart_fmt *f, uint32_t baud, float spus, uint8_t *detail) {
     float chr = spb * (float)(1 + f->bits + (f->parity != UART_PARITY_NONE) + f->stop);
     float t15 = baud > 19200 ? 750.0f * spus : 1.5f * chr, t35 = baud > 19200 ? 1750.0f * spus : 3.5f * chr;
     struct dec_item *it = r->item;
@@ -33,6 +37,11 @@ void modbus_frames(struct dec_result *r, uint32_t n, float spb, const struct uar
         }
         if (data_end < b) {  // the CRC: low byte first
             struct dec_item lo = it[data_end], hi = it[data_end + 1];
+            if (detail) {
+                unsigned extra = (lo.flags | hi.flags) & DEC_F_PARITY ? MB_CRC_PARITY : 0;
+                if ((float)(lo.start - it[data_end-1].end) > t15 || (float)(hi.start-lo.end) > t15) extra |= MB_CRC_GAP;
+                detail[out] = (uint8_t)extra;
+            }
             uint32_t got = lo.value | hi.value << 8;
             unsigned fl = DEC_F_STOP | ((lo.flags | hi.flags) & (DEC_F_FRAMING | DEC_F_PARITY)) |
                           (got != crc ? DEC_F_PARITY : 0U);

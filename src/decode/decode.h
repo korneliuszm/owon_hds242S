@@ -73,6 +73,12 @@ struct uart_fmt {
     uint8_t stop;  // 1 or 2
 };
 
+struct uart_trial_stats {
+    uint16_t full, valid, framing, parity, cut, edges;
+    uint8_t bytes[12];
+};
+void uart_trial(const struct dig *d, float spb, const struct uart_fmt *f, struct uart_trial_stats *stats);
+
 #define UART_MIN_SPB 4.0f  // samples per bit below which uart_decode() refuses (tests: 4 decodes cleanly)
 
 // Frames of an idle-high trace (invert before if the line idles low), spb samples per bit
@@ -109,6 +115,9 @@ int i2c_decode(const struct dig *sda, const struct dig *scl, struct dec_result *
 // the address (DEC_F_ADDR), the function (DEC_F_CMD), the data, and the CRC-16 as one item (DEC_F_STOP, value low
 // byte first as sent; DEC_F_PARITY: wrong). A frame needs the silence before it (the record's start counts); bytes
 // after less are dropped. One cut by the record's end has no CRC item. spus: samples per microsecond.
+// Per-item diagnostics for CRC bytes, before merging UART parity with CRC for DEC:DATA?.
+enum { MB_CRC_PARITY = 1, MB_CRC_GAP = 2 };
+void modbus_frames_meta(struct dec_result *r, uint32_t n, float spb, const struct uart_fmt *f, uint32_t baud, float spus, uint8_t *detail);
 void modbus_frames(struct dec_result *r, uint32_t n, float spb, const struct uart_fmt *f, uint32_t baud, float spus);
 uint16_t modbus_crc(uint16_t crc, uint8_t b);
 

@@ -101,8 +101,8 @@ Errors, as OpenOSC's: an unknown path or a name not offered `-224`, a number not
 | `SOUR:ARB:SRAT <S/s>`, `?` | OpenOSC's: the table's sample rate, a whole number 1-20,000,000 (`-222` otherwise); 1,024,000 at power-up |
 | `SOUR:ARB:POIN?` | OpenOSC's: the table's points, `0` while none |
 | `SOUR:ARB:SOUR?` | OpenOSC's: where the table came from, `NONE` or `REM` (OpenOSC's `FILE`, a table from its drive, isn't built) |
-| `SOUR:ARB:WAVE <name>\|USER`, `?` | Ours (OpenOSC has no library): the library shape `ARB` plays, `STAIRUP`, `STAIRDN`, `STAIRUD`, `EXPRISE`, `EXPFALL`, `LOG`, `SINC`, `GAUSS`, `LORENTZ`, `HSINE`, `AMPALT`, `ATTALT`, `BESSELJ`, `BESSELY` (stock's list; up to 1 MHz); kept in the settings (2026-12-04). `USER` plays the host's table again (`-221` while none); a library name leaves the table loaded |
-| `SOUR:FREQ <Hz>`, `?` | Up to 30 MHz for the sine (stock 10), 10 MHz square and pulse (stock 5), 1 MHz ramp; a shape change lowers it to the shape's limit. `MHz` is mega here (SCPI's `MHZ`). While `ARB` plays the host's table, as OpenOSC: it sets `SOUR:ARB:SRAT` to round(f x points) (`-222` past its range) and `?` replies rate / points; the shapes' own frequency stays |
+| `SOUR:ARB:WAVE <name>\|USER`, `?` | Ours (OpenOSC has no library): the library shape `ARB` plays, `STAIRUP`, `STAIRDN`, `STAIRUD`, `EXPRISE`, `EXPFALL`, `LOG`, `SINC`, `GAUSS`, `LORENTZ`, `HSINE`, `AMPALT`, `ATTALT`, `BESSELJ`, `BESSELY` (stock's list; up to 25 MHz); kept in the settings (2026-12-04). `USER` plays the host's table again (`-221` while none); a library name leaves the table loaded |
+| `SOUR:FREQ <Hz>`, `?` | Up to 25 MHz for every shape (stock: sine 10, square and pulse 5). `MHz` is mega here (SCPI's `MHZ`). While `ARB` plays the host's table, as OpenOSC: it sets `SOUR:ARB:SRAT` to round(f x points) (`-222` past its range) and `?` replies rate / points; the shapes' own frequency stays |
 | `SOUR:VOLT <Vpp>`, `?` | Amplitude at the load (`2`, `500mV`; `OUTP:LOAD`), from the unit's calibration record |
 | `SOUR:VOLT:OFFS <V>`, `?` | Ours: the offset, at the load |
 | `SOUR:PULS:DCYC <%>`, `?` | The pulse's high time, 1-99 % (OpenOSC's duty, on its square) |
@@ -121,7 +121,7 @@ OpenOSC's AWG (its `docs/AWG.md`, `src/scpi/arbitrary.cpp`), so Fyfar's OpenOSC 
 
 - *Limits (HDS25S).* 2-1024 points (OpenOSC's ZT703S; its ZT706S 20-255), codes 0-4095, 1 S/s to 20 MS/s. The DDS
   table has 8192 entries, so 1024 points hold 8 each; at 20 MS/s a point lasts 6.25 of the DAC's 125 MHz clocks and two
-  points repeat at 10 MHz, the square's limit. The panel's model for the HDS25S should carry `minPts 2, maxPts 1024,
+  points repeat at 10 MHz. The panel's model for the HDS25S should carry `minPts 2, maxPts 1024,
   maxRate 20e6`.
 - *Levels.* Code 0 is the low level (offset - amplitude/2), 4095 the high one: `SOUR:VOLT` and `SOUR:VOLT:OFFS` scale
   the table as they do the other shapes, at the load (`OUTP:LOAD`). The table isn't stretched to its own range.
@@ -269,6 +269,41 @@ that we have not built `-241`.
 | `DEC:CAN:SOUR CHAN1\|CHAN2\|DIFF`, `DEC:CAN:BITR <5000-1000000>\|AUTO`, `DEC:CAN:SAMP <10-90>`, `?` | Classical CAN (ISO 11898-1): a transceiver's RXD on one channel (default; it sets `DEC:UART:SOUR` too), or `DIFF` CANH on CH1 minus CANL on CH2, as RS-485's. Bit rate (default `AUTO`: found from the shortest pulses, then the nearest usual rate within 3 %; its own setting, not UART's baud) and sample point in % (default 75). Each frame after 7 recessive bits is read from its SOF, resynchronised on every edge, destuffed and its CRC-15 checked. `DEC:DATA?` text: `ID123` or `ID1ABCDEF0` (29 bits), `R` a remote frame, `FD123` a CAN FD frame, `!` a stuff error, a recessive res bit or a data phase under 4 samples a bit (the frame ends there); data `48`; `CK1A2B` the CRC (`?` it, or FD's stuff count, wrong; `-` not acknowledged; `!` a form error). The data column holds the ID or CRC in hex, flags bit 7 a 29-bit ID, bit 8 an FD frame, bit 9 its BRS, bits 12-15 the DLC. Kept over power-off: the source and bit rate (System > Decode > Input, Bit rate); not kept: the sample point. No `DEC:CAN:THR` |
 | `DEC:CAN:FD:BITR <5000-10000000>`, `DEC:CAN:FD:SAMP <10-90>`, `?` | CAN FD's data phase (frames with BRS, from BRS's sample point to the CRC delimiter's): rate (default 2000000) and sample point (default 75). As OpenOSC, a data rate below a set `DEC:CAN:BITR`, or a nominal rate above the data rate, is `-221`. FD frames are read whatever the setting: up to 64 bytes, the stuff count (Gray code and parity) and CRC-17 or CRC-21 checked. `BITR AUTO` finds Classical CAN's rate: on an FD bus the shortest pulses are data bits, so set the nominal rate. Not kept over power-off |
 
+### Auto UART scan
+
+FreeHDS extension. The ordinary `DEC:UART:BAUD AUTO` still detects only the rate.
+Use the UART source selected by `DEC:UART:SOUR`; with `DEC:PROT RS485` or `MODBUS` Apply keeps the protocol, sets `DEC:RS485:SOUR` to that channel and `DEC:RS485:POL` to the scanned polarity. The scan is asynchronous. Wait for READY
+before reading results. Finish with Apply or Abort to resume periodic decoding. Trial frames
+stay private to the scan. Reading another waveform can expire the session.
+
+| Command | Operation or comma-separated reply |
+|---|---|
+| `DEC:UART:SCAN QUICK` or `DEC:UART:SCAN DEEP` | Start. Busy returns -221. |
+| `DEC:UART:SCAN:STAT?` | State (IDLE, ACQUIRE, SCAN, READY, ERROR), session ID, count, reason (may be empty). |
+| `DEC:UART:SCAN:RES? n` | Baud, measured baud, bits, parity, stop, polarity, match, custom flag, channel number. |
+| `DEC:UART:SCAN:DET? n` | Valid, full, parity errors, stop errors, possible cut frames, records, timing limited, voltage uncertain, sample rate in Hz, low, high and threshold in V. Counts and levels refer to the first record. |
+| `DEC:UART:SCAN:DATA? n` | Hex pairs without spaces, up to 12 complete bytes. |
+| `DEC:UART:SCAN:APPL id,n` | Apply a one-based candidate from that session. Stale or unavailable returns -221, out of range parameters return -222. |
+| `DEC:UART:SCAN:ABOR` | Discard the session. |
+
+Quick tests 8N1, 8E1, 8O1, 7E1 and 8N2 at common rates. Deep tests 5–8 bits, none/odd/even
+and one/two stops. Both require at least three valid frames, 75% valid, 55% edge coverage,
+a timing fit of 0.65 and a first-record score of at least 75. For each gap up to 12 bits the
+timing cost is three times the absolute fractional bit error, or one for a missing or rejected
+multiple (error above 0.24 bit). Fit is one minus mean cost. The single-record score is
+`round(100 × (30 × fit + 35 × valid/full + 20 × coverage + 10 × min(valid/24, 1)) / 95)`.
+Coverage is the fraction of edges covered by complete frames, capped at one. With additional
+records, 95% of the score comes from the first record and 5% from the fraction of extra records
+with at least three frames and no errors. Ties keep search order, with parity-bearing formats
+ahead of shorter no-parity alternatives below eight data bits. Binary data scores like text.
+
+The Python client provides `uart_scan(deep=False)`, `uart_scan_status()`, `uart_scan_results()`,
+`uart_scan_apply(session, index)` and `uart_scan_abort()`. For a separate offline reference,
+run `python tools/host/autouart.py record.npz --capture 1` and replay with
+`python tools/host/autouart.py record.npz --deep`. The archive contains raw bytes, preamble,
+channel, probe, scale, offset and coupling. The reference samples bit centres. Firmware uses
+the decoder's middle-third vote, so noisy records can differ.
+
 ## Decode log
 
 Ours. Stores what the decoder reads in the data flash (`0x170000`-`0x1FFFFF`, 144 sectors of 4 KB, up to 8 logs in a ring;
@@ -346,7 +381,7 @@ them.
 | `:DEBug:STATus?` | The status block (`main.c` `struct status`) as an IEEE block, `#3160` + 160 bytes |
 | `:DEBug:LOG?` | The waiting log lines, then `LOG END <bytes> <dropped lines>`: the same ring as `LOG?` on USART0 ([development.md](development.md#debug-log)) |
 | `DISP:DATA? PNG` | The composed screen (MCU layer plus the FPGA's grid and traces) read back through FPGA `A0`-`A5` and returned as a **PNG file**, raw: no block header, no newline, it ends at its IEND chunk. 320x240, 4-bit indexed, 16 colours (black, white, the UI palette `C0`-`CC` and `CD`), made on the fly by `png_enc.c`; 2-10 KB for real screens, 40.4 KB at the very worst. The read-back takes about 0.3-0.9 s (the settle time is 100 ms; not timed on the scope); the screen isn't redrawn and no command is taken meanwhile. `-200` while a save holds the record buffer. Was `:DEBug:SCReen?` until the OpenOSC switch (2026-11-30); bare `DISP:DATA?` is the BMP (system table) |
-| `:DEBug:GEN:FREQuency <Hz>`, `?` | The sine above the normal 30 MHz limit, up to 50 MHz, for finding where the DDS and the scope's input stop following it: needs the sine loaded, is not in the menus or the settings record, ends with any frequency or shape change and at power-up; `?` replies the override in Hz, 0 when none |
+| `:DEBug:GEN:FREQuency <Hz>`, `?` | The sine above the normal 25 MHz limit, up to 50 MHz, for finding where the DDS and the scope's input stop following it: needs the sine loaded, is not in the menus or the settings record, ends with any frequency or shape change and at power-up; `?` replies the override in Hz, 0 when none |
 | `:DEBug:ILV <range>,<db3>,<d5a>`, `:DEBug:ILV? <range>` | The interleave trims of the 250 MS/s mode for CH1 range 0-9 (10 mV-10 V/div), applied at once and kept with the settings ([internals.md](internals.md#interleave-correction)): counts added to `B3` (the second ADC half's offset), steps added to `5A` (its gain trim, about 0.14 % a step). `-224` outside the limits (`ilv.h`) |
 | `:DEBug:ILV:D0 <n>`, `?` | Steps added to the ADC clock phase `D0` (+-8; the unit's own is the record's +0x12) |
 | `:DEBug:ILV:CLEar` | All trims to zero, Self calibration's zero trims included: stock's registers and an untouched record |
@@ -466,3 +501,34 @@ Checked on the scope on battery: `*IDN?`, `:SYSTem:LOADer:SLOTs?`, scope queries
 the deep record, and (at 115200 baud, as RGB565) five `DISP:DATA? PNG` in a row (18.0-18.1 s each, no loss) with the fixed bridge image (the
 scope-off check needs the line low for 1 ms: `docs/bridge-ota.md`). How the link is built (rings,
 RAM, pacing): [internals.md](internals.md#scpi-over-usart0).
+
+## Modbus diagnostics (HDS242S V12)
+
+FreeHDS extension `:DECode:MODBus:DIAGnostic:`, abbreviated `DEC:MODB:DIAG:`. Use the same commands
+over USB and USART/BLE. Select `DEC:PROT MODBUS` first. Diagnostics shares the normal decoder's records.
+No new capture is made by a query. Times are active session time unless marked as durations.
+
+| Suffix | Function or response, fields in wire order |
+|---|---|
+| `STAT 1`, `STAT 0`, `STAT?` | Start/resume, stop retaining results, or query OFF/RUN/WAIT/HOLD/CONFIG/STOPPED |
+| `HOLD 0\|1`, `HOLD?` | Resume or freeze statistics, query 0/1 |
+| `SHOW 0\|1`, `SHOW?` | Close/open Diagnostics on the scope as from the menu, query 0/1 |
+| `RES`, `BASE` | Reset and start, or snapshot current readings for comparison |
+| `SUMM?` | frames,valid,crc,uart,exceptions,cut,devices,pairs,coverage_percent (NA before first usable observation) |
+| `CAP?` | active_us,observed_us,unobserved_us,captures,gaps,longest_gap_us,discarded_bytes,overflow,device_skips,map_skips,crc_checks,internal_gaps,short,length |
+| `LIST?` | Comma-separated confirmed device IDs, or NONE |
+| `DEV? id` | id,frames,valid,crc,checked,exceptions,requests,replies,uncertain,first_ms,last_ms, then counts by decimal FC 1,2,3,4,5,6,15,16,17,23,other and hex exception 01,02,03,04,05,06,08,0A,0B,other |
+| `TIM? id` | pairs,min_us,avg_us,max_us,last_us, then six disjoint bins with upper limits 5,10,20,50,100 ms (exclusive) and the remaining values. No pairs gives NA for times |
+| `ERR? first,count` | Newest first, ms,flags,length,received_crc,calculated_crc,offset,quantity,b0,...,b7. Byte preview zero-padded. CRC unavailable for cut/short/overflow, quantity 0 if no request range |
+| `MAP? id,HOLD\|INPUT,first,count` | id,input,offset,value,previous,min,max,reads,changes,last_read_us,source,write,baseline,write_source. Input 0 holding, 1 input. NA for absent reads/baseline. Ignore write when write_source is - |
+| `ID`, `FC` | Display filters 0 (all) or 1–247 and 1–127 respectively, decimal |
+| `TYPE`, `FORM`, `ADDR`, `CHANG` | Display settings 0/1 holding/input, 0/1/2 unsigned/signed/hex, 0/1 offset/reference, 0/1 all/changed. Each filter or setting accepts an integer or a query |
+
+Page start is a zero-based row index after selecting the device and register type. Request 1–8 rows.
+Replies use decimal numbers, commas between fields and semicolons between rows, or NONE. Advance by
+the number actually received. Pages may be short to fit the shared 512-byte buffer. HOLD before paging
+for a stable snapshot. Display filters do not affect exported data.
+
+Error flags are additive. 1 CRC mismatch, 2 cut, 4 framing, 8 parity, 16 internal gap, 32 short, 64
+length/address, 128 exception, 256 unknown function, 512 overflow. CRC and UART flags can coexist.
+A short frame can also carry the decoder's synthetic framing marker. CRC failures do not confirm IDs.

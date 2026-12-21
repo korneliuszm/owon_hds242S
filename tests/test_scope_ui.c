@@ -7,6 +7,7 @@
 #include "autoset.h"
 #include "battery.h"
 #include "decode_scpi.h"
+#include "autouart_app.h"
 #include "deepread.h"
 #include "gen.h"
 #include "gen_ui.h"
@@ -24,6 +25,7 @@
 #include "settings.h"
 #include "sysmenu.h"
 #include "uart_scpi.h"
+#include "ui/menu_scope.h"
 #include "ui/scope_screen.h"
 #include "ui_time.h"
 #include "usb.h"
@@ -98,14 +100,6 @@ static uint32_t stat_baud;  // the last decode's rate, for the tag
 enum decode_proto decode_proto(void) { return proto; }
 void decode_set_proto(enum decode_proto p) { proto = p; }
 int decode_capture(void) { return 0; }
-#ifdef BOARD_HDS242S_V12
-#include "fft_app.h"
-#include "ui/menu_scope.h"
-// fft_app.c stubbed: its fields, and the arrows it takes
-static int fft_val[FFT_FIELDS], fft_arrows;
-int fft_app_get(enum fft_field f) { return fft_val[f]; }
-void fft_app_set(enum fft_field f, int v) { fft_val[f] = v; }
-void fft_app_poll(uint32_t now) { (void)now; }
 static bool log_on;
 bool dlog_app_on(void) { return log_on; }
 bool dlog_app_set(bool on, uint32_t now) {
@@ -117,6 +111,21 @@ void dlog_app_text(char *out, size_t cap) {
     (void)cap;
     strcpy(out, log_on ? "REC 7" : "");
 }
+#ifdef BOARD_HDS242S_V12
+#include "fft_app.h"
+#include "mbdiag.h"
+struct mb_stats mb;
+bool mb_visible;
+bool mb_active(void) { return mb.state == MB_RUN; }
+void mb_open(void) { mb_visible = true; }
+void mb_draw(void) {}
+void mb_key(int key) { if (key == KEY_BACK) mb_visible = false; }
+#include "ui/menu_scope.h"
+// fft_app.c stubbed: its fields, and the arrows it takes
+static int fft_val[FFT_FIELDS], fft_arrows;
+int fft_app_get(enum fft_field f) { return fft_val[f]; }
+void fft_app_set(enum fft_field f, int v) { fft_val[f] = v; }
+void fft_app_poll(uint32_t now) { (void)now; }
 bool fft_app_key(int key, unsigned rep) {
     (void)rep;
     if (key != KEY_LEFT && key != KEY_RIGHT && key != KEY_UP && key != KEY_DOWN) return false;
@@ -378,6 +387,92 @@ static void test_cards_boxes(void) {
     CHECK(!drawn.cards, "none after it");
 }
 
+static struct au_session scan;
+static unsigned scans, applied;
+bool au_active(void) { return scan.state == AU_READY; }
+const struct au_session *au_status(void) { return &scan; }
+unsigned au_source(void) { return 1; }
+void au_cancel(void) { scan.state = AU_IDLE; }
+void au_poll(uint32_t now) { (void)now; }
+bool au_start(bool deep) {
+    scan = (struct au_session){.state = AU_READY, .id = ++scans, .ch = 1, .deep = deep, .result = {.count = 3}};
+    return true;
+}
+bool au_apply(unsigned id, unsigned i) {
+    if (id != scan.id) return false;
+    applied = i;
+    au_cancel();
+    return true;
+}
+
+static void test_auto_uart(void) {
+    scope_ui_set_setting(UI_DEC_PROTO, 1);  // UART: Auto UART is only on offer there
+    for (int pass = 0; pass < 2; pass++) {
+        key(KEY_F4);
+        key(KEY_F3);
+        key(KEY_UP);  // last row of Decode
+#ifdef BOARD_HDS242S_V12
+        key(KEY_UP);  // V12: Diagnostics follows Auto UART
+#endif
+        key(KEY_F1);
+        key(pass ? KEY_F2 : KEY_F1);
+        CHECK(au_active() && scan.deep == (bool)pass, "scan from Decode");
+        key(KEY_F2);
+        key(KEY_F4);
+        CHECK(scans == (unsigned)pass + 1, "Next and Details reuse the record");
+        key(pass ? KEY_F1 : KEY_BACK);
+        CHECK(!au_active() && applied == (pass ? 2U : 0U), "Back or Apply second candidate");
+    }
+}
+
+// On Decode's Protocol row F1 is Auto UART (UART, RS-232), F2 the previous protocol and F3 the next
+static void test_auto_uart_f1(void) {
+    scope_ui_set_setting(UI_DEC_PROTO, 1);
+    key(KEY_F4);
+    key(KEY_F3);  // Decode, its Protocol row selected
+    unsigned before = scans;
+    key(KEY_F3);
+    CHECK(scope_ui_setting(UI_DEC_PROTO) == 2 && scans == before, "F3 steps the protocol on");
+    scope_ui_set_setting(UI_DEC_PROTO, 1);
+    key(KEY_F2);
+    CHECK(scope_ui_setting(UI_DEC_PROTO) == 0, "F2 steps it back");
+    scope_ui_set_setting(UI_DEC_PROTO, 1);
+    key(KEY_F1);  // the Auto UART screen
+    key(KEY_F1);  // its Quick Scan
+    CHECK(au_active(), "F1 opens Auto UART");
+    key(KEY_BACK);
+    key(KEY_BACK);
+    key(KEY_F4);
+    key(KEY_F3);
+    key(KEY_F1);
+    before = scans;
+    key(KEY_F4);  // Back while there are no results
+    key(KEY_F1);
+    CHECK(scans == before, "F4 leaves Auto UART");
+    key(KEY_BACK);
+    key(KEY_BACK);
+    key(KEY_F4);
+    key(KEY_F3);
+    key(KEY_F1);
+    key(KEY_F1);
+    key(KEY_UP);  // of three candidates: the last
+    key(KEY_F1);
+    CHECK(applied == 3, "Up selects a candidate");
+    scope_ui_set_setting(UI_DEC_PROTO, 2);  // I2C: no Auto UART, F1 is blank
+    key(KEY_F4);
+    key(KEY_F3);
+    key(KEY_F1);
+    CHECK(!au_active() && scope_ui_setting(UI_DEC_PROTO) == 2, "F1 does nothing elsewhere");
+    key(KEY_F3);
+    CHECK(scope_ui_setting(UI_DEC_PROTO) == 3, "F3 steps the protocol on elsewhere");
+    key(KEY_F2);
+    key(KEY_F2);
+    CHECK(scope_ui_setting(UI_DEC_PROTO) == 1, "F2 steps back there too");
+    key(KEY_BACK);
+    key(KEY_BACK);
+    scope_ui_set_setting(UI_DEC_PROTO, 0);
+}
+
 int main(void) {
     scope_init();
     scope_ui_init("test");
@@ -386,8 +481,22 @@ int main(void) {
     test_tag();
     test_cards_timer();
     test_cards_boxes();
+    test_auto_uart();
+    test_auto_uart_f1();
 #ifdef BOARD_HDS242S_V12
     test_fft_view();
+    proto = DECODE_UART;
+    CHECK(!scope_ui_setting_enabled(UI_DEC_DIAG), "diagnostics requires Modbus");
+    proto = DECODE_MODBUS;
+    CHECK(scope_ui_setting_enabled(UI_DEC_DIAG), "diagnostics available on Modbus");
+    key(KEY_SYSTEM);
+    for (unsigned i = 0; i < 6; i++) key(KEY_DOWN);
+    key(KEY_RIGHT);
+    key(KEY_UP);  // wrap from Protocol to Diagnostics
+    key(KEY_F1);
+    CHECK(mb_visible, "Decode > Diagnostics opens its own view");
+    key(KEY_BACK);
+    CHECK(!mb_visible && !scope_ui_state(), "Back leaves Diagnostics and the menu");
 #endif
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;

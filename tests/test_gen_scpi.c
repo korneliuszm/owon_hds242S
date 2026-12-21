@@ -81,7 +81,7 @@ bool gen_set_duty(int pct) {
 }
 int gen_duty(void) { return duty; }
 bool gen_set_freq(double hz) {
-    if (hz <= 0 || hz > 30e6) return false;
+    if (hz <= 0 || hz > 25e6) return false;
     freq = hz;
     return true;
 }
@@ -297,7 +297,7 @@ int main(void) {
     CHECK(expect("SOUR:FREQ?", "2.500000e+03\n"));
     CHECK(err_of("SOUR:FREQ 2kHz") == 0 && freq == 2000);
     CHECK(err_of("SOUR:FREQ 2MHz") == 0 && freq == 2e6);  // SCPI: MHZ is mega, not milli
-    CHECK(err_of("SOUR:FREQ 31000000") == -222);
+    CHECK(err_of("SOUR:FREQ 26000000") == -222);
     CHECK(err_of("SOUR:FREQ x") == SCPI_ERR_DATA_TYPE);
     CHECK(err_of("SOUR:VOLT 2") == 0 && amp_mv == 2000);
     CHECK(err_of("SOUR:VOLT 500mV") == 0 && amp_mv == 500);

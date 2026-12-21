@@ -212,7 +212,8 @@ static void write_output(bool want) {
 }
 
 double gen_freq_max(enum gen_shape s) {
-    return s == GEN_SINE ? GEN_FREQ_MAX_HZ : s == GEN_RAMP || s == GEN_ARB ? 1e6 : 10e6;  // square above 10 kHz: pulse table
+    (void)s;  // one limit for every shape (gen.h)
+    return GEN_FREQ_MAX_HZ;
 }
 
 double gen_freq_clamp(double hz) { return hz > gen_freq_max(shape) ? gen_freq_max(shape) : hz; }

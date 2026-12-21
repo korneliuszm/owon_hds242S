@@ -8,6 +8,11 @@
 #include "deepread.h"
 #include "dlog.h"
 #include "log.h"
+#ifdef BOARD_HDS242S_V12
+#include "mbdiag.h"
+#else
+#define mb_active() false
+#endif
 #include "scpi.h"
 
 #define IDLE_MARGIN_US 4000U  // no flash work this close to the record's expected end: a program takes up to a few ms
@@ -43,13 +48,19 @@ static unsigned frame_bytes(const struct dec_item *it, unsigned a, unsigned b, b
 }
 
 static void tap(const struct decode_tap *c) {
-    if (!dlog_running() || !c->running || !(c->rate_hz > 0)) return;
+    if (!c->running || !(c->rate_hz > 0)) return;
+    bool logging = dlog_running();
+    bool diag = false;
+#ifdef BOARD_HDS242S_V12
+    diag = mb_begin(c);
+#endif
+    if (!logging && !diag) return;
     float rate = (float)c->rate_hz, us_per = 1e6f / rate;
-    uint64_t t_end = dlog_time(c->ready_us);
+    uint64_t t_end = logging ? dlog_time(c->ready_us) : 0;
     uint64_t len = (uint64_t)((float)c->samples * us_per);
     uint64_t t0 = t_end > len ? t_end - len : 0U;
     expect_us = (uint32_t)len;
-    dlog_count_capture();
+    if (logging) dlog_count_capture();
 
     bool byte_stream = c->proto == DECODE_MODBUS || c->proto == DECODE_UART || c->proto == DECODE_RS232 || c->proto == DECODE_RS485;
     unsigned framed = 0;
@@ -69,7 +80,24 @@ static void tap(const struct decode_tap *c) {
             else if (modbus && !closed) fl |= DLOG_F_SHORT;
             framed += n;
             uint32_t dur = (uint32_t)((float)(last->end - c->item[a].start + 1U) * us_per);
-            dlog_frame(t0 + (uint64_t)((float)c->item[a].start * us_per), fl, dur, c->baud, d, n);
+#ifdef BOARD_HDS242S_V12
+            if (diag) {
+                // Keep DLOG's legacy CRC flag intact. Diagnostics checks the CRC independently.
+                unsigned flags = 0;
+                if (fl & DLOG_F_SHORT) flags |= MB_SHORT;
+                if (fl & DLOG_F_CUT) flags |= MB_CUT;
+                if (fl & DLOG_F_PARITY) flags |= MB_PAR;
+                if (fl & DLOG_F_FRAMING) flags |= MB_FRAME;
+                if (fl & DLOG_F_GAP15) flags |= MB_GAP;
+                if (closed && c->crc_detail) {
+                    unsigned extra = c->crc_detail[b - 1];
+                    if (extra & MB_CRC_PARITY) flags |= MB_PAR;
+                    if (extra & MB_CRC_GAP) flags |= MB_GAP;
+                }
+                mb_accept(d, n, flags, c->item[a].start, last->end);
+            }
+#endif
+            if (logging) dlog_frame(t0 + (uint64_t)((float)c->item[a].start * us_per), fl, dur, c->baud, d, n);
             a = b;
         }
     } else {
@@ -83,6 +111,10 @@ static void tap(const struct decode_tap *c) {
     // The FPGA recorded nothing from the last capture's end to this record's start (and it read these bytes of frames that
     // began before the record, which no frame holds)
     unsigned lost = c->raw > framed ? c->raw - framed : 0U;
+#ifdef BOARD_HDS242S_V12
+    if (diag) mb_end(lost);
+#endif
+    if (!logging) return;
     if (have_prev) dlog_dead(prev_end, t0 > prev_end ? (uint32_t)(t0 - prev_end) : 0U, lost);
     have_prev = true;
     prev_end = t_end;
@@ -103,7 +135,7 @@ bool dlog_app_on(void) { return dlog_running(); }
 bool dlog_app_set(bool on, uint32_t now_ms) {
     if (!on) {
         dlog_stop();
-        deep_set_fresh(false);
+        deep_set_fresh(mb_active());
         return true;
     }
     enum decode_proto p = decode_proto();

@@ -195,7 +195,7 @@ leaves, closing the menu at the top. The Settings and Analyze pages' F1-F3 jump 
 so). Editing a number: Left/Right pick the digit (it starts one below the value's leading digit: 480 mV in 10 mV
 steps), Up/Down change it (clamped), F2 changes the sign, F1 applies, Back/F4 restores the old value. The generator's Frequency editor (here and on the generator screen) starts on the **1-2-...-9 grid**: Up/Down step 1, 2 ... 9 x 10^n Hz
 (900 Hz, 1 kHz, 2 kHz ... 9 kHz, 10 kHz ...; a step back returns to the same value, a value off the grid goes to its neighbour in the
-direction pressed, and the shape's limit stops it: sine 30 MHz, square and pulse 10 MHz, ramp 1 MHz); Left multiplies by ten and Right divides by ten (a decade, within the same limits), and F2 (`Digits`) switches to
+direction pressed, and the shape's limit stops it: 25 MHz for every shape); Left multiplies by ten and Right divides by ten (a decade, within the same limits), and F2 (`Digits`) switches to
 the digit editor for an exact value (the cards say which). Changes apply as
 they are made, through the same setters SCPI uses, and a change over SCPI redraws any open menu. Play/Pause, Auto,
 CH1/2, HOR and Trig keep their direct meaning with a menu open; Measure and System switch to their menu.
@@ -207,7 +207,7 @@ CH1/2, HOR and Trig keep their direct meaning with a menu open; Measure and Syst
 | Trigger | Source (with CH2 on), Edge, Level (whole counts, within +-4 div: 0.4 mV at 10 mV/div, shown to 3 digits; the editor's Up/Down move it at least one count, 40 mV at 1 V/div, so every press applies), Trigger 50 % (as the F3 hold; closes the menu), Sweep, Coupling (DC or AC), Force trigger (also in Analyze: one frame now without a trigger, so a waiting Single capture completes and Normal shows what is at the input; only while running), Save on Single (a [screenshot](#screenshots) of each Single capture that finishes by itself, below) | - |
 | Acquire | Mode (Sample, Peak: the FPGA keeps each interval's extremes, so a 10 us pulse shows at 50 ms/div; the record then holds them too, which shifts its mean); the record is always 8K | |
 | Measure | Source (with CH2 on: CH1, CH2 or Both, a CH1 and a CH2 panel side by side with the first 4 items ticked, measured on the screen, CH1's alone while CH2 is off), Frequency, Period, Peak-peak, Amplitude (`Amp`: top minus base, the FPGA's or the record's with Span Record), Maximum, Minimum, Mean, RMS, Rise time, Fall time, Counter (`Ctr`: the gate counter at 5 digits, e.g. `1.0000kHz` (more would show the scope's own clock error); `----` below about 4 Hz or without a signal), Duty (positive width over the period, in %), Span (Screen; Record: stopped, max, min, pk-pk, amplitude, mean and RMS come from the whole 8000-sample record, read once a stop, and the panel title says `CH1 Record`; running, the screen as always) | |
-| Generator (Settings > Generator; the screen is Mode held) | Output, Shape, Wave (Arb's library shape, or User: a waveform loaded over USB), Frequency (sine 1 Hz-30 MHz; square and pulse to 10 MHz, ramp and Arb to 1 MHz), Amplitude (10 mV-5 Vpp), Offset (+-2.5 V; amplitude and offset stay at 1 Vpp, 0 V with a fallback record), Load (High-Z or 50 Ω: amplitude and offset are set and shown at the load; Gen Out is a 50 Ω source, so at 50 Ω the open-circuit output is twice the figures and the limits halve, 2.5 Vpp and +-1.25 V; changing the load keeps the figures, as stock, `OUTP:LOAD`) | |
+| Generator (Settings > Generator; the screen is Mode held) | Output, Shape, Wave (Arb's library shape, or User: a waveform loaded over USB), Frequency (1 Hz-25 MHz for every shape), Amplitude (10 mV-5 Vpp), Offset (+-2.5 V; amplitude and offset stay at 1 Vpp, 0 V with a fallback record), Load (High-Z or 50 Ω: amplitude and offset are set and shown at the load; Gen Out is a 50 Ω source, so at 50 Ω the open-circuit output is twice the figures and the limits halve, 2.5 Vpp and +-1.25 V; changing the load keeps the figures, as stock, `OUTP:LOAD`) | |
 | Display | Grid (On/Off: the frame and the grid dots together, as the FPGA draws them in one colour), Readouts (measurement strip), Cursors (also in Analyze) | |
 | Reference | Source (CH1, or CH2 while on), Slot (R1-R4), Save, Clear, R1-R4 (Off, Fixed, Follow; muted while empty): [below](#reference-waveforms) | |
 | System | Brightness (1-10; `SYST:SET "display.brightness"` in percent, 10-100), Colors (Standard or High contrast: black background, white text, saturated accents, on every screen at once; the traces and grid keep their colours, which the FPGA draws; `SYST:SET "scope.appearance.scheme","current"\|"high_contrast"`), Dim after, Auto off, Wake on (what restarts those two timers besides a key: Keys only, Meter, Scope or Both; Meter: a reading that moves a tenth of its range, an autorange step, or OL turning into a value (leads put on a part; the only change continuity and diode count), not in mV or hold; Scope: a triggered capture while running; only the screen on show counts, as OpenOSC #169), Key beep (50 ms a key press, off by default), Restore defaults (asks first: F1 Restore, any other key cancels), Self calibration (it runs DC coupled without the BW limit and puts both back), Trim results, Reset trims (asks first), About | |
@@ -276,7 +276,7 @@ Symmetry (ramp) or Wave (Arb), Load, Output; card keys. Changes apply as they ar
 Shape **Arb** plays a library shape, chosen on the Wave row (Left/Right): StairUp, StairDn, StairUD (eight or five steps),
 ExpRise, ExpFall, Log, Sinc, Gauss, Lorentz, HSine (half-wave rectified sine), AmpALT and AttALT (ten cycles under a rising or
 falling envelope), BesselJ and BesselY (J0 and Y0 over about 30 radians). They are stock's list (its `ARB_X2` left out),
-computed by the scope (our formulas, not stock's tables), up to 1 MHz as the ramp. Each fills the amplitude from its lowest
+computed by the scope (our formulas, not stock's tables), up to 25 MHz as every shape. Each fills the amplitude from its lowest
 to its highest point, so Offset sets the middle of those two, not the shape's zero (`SOUR:FUNC ARB`, `SOUR:ARB:WAVE`). Changing the shape leaves the output as it is, here, in Settings > Generator and with `SOUR:FUNC` (stock's `:FUNCtion` and its menu switched it on).
 
 Arb also plays a **waveform of your own**, drawn or loaded in the Arbitrary workspace of Fyfar's OpenOSC Panel or sent
@@ -394,6 +394,95 @@ tag shows `REC n` and the frame count. Meant for a few minutes of Modbus RTU in 
 records are not continuous (about half the time at 5 ms/div), so the log marks each gap; frames cut at a record's edge carry a
 flag. Fetch it as the file `DLOGnnn.BIN` on the USB drive (the list refreshes when a log starts or ends, like the meter logs) and convert it with `tools/host/declog.py csv DLOG001.BIN`, or fetch it over SCPI ([scpi.md](scpi.md#decode-log)); 576 KB hold about 10 minutes of 8-byte frames every 20 ms.
 The log stops when the area is full. Settings (protocol, channel, timebase) are best fixed before it starts.
+
+### Auto UART
+
+Connect one probe and select UART, RS-232, RS-485 or Modbus and its Source in System > Decode (RS-485 and Modbus read that one channel as a receiver's output; Apply keeps the protocol and sets Input to Receiver). On the Protocol row F1 opens **Auto UART** for these protocols, F2 and F3 step the protocol back and forward. Open **Auto UART** and
+check the channel in the header. F1 starts Quick Scan on one record. F2 starts Deep Scan,
+which tries more formats and nonstandard rates. Both check normal and inverted polarity.
+A running Deep Scan can check the shortlist on two more records. Stop first for a one-off
+capture. In Stop, every scan uses the held waveform. The scan does not change the timebase,
+trigger, generator or meter. An active Decode Log or a busy capture buffer prevents starting.
+
+Aim for at least 16 samples per bit, preferably 32 (1.8432 or 3.6864 MSa/s at 115200 baud).
+Shorten the timebase for more samples per bit. Lengthen it if too few complete frames fit.
+Adjust the input range for clipping or a small swing. The low and high readings marked with
+a tilde are approximate, for example on AC coupling. They do not identify an electrical standard.
+
+- **F1 Apply** sets UART, channel, numeric baud, data bits, parity, stop and polarity together.
+  The decoder keeps automatic level detection. A numeric baud outside the menu list shows as Custom.
+  Step forward to Auto to return to rate-only detection.
+- The results are a table of up to five candidates, best first. **F2 Next** or Up/Down selects one. The preview shows its first
+  twelve full bytes as hex and ASCII, with dots for nonprinting bytes.
+- **F3 Again** starts over, taking a new record in Run.
+- **F4 Details** switches between the list and the measured rate, bit time, samples per bit, idle, threshold,
+  stop and parity errors, and possible cut frames at the ends (Cut). Back cancels without applying,
+  as F4 does before there are results.
+
+Match measures quality on a 0–100 scale. Close match means the two highest scores are
+within two points. For example, an eighth data bit may look like parity, or an idle interval
+may look like a second stop bit. Compare candidates before applying. Custom baud marks a measured
+rate outside the presets. The signed percentage is 100 × (measured − setting) / setting.
+"Timing from the first 512 gaps only" means only the first 512 complete gaps informed timing. Frame counts
+still cover the decoded record. A changed source, setup or record expires the result.
+
+### Modbus diagnostics (HDS242S V12)
+
+Select **System > Decode > Modbus**, configure the input and serial format, run the scope, then open
+**Diagnostics**. The first visit starts a passive session. For an 8E1 device set `DEC:UART:PAR EVEN`.
+With AUTO baud, check the displayed rate against the device. A fixed rate is preferable for sparse traffic.
+The analyzer listens on the existing differential or receiver input. It never sends Modbus requests.
+
+The screens are tables in the menus' style: the session's state and time on top, the keys' cards at the bottom,
+errors in red, exceptions in orange. **F4** is Back wherever its card says so. A page with too much text for the
+scope's frame store is drawn with a smaller font, dotted lines between columns and fewer columns.
+
+* **Overview** shows observed frames, valid frames (including exceptions), CRC errors, the captured share of the
+  time, exceptions, matched request/response pairs, UART errors and cut frames. The table lists confirmed
+  addresses, observed frame count, suspected CRC errors, exceptions and average response in milliseconds.
+  Up/Down selects a row, Left/Right moves a page. An address in a corrupt frame is tentative. It can add
+  to a known address's error count but cannot create a device.
+* **F1 Details** shows counts and timing for that address. Right shows function and exception totals.
+  F1 opens the last 16 frames, F2 errors, F3 the register map and F4 the timing histogram.
+  Times run from the final request bit to the first response bit. The analyzer pairs only consecutive,
+  unambiguous frames in the same capture. It skips FC05/06 echoes, broadcasts and ambiguous bit reads.
+  An unmatched frame is not evidence of a timeout.
+* **F2 Errors** shows the last 32 events, newest first: function in decimal, data bytes in hex. F1 shows flags,
+  up to eight bytes, CRC values when available and exception details. F2 opens filters. F3 freezes the
+  displayed list while counters keep running. F4 clears the error list after confirmation.
+* **F3 Registers** shows up to 128 registers shared among devices. F4 switches Holding/Input, F2 cycles
+  unsigned, signed and hex. Reference mode adds 40001 (Holding) or 30001
+  (Input) when the reference fits its usual range (else @ and the offset). F1 shows the previous value, unsigned extrema, binary
+  bits and change counts. Only matched FC03/04/23 replies supply readings (Read). FC16/23 write requests
+  (Write) and acknowledgements (Ack) stay separate. FC06 is ambiguous (?). A write does not prove a readback.
+  Use **Options > Set baseline** before changing a setting on the equipment. **Changed** shows differences
+  from that snapshot and New entries, and values that differ are green. Without a baseline the first F3 in Registers takes one.
+* **F4 Options** lets you filter addresses and functions, choose map display, set a baseline, reset/start
+  a session, stop, inspect capture quality or return to the scope. Adjust with Left/Right or select with F1.
+  Filters affect display only. Function filtering matches history and the device list (unlisted functions
+  share an Other bucket). The register map is filtered by address, type and the baseline.
+* **Play** inside Diagnostics holds/resumes statistics. **Back** from Overview returns to the waveform
+  with the session still active. Scope STOP or leaving scope mode suspends collection. RUN/WAIT inhibit
+  auto-off. Changing protocol, input, polarity, configured baud or UART format ends collection in CONFIG.
+  Use Reset to start over. Stop preserves results in RAM until reset or power-off. A session writes no
+  flash by itself. Decode > Log can run independently to save the underlying captures.
+
+Captured estimates the share of active session time covered by usable, non-overlapping records. Blank time
+between reads, failed decodes and overflowing records reduce coverage. A dash means no estimate yet.
+Cut frames, overflows and capture gaps describe limits of observation. Do not infer bus utilization or device
+failure from these counts. DEV FULL (16 addresses) and MAP FULL retain earlier entries and count skipped
+observations. The decoder's existing 200-byte capture limit applies even to a single long RTU exchange.
+
+For a consistent USB or BLE export, hold the session first. Use a fresh output filename.
+
+```sh
+python tools/host/mbdiag.py hold
+python tools/host/mbdiag.py devices --out devices.csv
+python tools/host/mbdiag.py timing --out timing.csv
+python tools/host/mbdiag.py errors --out errors.csv
+python tools/host/mbdiag.py map --out registers.csv
+python tools/host/mbdiag.py resume
+```
 
 ## Meter
 

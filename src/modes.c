@@ -16,6 +16,7 @@
 #include "selfcal.h"
 #include "board.h"
 #include "decode_scpi.h"
+#include "autouart_app.h"
 #include "deepread.h"
 #include "gen.h"
 #include "gen_ui.h"
@@ -92,6 +93,7 @@ static bool scope_running(void) {
 static void leave(enum app_mode m) {
     switch (m) {
     case MODE_SCOPE:
+        au_cancel();
         autoset_cancel();  // its measurements would stop with this screen
         selfcal_cancel();
         scope_ui_single_save_clear();  // a save not yet started would show another screen

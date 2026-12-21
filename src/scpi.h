@@ -9,7 +9,7 @@
 
 #ifndef SCPI_MAX_TABLES
 #define SCPI_MAX_TABLES 12   // registered command tables (stock registers 122 nodes, a tree; ours are leaves)
-#endif  // the main image defines 16 (CMakeLists.txt): the loaders' scpi.c must stay as it is
+#endif  // the main image defines 16 (17 on V12) (CMakeLists.txt): the loaders' scpi.c must stay as it is
 #define SCPI_LINE_MAX 256    // longest command line, without its '\n'
 #define SCPI_MAX_SUFFIX 4    // numeric suffixes per header (":CH2:..." -> 2)
 #define SCPI_ERR_QUEUE 8

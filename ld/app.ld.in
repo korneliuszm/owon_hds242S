@@ -7,9 +7,15 @@
    the data flash's reads (dataflash, spi_hw), the logs (mlog, waves: polled every pass, read by the USB drive), CSV text. */
 #define OBJ(f) */f.c.obj
 #define OBJ_TEXT(f) */f.c.obj(.text*)
+#ifdef BOARD_HDS242S_V12
+/* Infrequent controls and diagnostic screens. The capture callback and frame analysis stay hot. */
+#define V12_COLD(X) X(mbdiag_view) X(mbdiag_scpi) X(debug_scpi) X(shots_scpi) X(sysmenu) X(gen_ui) X(scope_keys)
+#else
+#define V12_COLD(X)
+#endif
 #define COLD_FILES(X) X(settings) X(settings_record) X(settings_log) X(dataflash_policy) X(dflash_report) X(dflash_etest) \
   X(settings_level) X(autoset) X(meter_scpi) X(tcmeter) X(tc) X(selfcal_scpi) X(selfcal_hw) X(selfcal) X(loader_mgr) X(loader_update) \
-  X(refs) X(refs_app) X(clock_scpi) X(genwave) X(gen_scpi) X(power_scpi) X(menu_scpi) X(selfcal_ui) X(usb_info)
+  X(refs) X(refs_app) X(clock_scpi) X(genwave) X(gen_scpi) X(power_scpi) X(menu_scpi) X(selfcal_ui) X(usb_info) X(autouart) X(autouart_app) X(autouart_screen) X(table) V12_COLD(X)
 /* Constants the hot code reads per frame, poll or sample: the UI files' own, the fonts, and the timebase, V/div,
    calibration, CRC, decoder, trim and meter tables (string literals are merged across files: every constant is fast) */
 #define UI_FILES(X) X(widgets) X(scope_screen) X(meter_screen) X(gen_screen) X(menu) X(scope_ui) X(meter_ui) X(gen_ui) \
@@ -25,7 +31,7 @@ MEMORY
   FLASH (rx)  : ORIGIN = APP_LINK_BASE, LENGTH = APP_LINK_END - APP_LINK_BASE
   RAM   (rwx) : ORIGIN = RAM_BASE, LENGTH = MAILBOX_ADDR - RAM_BASE
 #ifdef BOARD_HDS242S_V12
-  RAM2  (rw)  : ORIGIN = 0x20010000, LENGTH = 0x8000  /* the GD32F303VG's other 32 KB of its 96: work area of the FFT view only */
+  RAM2  (rw)  : ORIGIN = 0x20010000, LENGTH = 0x8000  /* the GD32F303VG's other 32 KB of its 96: FFT and diagnostics */
 #endif
 }
 
@@ -61,6 +67,7 @@ SECTIONS
   ASSERT(status == ORIGIN(RAM) + 4, "status must stay at 0x20000004")
 #ifdef BOARD_HDS242S_V12
   .fftram (NOLOAD) : { *(.fftram*) } > RAM2
+  .mbdiag (NOLOAD) : { *(.mbdiag) } > RAM2
 #endif
   _sidata = LOADADDR(.data);
   .data : { _sdata = .; *(.data*) . = ALIGN(4); _edata = .; } > RAM AT > FLASH
