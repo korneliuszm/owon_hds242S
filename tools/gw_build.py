@@ -10,7 +10,6 @@
 TD runs where the environment says, and nowhere else:
     FREEHDS_TD_DIR    TD's folder on the build host (the one holding bin/td.sh)
     FREEHDS_TD_HOST   ssh name of the build host; "localhost" for this machine
-    FREEHDS_BOARD     HDS242S_V12: the image for the V12's panel (gateware/rtl/fh_board.vh)
 Yosys comes from PATH, $OSS_CAD_SUITE/bin or SDKs/oss-cad-suite beside the Repos folder. Reports go to build/gateware/
 (another top's to build/gateware/<top>/). A bitstream is written only with gateware/constraints/pins.adc, and only
 for a top that drives no more than the groups its bench stage allows (TOPS: fh_top never, as it drives all of them;
@@ -82,15 +81,10 @@ TOPS = {"fh_top": {"sdc": "constraints/timing.sdc", "drive": None, "pulls": Fals
                                   *PANEL, *SOUND, *ADC, *FRONT, *RELAYS, *ROUTE, *GEN)}}
 TOP = "fh_top"
 OWN_PULL = ("bus_a", "bus_d", "bus_ne", "bus_noe", "bus_nwe", "clk_10m")
+LEVELS = ROOT / "out/fabric/stock-levels.csv"
 REF_SHA = "1dc9e1ecdb9c3d46814ec2c7bfb5fd6d077f6924db2ef7db631b8184500695b6"  # stock's V8, gw_bench.py's reference
-# The board the image is for, as CMake and the other tools take it: the V12's differs in its panel (rtl/fh_board.vh),
-# and its levels come from its own stock image
-V12 = os.environ.get("FREEHDS_BOARD") == "HDS242S_V12"
-V12_SHA = "1b0cd19a7d6b009cc53fa54970e38e5927bc91fbcc93c36b0bed25555f642827"
-STOCK, STOCK_SHA = ("V12", V12_SHA) if V12 else ("V8", REF_SHA)
-LEVELS = ROOT / ("out/fabric/stock-levels-v12.csv" if V12 else "out/fabric/stock-levels.csv")
-MAKE_LEVELS = (f"python3 tools/re/fabric/stocklevels.py out/pinmap/fpga-{STOCK}.bin out/fabric/fabric-map.json "
-               f"--out {LEVELS.relative_to(ROOT)} (docs/gateware-bench.md)")
+MAKE_LEVELS = ("python3 tools/re/fabric/stocklevels.py out/pinmap/fpga-V8.bin out/fabric/fabric-map.json "
+               "(docs/gateware-bench.md)")
 PIN_TEXT = ""       # the pin file the build used: td_checks holds TD's pad report against its pulls
 PIN_NAME = ""
 # Stock's pads as tools/re/fpgaio.py reads V8's image (2026-12-19): each setting's candidates, as its bits allow
@@ -160,8 +154,7 @@ def stage(ident, seed=0):
     PIN_TEXT, PIN_NAME = text, pins
     if pins != "constraints/pins.adc":
         (work / pins).write_text(text)
-    (work / "rtl/build_id.vh").write_text(f"`define FH_BUILD_ID 32'h{ident:08X}\n"
-                                            + ("`define FH_V12\n" if V12 else ""))
+    (work / "rtl/build_id.vh").write_text(f"`define FH_BUILD_ID 32'h{ident:08X}\n")
     files = [p.relative_to(work).as_posix() for p in sorted(work.glob("rtl/**/*.v")) ]
     # build.tcl takes these; it writes a bitstream only with pins.adc there and a stage's top
     (work / "sources.tcl").write_text(f"set top {TOP}\nset pin_file {pins}\nset sdc {TOPS[TOP]['sdc']}\n"
@@ -184,9 +177,8 @@ def read_levels(path):
     if not path.exists():
         sys.exit(f"{TOP} needs stock's level on each ball, and {path} isn't there: make it with\n  {MAKE_LEVELS}")
     text = path.read_text().splitlines()
-    if not text or not text[0].startswith("#") or STOCK_SHA not in text[0]:
-        sys.exit(f"{path}: not made from stock's {STOCK} image ({STOCK_SHA[:16]}...); make it again with\n  "
-                 f"{MAKE_LEVELS}")
+    if not text or not text[0].startswith("#") or REF_SHA not in text[0]:
+        sys.exit(f"{path}: not made from stock's V8 image ({REF_SHA[:16]}...); make it again with\n  {MAKE_LEVELS}")
     lines = [line for line in text if not line.startswith("#")]
     rows = {r["ball"]: r for r in csv.DictReader(lines)}
     if not rows or any(set(r) != {"ball", "signal", "stock", "pull", "level", "how", "high", "note"}

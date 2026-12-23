@@ -357,14 +357,11 @@ def main():
     ap.add_argument("--seed", type=int, default=1, help="what makes them random (default 1)")
     ap.add_argument("--sim", choices=("icarus", "verilator"), default="icarus",
                     help="the simulator (default icarus); Verilator's builds are kept in build/gateware-sim/verilator/")
-    ap.add_argument("--v12", action="store_true", help="the HDS242S V12's panel (rtl/fh_board.vh): the panel bench only")
     a = ap.parse_args()
-    if a.v12 and a.tests != ["panel"]:
-        ap.error("--v12 changes only the panel: name that bench alone")
     if set(a.tests) - set(tests):
         ap.error(f"unknown test; there are {', '.join(tests)}")
     OUT.mkdir(parents=True, exist_ok=True)
-    (OUT / "build_id.vh").write_text(f"`define FH_BUILD_ID 32'h{BUILD_ID:08X}\n" + ("`define FH_V12\n" if a.v12 else ""))
+    (OUT / "build_id.vh").write_text(f"`define FH_BUILD_ID 32'h{BUILD_ID:08X}\n")
     names = a.tests or tests
     captures = a.captures or (QUICK_CAPTURES if a.quick else 1000)
     pictures = QUICK_PICTURES if a.quick else TRACE_PICTURES

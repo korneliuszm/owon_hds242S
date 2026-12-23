@@ -1,7 +1,6 @@
 // Pads, clock, reset and the vendor wrappers around fh_core. Port names are those of constraints/balls.csv. The balls
 // are traced, not confirmed: TD places and times with them but writes no bitstream (constraints/README.md).
 `include "build_id.vh"
-`include "fh_board.vh"
 module fh_top (
     input         clk_10m,
     input  [7:0]  bus_a,
@@ -94,8 +93,7 @@ module fh_top (
 
     fpga_reboot reload (.clk(clk), .rst(rst), .request(reboot), .flash_addr(reboot_addr));
 
-    panel #(.H_TOTAL(`FH_PANEL_H_TOTAL), .H_FIRST(`FH_PANEL_H_FIRST)) lcd (
-               .clk(clk), .rst(rst), .live(live), .start(start), .valid(valid), .ready(ready), .rgb(hole ? below : rgb),
+    panel lcd (.clk(clk), .rst(rst), .live(live), .start(start), .valid(valid), .ready(ready), .rgb(hole ? below : rgb),
                .pin_clk(lcd_clk), .pin_hsync(lcd_hsync), .pin_vsync(lcd_vsync), .pin_de(lcd_de), .pin_rgb(lcd_rgb),
                .x(px_x), .y(px_y));
     wire unused = &{1'b0, first, last};

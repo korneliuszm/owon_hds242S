@@ -11,7 +11,7 @@
 #include <stdint.h>
 
 // CRC-32 of the whole slot (FF_SLOT) with stock's V8 image: the owner's HDS25S and HDS242S, and the HDS272S V8.8.2 package
-// V12's (0x01DF5F91) is left out on purpose until the owner agrees to the first install: hds242s/docs/port-v12-differences.md "Our gateware"
+// V12's (0x01DF5F91) is left out on purpose until the owner agrees to the scope installing by itself: hds242s/docs/port-v12-differences.md "Our gateware"
 #define GWI_STOCK_CRC 0xE9967213U
 #define GWI_MAP_VERSION 1  // the register map this firmware drives (scope_hw_fh.c MAP_VERSION)
 #define GWI_STR_(x) #x

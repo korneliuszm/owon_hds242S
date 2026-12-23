@@ -334,13 +334,13 @@ class Pulls(unittest.TestCase):
                 gw_build.read_levels(path)
             self.assertIn("stocklevels.py", str(e.exception))
             body = "ball,signal,stock,pull,level,how,high,note\nA1,x,out,NONE,1,steady,,\n"
-            path.write_text(f"# fpga-V8.bin sha256 {gw_build.STOCK_SHA}: by hand\n" + body)
+            path.write_text(f"# fpga-V8.bin sha256 {gw_build.REF_SHA}: by hand\n" + body)
             self.assertEqual(gw_build.read_levels(path)["A1"]["level"], "1")
             for head in ("# fpga-V6.1.0.bin sha256 " + "0" * 64 + "\n", ""):   # another image's levels, or no header
                 path.write_text(head + body)
                 with self.assertRaises(SystemExit) as e:
                     gw_build.read_levels(path)
-                self.assertIn(f"not made from stock's {gw_build.STOCK} image", str(e.exception))
+                self.assertIn("not made from stock's V8 image", str(e.exception))
             path.write_text("ball,level\nA1,1\n")
             with self.assertRaises(SystemExit):
                 gw_build.read_levels(path)

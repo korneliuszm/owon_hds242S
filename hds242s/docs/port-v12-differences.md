@@ -91,13 +91,28 @@ Slow timebases: the wait for `4E` lasts about one record (5 ms/div 73 ms, 50 ms/
 the 1 s limit). On V12 decode skips records over 350 ms with "too slow" (`src/decode_scpi.c`), and the scope screen
 leaves at least twice a capture's time free before the next (`src/scope_ui.c`).
 
-## Our gateware (since the merge of FreeHDS 0.23.0): not installed on V12 yet
+## Our gateware (since the merge of FreeHDS 0.23.0): runs on V12 since 2026-12-23
 
-FreeHDS 0.20.0 brought its own FPGA design (`docs/gateware.md`), tested by its author on an HDS242S with 512 KB. On V12 the firmware contains it
-all, but the scope runs Owon's design and **the installer refuses to replace it, on purpose**:
+FreeHDS 0.20.0 brought its own FPGA design (`docs/gateware.md`), tested by its author on an HDS242S with 512 KB. On V12 the author's
+released image of 0.23.0 (BUILD `32AC5CA2`, the whole image's CRC-32 `0x8A0003DC`) runs unchanged on one unit (V12.1, 1 MB), written over USB with
+`tools/gateware.py`; the scope's own installer still refuses. On 2026-12-23, with the MCU firmware of `c5e2c56`:
+
+- The way back first: `keep`, `test-golden` (**with the primary slot empty the FPGA starts from the golden one**), `restore`, `prove`, each power
+  cycle clean. No JTAG was connected.
+- Then `write` and a power cycle. The picture is where stock's is, colours right: **the panel goes by data enable**, so V8's line timing below does no
+  harm and no image of V12's own is needed.
+- Generator to CH2 at 2 Vpp: 2.02-2.06 Vpp at 1 kHz and 1 MHz (stock's FPGA 2.00-2.02 and 1.98-2.02), frequencies equal. An idle UART line on CH1: 4.60 V
+  (4.64 V). A trace moved from -3.5 to +2 divisions keeps its reading within about 0.05 division, so the position period is right. Trigger and Modbus
+  decode as before; 408.5 kS/s at 5 ms/div where stock's gave 100.
+- Not checked: the meter, the ADC clock's phase and edges (this board's ADC is marked MXT2144), the fast timebases, the loader's picture, self calibration.
+- TD 4.6.8 can't build the design: it uses 125 ERAM9K of the chip's 64. The author's TD 2026.2 is needed.
+
+What was known before:
+
 
 - `GWI_STOCK_CRC` (`src/gwinstall.h`) is V8's image, `0xE9967213`. V12's slot has CRC-32 `0x01DF5F91` (the slot's 0xC0000 bytes of the unit's
-  backup). Don't add it before the owner agrees to a write: a stored image installs by itself (`gwauto.c`), so that CRC is what holds it back.
+  backup). While it is missing, the scope's own install, its Restore Stock and
+  its automatic restore don't work on V12: use `tools/gateware.py restore` over USB. With it, a stored image installs by itself (`gwauto.c`).
 - **Balls: traced on 2026-12-23**, with the map the FreeHDS author shared (`out/fabric/fabric-map.json`, learnt from his own designs; not in
   git) and `tools/re/fabric/` on the unit's own image. Same 113 balls as V8, each with the same direction; standard, drive, slew and pull agree
   with `gateware/constraints/pins.adc` on all its 109. What each carries, against `balls.csv`:
@@ -110,14 +125,11 @@ all, but the scope runs Owon's design and **the installer refuses to replace it,
   - J12, the panel's reset: the author's map finds no driver (its data reads as a constant 1). A second map, learnt with TD 4.6.8, finds it: a
     register that holds it low for about 1,000 pixel clocks after configuration and after a write to `F8`, as V8. Our design does the same.
   - The position PWM's period (N5, P4): 30,000 clocks with the author's map, run at 0, 1, 15000 and 29999, as V8. The second map gave 25,904, one
-    bit (4,096) apart: *likely* its misreading. If the traces sit off centre under our image, look here first.
+    bit (4,096) apart: its misreading (the scope's readings above).
   - **Different: the panel's timing.** 401 clocks a line and data enable from clock 75 (V8 and ours: 375 and 49); 264 lines and the sync widths
-    are the same. If the panel goes by HSYNC and not by data enable, our picture would sit 26 pixels off.
-  - The generator behaves as V8's (`stockgen.py`), with one hold a clock apart from V6.1.0's. `stocklevels.py` did not finish on this
-    image in 5 minutes, so the levels after configuration aren't listed yet.
+    are the same. It makes no difference on the screen.
+  - The generator behaves as V8's (`stockgen.py`), with one hold a clock apart from V6.1.0's. `stocklevels.py` takes about 6 minutes on
+    this image; two maps give the same levels.
 - **Panel port:** V12's stock design forwards the panel's setup from register `FD`, our gateware from `FC` as V8. `src/lcd.c` reads the
-  gateware's ID (`FH`, `DS`) and takes `FC` then; it is part of the loader (V28). Not yet run under that gateware.
-- **The V12's own image:** `FREEHDS_BOARD=HDS242S_V12 python3 tools/gw_build.py --top fh_bench_top` builds it with V12's panel
-  (`gateware/rtl/fh_board.vh`: 401 clocks a line, the picture from clock 75). Everything else is the FreeHDS design. `python3 gateware/sim/run.py --sim verilator --v12 panel` checks it.
-  It takes the levels of V12's image, `out/fabric/stock-levels-v12.csv`.
+  gateware's ID (`FH`, `DS`) and takes `FC` then; it is part of the loader (V28). The main image draws through it.
 - The decode logs lay where the FPGA image is kept in the data flash; they moved to `0x607000`-`0x696FFF` (`src/dflash_layout.h`).

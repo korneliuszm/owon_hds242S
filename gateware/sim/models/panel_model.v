@@ -2,7 +2,7 @@
 // timing"). It samples on both edges of the pixel clock, which must agree, rebuilds the picture, and decodes the
 // setup port, whose clock and data rest high between words.
 `timescale 1ns/1ps
-module panel_model #(parameter real MIN_NS = 30.0, parameter integer H_TOTAL = 375, H_FIRST = 49) (
+module panel_model #(parameter real MIN_NS = 30.0) (
     input        px_clk, hsync, vsync, de, reset, cs, scl, sda,
     input [15:0] rgb
 );
@@ -38,7 +38,7 @@ module panel_model #(parameter real MIN_NS = 30.0, parameter integer H_TOTAL = 3
     always @(posedge px_clk) begin
         at_rise = {hsync, vsync, de, rgb};
         if (!hs_was && hsync) begin
-            if (synced && h != H_TOTAL - 1) wrong("line length");
+            if (synced && h != 374) wrong("line length");
             h = 0;
             if (!vs_was && vsync) begin
                 if (synced && (v != 263 || shown != 76800)) wrong("frame length");
@@ -51,7 +51,7 @@ module panel_model #(parameter real MIN_NS = 30.0, parameter integer H_TOTAL = 3
         if (synced) begin
             if (hsync !== (h < 4)) wrong("HSYNC");
             if (vsync !== (v < 4)) wrong("VSYNC");
-            if (de !== (h >= H_FIRST && h < H_FIRST + 320 && v >= 16 && v < 256)) wrong("data enable");
+            if (de !== (h >= 49 && h < 369 && v >= 16 && v < 256)) wrong("data enable");
             if (de) begin
                 picture[shown] = rgb;
                 shown = shown + 1;

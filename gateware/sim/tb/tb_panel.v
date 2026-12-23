@@ -3,8 +3,6 @@
 // and the probe output, and every output at its safe level when the clock is gone.
 `timescale 1ns/1ps
 `include "fh_regs.vh"
-`include "build_id.vh"
-`include "fh_board.vh"
 module tb_panel;
     reg clk10;
     initial clk10 = 0;
@@ -20,8 +18,7 @@ module tb_panel;
                 .lcd_reset(rst_n), .lcd_cs(cs), .lcd_scl(scl), .lcd_sda(sda), .backlight(light), .buzzer(buzz),
                 .probe_comp(comp));
     // panel.v's own margin, 5 clocks (40 ns) either side of the pixel clock's edges: a clock less fails
-    panel_model #(.MIN_NS(39.0), .H_TOTAL(`FH_PANEL_H_TOTAL), .H_FIRST(`FH_PANEL_H_FIRST)) lcd (
-                                      .px_clk(px_clk), .hsync(hs), .vsync(vs), .de(de), .rgb(rgb), .reset(rst_n),
+    panel_model #(.MIN_NS(39.0)) lcd (.px_clk(px_clk), .hsync(hs), .vsync(vs), .de(de), .rgb(rgb), .reset(rst_n),
                                       .cs(cs), .scl(scl), .sda(sda));
 
     // 48 setup writes: stock waits 5 ms after each, here 60 us, a little more than a transfer takes
@@ -31,8 +28,7 @@ module tb_panel;
     integer errors, i, count, sent, bad, last, out;
     realtime t0, high, period;
 
-    // The frame's start leads its first pixel by 16 lines: 114,000 clocks (V12's 121,904), where a trace
-    // pass takes up to 66,000
+    // The frame's start leads its first pixel by 16 lines: 114,000 clocks, where a trace pass takes up to 66,000
     integer lead, short_lead, leads;
     initial {lead, short_lead, leads} = 0;
     always @(posedge dut.clk) begin
@@ -41,7 +37,7 @@ module tb_panel;
     end
     always @(posedge de) if (lcd.synced && lcd.v == 16) begin     // the model counts the line at the clock after
         leads = leads + 1;
-        if (lead < 16 * 19 * `FH_PANEL_H_TOTAL || lead > 16 * 19 * `FH_PANEL_H_TOTAL + 1500) short_lead = short_lead + 1;
+        if (lead < 114000 || lead > 115500) short_lead = short_lead + 1;
     end
     integer in_reset;                         // select low while the panel is in reset
     initial in_reset = 0;

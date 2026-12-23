@@ -6,15 +6,13 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
 
 ## Unreleased
 
-- Merged FreeHDS 0.23.0 into the HDS242S V12 version, with Owon's FPGA design still in use. The V12 board keeps that design: the scope refuses
-  to install our FPGA image there until it has been tried on one. Host-tested; not yet run on a scope. What changes for a V12 owner:
+- Merged FreeHDS 0.23.0 into the HDS242S V12 version, run on one unit, under Owon's FPGA design and under ours. The V12 board keeps Owon's:
+  the scope still refuses to install our FPGA image by itself there, and only `tools/gateware.py` writes it. What changes for a V12 owner:
   - The decode logs moved to `0x607000`-`0x696FFF` (the FPGA image is kept where they were), so logs recorded before are no longer listed;
     fetch them first. The meter logs' ring is 12 % smaller (1,031 sectors).
   - `DEC:UART:FORM` and `DEC:UART:RAD` set the same thing, Decode > Show as. Settings written by the V12 version are read.
   - The triangle goes up to 25 MHz as the other shapes.
   - Loader V28: it draws through the panel port of our FPGA design too.
-  - The FPGA design can be built for the V12's panel (`FREEHDS_BOARD=HDS242S_V12 tools/gw_build.py`): line length and the picture's
-    place as Owon's V12 image has them.
 
 - HDS242S V12: the Modbus diagnostics take 1.7 KB less flash, and 2.6 KB of the fast flash is free again (their
   pages' strings and tables now sit with their code past it). The pages and SCPI replies are unchanged.
