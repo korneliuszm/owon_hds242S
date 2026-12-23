@@ -55,7 +55,7 @@ static void number(struct out *o, uint32_t v, uint32_t base, bool upper, bool ne
     field(o, s, n, width, left, fill);
 }
 
-static size_t format(char *buf, size_t cap, const char *f, va_list ap) {
+size_t log_vformat(char *buf, size_t cap, const char *f, va_list ap) {
     struct out o = {buf, 0, cap};
     for (; *f; f++) {
         if (*f != '%') {
@@ -110,7 +110,7 @@ static size_t format(char *buf, size_t cap, const char *f, va_list ap) {
 size_t log_format(char *buf, size_t cap, const char *f, ...) {
     va_list ap;
     va_start(ap, f);
-    size_t n = format(buf, cap, f, ap);
+    size_t n = log_vformat(buf, cap, f, ap);
     va_end(ap);
     return n;
 }
@@ -122,7 +122,7 @@ void log_printf(const char *fmt, ...) {
     size_t n = log_format(line, LINE_MAX, "%lu ", (unsigned long)board_millis());
     va_list ap;
     va_start(ap, fmt);
-    n += format(line + n, LINE_MAX - n, fmt, ap);
+    n += log_vformat(line + n, LINE_MAX - n, fmt, ap);
     va_end(ap);
     line[n++] = '\r';
     line[n++] = '\n';

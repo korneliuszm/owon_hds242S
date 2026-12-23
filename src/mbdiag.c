@@ -8,25 +8,12 @@ struct mb_stats mb;
 struct mb_options mb_opt;
 const char *const mb_states[] = {"OFF", "RUN", "HOLD", "WAIT", "CONFIG", "STOPPED"};
 const uint8_t mb_codes[11] = {1, 2, 3, 4, 5, 6, 15, 16, 17, 23, 0};
-static const uint8_t ex_codes[] = {1, 2, 3, 4, 5, 6, 8, 10, 11, 0};
+const uint8_t mb_ex_codes[10] = {1, 2, 3, 4, 5, 6, 8, 10, 11, 0};
 static unsigned index_of(const uint8_t *codes, unsigned code) {
     unsigned i = 0;
     while (codes[i] && codes[i] != code)
         i++;
     return i;
-}
-const char *mb_exception(unsigned code) {
-    static const char *const names[] = {"Illegal Function",
-                                        "Illegal Data Address",
-                                        "Illegal Data Value",
-                                        "Server Device Failure",
-                                        "Acknowledge",
-                                        "Server Device Busy",
-                                        "Memory Parity Error",
-                                        "Gateway Path Unavailable",
-                                        "Gateway Target No Response",
-                                        "Unknown Exception"};
-    return names[index_of(ex_codes, code)];
 }
 static uint32_t clock_us;
 static bool counting;
@@ -280,7 +267,7 @@ void mb_accept(const uint8_t *p, unsigned n, unsigned flags, unsigned start, uns
             inc(&mb.exceptions);
             if (d) {
                 inc(&d->exceptions);
-                inc(&d->ex[index_of(ex_codes, p[2])]);
+                inc(&d->ex[index_of(mb_ex_codes, p[2])]);
             }
         }
         if (role == REQUEST && id && d) {

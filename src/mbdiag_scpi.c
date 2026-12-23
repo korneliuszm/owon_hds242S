@@ -1,5 +1,6 @@
 #include "mbdiag.h"
 #include "scpi.h"
+#include <stddef.h>
 
 #define ROOT ":DECode:MODBus:DIAGnostic:"
 enum {
@@ -73,11 +74,39 @@ static void number(scpi_out_t *out, uint64_t v) {
     scpi_out_bytes(out, buf + n, sizeof buf - n);
 }
 #define NUM(v) number(out, (v))
-#define COL(v)                                                                                                         \
-    do {                                                                                                               \
-        scpi_out_str(out, ",");                                                                                        \
-        NUM(v);                                                                                                        \
-    } while (0)
+// Every further value of a reply, after a comma
+static __attribute__((noinline)) void col(scpi_out_t *out, uint64_t v) {
+    scpi_out_str(out, ",");
+    NUM(v);
+}
+#define COL(v) col(out, (v))
+// N counters that follow one another in a struct, OFFSET bytes into it
+static void cols(scpi_out_t *out, const void *base, size_t offset, unsigned n) {
+    const unsigned *p = (const unsigned *)((const char *)base + offset);
+    while (n--)
+        COL(*p++);
+}
+static void cols16(scpi_out_t *out, const void *base, size_t offset, unsigned n) {
+    const uint16_t *p = (const uint16_t *)((const char *)base + offset);
+    while (n--)
+        COL(*p++);
+}
+#define AFTER(type, first, last, n) \
+    _Static_assert(offsetof(type, last) == offsetof(type, first) + ((n) - 1) * sizeof(((type *)0)->first), #first)
+AFTER(struct mb_device, frames, uncertain, 8);
+AFTER(struct mb_device, first, seen, 2);
+_Static_assert(offsetof(struct mb_device, ex) == offsetof(struct mb_device, fc) + sizeof(((struct mb_device *)0)->fc), "ex after fc");
+AFTER(struct mb_reg, value, max, 4);
+AFTER(struct mb_event, got, qty, 4);
+// SUMMary? and CAPture?'s counters in mb, in reply order
+#define AT(f) offsetof(struct mb_stats, f)
+static const uint16_t summary[] = {AT(valid), AT(crc), AT(uart), AT(exceptions), AT(cut), AT(devices), AT(pairs)};
+static const uint16_t capture[] = {AT(lost),    AT(overflow), AT(devfull),     AT(mapfull),
+                                   AT(checked), AT(gap),      AT(short_frame), AT(length)};
+static void listed(scpi_out_t *out, const uint16_t *at, unsigned n) {
+    while (n--)
+        cols(out, &mb, *at++, 1);
+}
 static void coverage(scpi_out_t *out) {
     int c = mb_coverage();
     if (c < 0)
@@ -110,30 +139,16 @@ static int query(const scpi_req_t *q, scpi_out_t *out) {
         NUM(*setting(k));
     else if (k == SUMMARY) {
         NUM(mb.frames);
-        COL(mb.valid);
-        COL(mb.crc);
-        COL(mb.uart);
-        COL(mb.exceptions);
-        COL(mb.cut);
-        COL(mb.devices);
-        COL(mb.pairs);
+        listed(out, summary, sizeof summary / sizeof *summary);
         scpi_out_str(out, ",");
         coverage(out);
     } else if (k == CAPTURE) {
         NUM(mb.active);
         COL(mb.observed);
         COL(mb.active - mb.observed);
-        COL(mb.captures);
-        COL(mb.gaps);
+        cols(out, &mb, AT(captures), 2);
         COL(mb.longest);
-        COL(mb.lost);
-        COL(mb.overflow);
-        COL(mb.devfull);
-        COL(mb.mapfull);
-        COL(mb.checked);
-        COL(mb.gap);
-        COL(mb.short_frame);
-        COL(mb.length);
+        listed(out, capture, sizeof capture / sizeof *capture);
     } else if (k == LIST) {
         if (!mb.devices) scpi_out_str(out, "NONE");
         for (unsigned i = 0; i < mb.devices; i++) {
@@ -150,20 +165,9 @@ static int query(const scpi_req_t *q, scpi_out_t *out) {
                 if (d->id != id) continue;
                 if (k == DEVICE) {
                     NUM(id);
-                    COL(d->frames);
-                    COL(d->valid);
-                    COL(d->crc);
-                    COL(d->checked);
-                    COL(d->exceptions);
-                    COL(d->requests);
-                    COL(d->replies);
-                    COL(d->uncertain);
-                    COL(d->first);
-                    COL(d->seen);
-                    for (unsigned j = 0; j < 11; j++)
-                        COL(d->fc[j]);
-                    for (unsigned j = 0; j < 10; j++)
-                        COL(d->ex[j]);
+                    cols(out, d, offsetof(struct mb_device, frames), 8);
+                    cols(out, d, offsetof(struct mb_device, first), 2);
+                    cols(out, d, offsetof(struct mb_device, fc), 11 + 10);
                 } else {
                     NUM(d->pairs);
                     if (d->pairs) {
@@ -173,8 +177,7 @@ static int query(const scpi_req_t *q, scpi_out_t *out) {
                         COL(d->last);
                     } else
                         scpi_out_str(out, ",NA,NA,NA,NA");
-                    for (unsigned j = 0; j < 6; j++)
-                        COL(d->hist[j]);
+                    cols(out, d, offsetof(struct mb_device, hist), 6);
                 }
                 return SCPI_OK;
             }
@@ -205,10 +208,7 @@ static int query(const scpi_req_t *q, scpi_out_t *out) {
                 COL(input);
                 COL(r->offset);
                 if (r->reads) {
-                    COL(r->value);
-                    COL(r->prev);
-                    COL(r->min);
-                    COL(r->max);
+                    cols16(out, r, offsetof(struct mb_reg, value), 4);
                 } else
                     scpi_out_str(out, ",NA,NA,NA,NA");
                 COL(r->reads);
@@ -231,10 +231,7 @@ static int query(const scpi_req_t *q, scpi_out_t *out) {
                 NUM(e->ms);
                 COL(e->flags);
                 COL(e->len);
-                COL(e->got);
-                COL(e->calc);
-                COL(e->offset);
-                COL(e->qty);
+                cols16(out, e, offsetof(struct mb_event, got), 4);
                 for (unsigned j = 0; j < 8; j++)
                     COL(e->data[j]);
             }

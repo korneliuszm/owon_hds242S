@@ -53,9 +53,8 @@ struct mb_options {
 };
 extern struct mb_stats mb;
 extern struct mb_options mb_opt;
-extern const uint8_t mb_codes[11];
+extern const uint8_t mb_codes[11], mb_ex_codes[10];
 extern const char *const mb_states[];
-const char *mb_exception(unsigned code);
 void mb_baseline(void);
 void mb_reset(void);
 void mb_tick(uint32_t now, bool active);
