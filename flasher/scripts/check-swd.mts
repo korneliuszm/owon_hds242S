@@ -14,7 +14,7 @@ import {
   backup, checkDump, checkInstall, checkRestore, contact, guard, identify, install, restore,
 } from '../src/swd/gd32.ts';
 import { DATA_FLASH, FPGA_FLASH, SPI_CODE } from '../src/swd/spicode.ts';
-import { fullBackup } from '../src/swd/spiflash.ts';
+import { fullBackup, pageBackup } from '../src/swd/spiflash.ts';
 import { zip } from '../src/zip.ts';
 import { check, passed } from './count.mts';
 
@@ -610,6 +610,22 @@ for (const [what, set, why] of [
   u.flash.fill(0xff, STAGE0_BASE - FLASH, FLASH_END - FLASH);
   await assert.rejects(fullBackup((await session(u)).sw, quiet), /no firmware on the scope/); check();
   assert.deepEqual(u.events, ['fwdgt-hold']); check();
+}
+{ // the page's backup: everything where it can
+  const u = new FakeGd32(), b = await pageBackup((await session(u)).sw, quiet);
+  assert.ok(b.full?.files.some((f) => f.name === 'fpgaflash.bin') && b.why === ''); check();
+}
+for (const [what, set, why] of [ // else the MCU's flash alone, which lets an install go on
+  ['no chip', (u) => { u.chips.fpgaflash = new Uint8Array(2); }, /no believable flash ID/],
+  ['no firmware', (u) => { u.flash.fill(0xff, STAGE0_BASE - FLASH, FLASH_END - FLASH); }, /no firmware on the scope/],
+] as [string, (u: FakeGd32) => void, RegExp][]) {
+  const u = new FakeGd32();
+  set(u);
+  const was = u.flash.slice(), { sw: s } = await session(u), b = await pageBackup(s, quiet);
+  assert.ok(b.full === null && why.test(b.why), what); check();
+  assert.deepEqual(b.flash, was, what); check();
+  await install(s, img, b.meta.uid, quiet);
+  assert.deepEqual(u.flash.subarray(STAGE0_BASE - FLASH, STAGE0_BASE - FLASH + img.length), img, what); check();
 }
 
 // --- refusals: nothing halted, nothing erased

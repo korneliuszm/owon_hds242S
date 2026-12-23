@@ -160,17 +160,19 @@ The steps, as `mcuflash.py`:
    core on contact (yapicoprobe, 2026-12-19), and the scope switched off 19 s later. A core found halted is started
    again, unless it stands in an unfinished write (the bootloader's entry with PRIMASK set, code in RAM, or an erased app
    range), where running it would drop the power hold: the log then says to install or restore.
-2. Backup: the whole 512 KB read twice and compared, the firmware left running; saves `hds25s-<unit ID>-flash.bin` and
-   `.json` (unit ID, SHA-256, CRC-32, date, the 16 param bytes at `0x0807D000`, the record's model and version at
+2. Backup: everything (owner, 2026-12-23; before that the MCU's flash alone was the default). First the whole 512 KB read twice and compared,
+   the firmware left running, with a sidecar (unit ID, SHA-256, CRC-32, date, the 16 param bytes at `0x0807D000`, the record's model and version at
    `0x0807D83C`/`0x0807D814`, and the two bytes that name the display type, `0x0807D87C`: [re/bringup-notes.md](re/bringup-notes.md)). Install and Restore stay disabled until a backup of the connected unit was saved in this
    session; the write path reads the unit ID again and refuses another.
-   **Back up everything** (2026-12-22, *not yet run on a scope*) is `tools/re/backup.py` in the browser: the same, then the
+   Then the rest, as `tools/re/backup.py` (*not yet run on a scope*): the
    option bytes, the data flash (8 MB) and the FPGA's flash (2 MB), each read twice, saved as `hds25s-<unit ID>-full.zip` with
    `backup.py`'s file names and `SHA256SUMS` (unzipped, `backup.py --check` takes the folder) and the sidecar as `backup.json`.
    The two SPI flashes hang on the MCU: watchdog held, halt, PA1 high, then `tools/re/spi_xfer.S` runs from RAM (`src/swd/spicode.ts`
    has its bytes, `src/swd/spiflash.ts` the session), sending only status, ID and read commands. It overwrites the firmware's RAM, so
    the end, a failure too, is a core-only reset: the scope starts again. If the page is closed or the probe pulled out in the
    middle, the scope stays stopped with its power held; connecting again finds that code in RAM and starts the scope. Estimated at about 5 minutes.
+   **If the rest can't be read**, or there is no firmware to start again, the MCU's flash is saved alone (`hds25s-<unit ID>-flash.bin` and `.json`), the page
+   says why, and Install and Restore open all the same: only they repair a scope left in an unfinished write (`pageBackup`).
 3. Install `install.bin` (refused unless `check_install` passes and the record names a model FreeHDS runs on, `MODEL_RE`, `models.md`): `DBGMCU_CTL` `|= 0x100` (watchdog held) and fed, halt, PA1
    high, core-only reset into a halt at the reset vector (`VC_CORERESET`, VECTRESET; the PC must be the bootloader's
    entry), PA1 high again, PRIMASK set; unlock, erase the 225 pages (watchdog fed every 16), program halfword by
@@ -189,7 +191,7 @@ Checks: `npm run check:swd` runs all of it against a fake probe and a fake GD32 
 and PGERR, the debug registers, PA1, the watchdog) that throws on a write outside the app range, an erase before the
 session is complete, SYSRESETREQ, nRESET or a mass erase: backup equals the flash; install changes only the app range,
 in the session's order; a weak cell fails the verify and nothing runs; an erase that did nothing fails on PGERR; the
-refusals (a stage 0 over another layout's slots, swapped ones or none among them); restore; contact with a running core, one the probe stopped, and three unfinished writes; the full backup, its failures and one cut
+refusals (a stage 0 over another layout's slots, swapped ones or none among them); restore; contact with a running core, one the probe stopped, and three unfinished writes; the full backup, its failures, the MCU's flash alone after one and an install on it, and one cut
 short (where the tools are there, its zip is unpacked by Python and `spi_xfer.S` assembled again and compared). `npm run hw:swd -- info`, `-- backup <out.bin>` and `-- full <folder>` run the reading part on a real probe (node-usb).
 
 To test on hardware, in this order (the owner's unit, debugprobe wired as the picture):
@@ -198,12 +200,12 @@ To test on hardware, in this order (the owner's unit, debugprobe wired as the pi
    size and count of the debugprobe are printed, and whether the core was found running; nothing is halted.
 2. `npm run hw:swd -- backup out.bin`: its SHA-256 must equal the dump's in `docs/hardware/README.md` if the unit runs
    stock, else compare it with an OpenOCD `dump_image` taken right after. Note the time (OpenOCD: 15 s per read).
-3. In Chrome: the chooser, Connect, Backup (two downloads; Chrome may ask to allow several).
+3. In Chrome: the chooser, Connect, Back up (one `.zip`; step 5 checks the same reading from Node first).
 4. Install `build/install.bin` on the scope already on FreeHDS (it rewrites the same app range): watch the log's PC
    line (the core-only reset), the time (estimated under a minute at 2 MHz), and that the scope starts FreeHDS.
 5. `npm run hw:swd -- full <folder>`, then `python3 tools/re/backup.py --check <folder>`: complete; the FPGA's flash and the option
    bytes equal those of a `backup.py` run just before or after, and the scope starts again. With our FPGA image installed, `--check` says that
-   `0xD0000`-`0x18FFFF` is not blank (stock's kept copy is there): no fault of the reading. Then **Back up everything** in Chrome.
+   `0xD0000`-`0x18FFFF` is not blank (stock's kept copy is there): no fault of the reading.
 6. If the owner wants the round trip: Restore from the stock dump (`out/firmware/gd32f303-flash-a.bin`), check stock
    starts, then Install again. `mcuflash.py` stays the fallback for every step.
 

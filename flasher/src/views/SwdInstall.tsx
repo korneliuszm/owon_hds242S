@@ -8,21 +8,21 @@ import wiring from '../assets/swd-wiring.jpg';
 import { Swd } from '../swd/adi';
 import { Dap, type Transport } from '../swd/dap';
 import {
-  backup, backupName, checkDump, checkInstall, checkRestore, contact, identify, install, restore, sha256, SWD_HZ,
+  backupName, checkDump, checkInstall, checkRestore, contact, identify, install, restore, sha256, SWD_HZ,
   type Report, type RestoreCheck, type Target,
 } from '../swd/gd32';
-import { fullBackup, fullBackupName } from '../swd/spiflash';
+import { fullBackupName, pageBackup } from '../swd/spiflash';
 import { zip } from '../zip';
 import { fetchRelease, fetchReleaseFile, releaseEntry } from '../fw/release';
 import { openProbe, pickProbe } from '../swd/webusb';
 import { Btn, download } from '../ui';
 
-type Busy = null | 'connect' | 'backup' | 'full' | 'install' | 'check' | 'restore';
+type Busy = null | 'connect' | 'backup' | 'install' | 'check' | 'restore';
 type Picked = { name: string; data: Uint8Array; sha: string };
 type Image = Picked & { problems: string[] };
 type SwdState = {
   open: boolean; busy: Busy; probe: string; target: Target | null;
-  saved: { uid: string; sha: string } | null; // the backup of this session
+  saved: { uid: string; sha: string; why: string } | null; // the backup of this session; why it has the MCU's flash alone
   image: Image | null;
   rel: { version: string; image: Image } | null; relNote: string; // the release's install.bin, kept across a close
   dump: (Picked & { problem: string | null; check: RestoreCheck | null }) | null;
@@ -112,24 +112,23 @@ async function connect() {
   }
 }
 
-const runBackup = () => step('backup', async (sw) => {
-  const { flash, meta } = await backup(sw, report);
-  download(backupName(meta.uid, 'bin'), new Blob([flash as Uint8Array<ArrayBuffer>], { type: 'application/octet-stream' }));
-  download(backupName(meta.uid, 'json'), new Blob([JSON.stringify(meta, null, 2) + '\n'], { type: 'application/json' }));
-  put({ saved: { uid: meta.uid, sha: meta.sha256 } });
-  say(`saved ${backupName(meta.uid, 'bin')} and .json`);
-});
-
 const stay = (e: BeforeUnloadEvent) => e.preventDefault(); // a closed page would leave the scope stopped
 
-const runFull = () => step('full', async (sw) => {
+const runBackup = () => step('backup', async (sw) => {
   window.addEventListener('beforeunload', stay);
   try {
-    const { files, meta } = await fullBackup(sw, report);
-    const name = fullBackupName(meta.uid);
-    download(`${name}.zip`, new Blob([zip(name, files) as Uint8Array<ArrayBuffer>], { type: 'application/zip' }));
-    put({ saved: { uid: meta.uid, sha: meta.sha256 } });
-    say(`saved ${name}.zip`);
+    const { flash, meta, full, why } = await pageBackup(sw, report);
+    if (full) {
+      const name = fullBackupName(meta.uid);
+      download(`${name}.zip`, new Blob([zip(name, full.files) as Uint8Array<ArrayBuffer>], { type: 'application/zip' }));
+      say(`saved ${name}.zip`);
+    } else {
+      download(backupName(meta.uid, 'bin'), new Blob([flash as Uint8Array<ArrayBuffer>], { type: 'application/octet-stream' }));
+      download(backupName(meta.uid, 'json'), new Blob([JSON.stringify(meta, null, 2) + '\n'], { type: 'application/json' }));
+      say(`the rest failed: ${why}`);
+      say(`saved the MCU's flash alone: ${backupName(meta.uid, 'bin')} and .json`);
+    }
+    put({ saved: { uid: meta.uid, sha: meta.sha256, why } });
   } finally {
     window.removeEventListener('beforeunload', stay);
   }
@@ -258,18 +257,15 @@ export function SwdInstallDialog() {
               )}
             </Section>
             <Section n={2} title="Back up this unit">
-              <p className="mt-1 text-sm text-muted">Reads all 512 KB twice and saves <span className="font-mono">hds25s-&lt;unit ID&gt;-flash.bin</span> and
-                {' '}<span className="font-mono">.json</span>. Keep both: they are the only way back to stock. About 15 seconds.</p>
+              <p className="mt-1 text-sm text-muted">Reads the MCU's flash with the calibration, its option bytes, the data flash and the FPGA's
+                {' '}flash, all twice, and saves them as <span className="font-mono">hds25s-&lt;unit ID&gt;-full.zip</span>. Keep it: it is the
+                {' '}only way back to stock. About 5 minutes. The scope stops meanwhile and then starts again: press nothing on it, and leave
+                {' '}this page and the probe alone.</p>
               <Btn className="mt-2" onClick={() => void runBackup()} disabled={!live}>
                 {busy === 'backup' ? <><Loader2 size={13} className="animate-spin" /> Reading…</> : <><HardDriveDownload size={13} /> Back up</>}
               </Btn>
-              <p className="mt-3 text-sm text-muted"><b className="text-fg">Everything</b> also reads the option bytes, the data flash (8 MB) and
-                {' '}the FPGA's flash (2 MB), into one <span className="font-mono">.zip</span>: for a board FreeHDS hasn't run on yet. About 5 minutes.
-                {' '}The scope stops meanwhile and then starts again: press nothing on it, and leave this page and the probe alone.
-                {' '}To restore from it, unzip it and choose <span className="font-mono">gd32f303-flash-a.bin</span>.</p>
-              <Btn className="mt-2" onClick={() => void runFull()} disabled={!live}>
-                {busy === 'full' ? <><Loader2 size={13} className="animate-spin" /> Reading…</> : <><HardDriveDownload size={13} /> Back up everything</>}
-              </Btn>
+              {backedUp && saved.why && <p className="mt-2 text-sm text-amber">Only the MCU's flash was saved: {saved.why}. That is
+                {' '}the part an install changes, so you can go on, or back up again for the rest.</p>}
               {backedUp && <p className="mt-2 overflow-x-auto whitespace-nowrap font-mono text-xs text-success">Saved: MCU flash sha256 {saved.sha}</p>}
             </Section>
             <Section n={3} title="Install FreeHDS">
@@ -296,8 +292,8 @@ export function SwdInstallDialog() {
               </div>
             </Section>
             <Section n={4} title="Restore stock firmware">
-              <p className="mt-1 text-sm text-muted">From this unit's backup: writes the dump's app range back, with the same checks.</p>
-              <FilePick label="Choose hds25s-…-flash.bin, or gd32f303-flash-a.bin…" file={dump} disabled={!!busy}
+              <p className="mt-1 text-sm text-muted">From this unit's backup, unzipped: writes the dump's app range back, with the same checks.</p>
+              <FilePick label="Choose gd32f303-flash-a.bin, or hds25s-…-flash.bin…" file={dump} disabled={!!busy}
                 onPick={(f) => void pick(f).then((p) => p && put({ dump: { ...p, problem: checkDump(p.data), check: null }, confirm: false }))} />
               {dump?.problem && <p className="mt-2 text-sm text-amber">{dump.problem}</p>}
               {dump?.check && (

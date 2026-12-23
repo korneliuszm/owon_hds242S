@@ -94,7 +94,21 @@ export const fullBackupName = (uid: string) => `hds25s-${uid}-full`;
 
 // The files of a backup.py folder, its SHA256SUMS too (`backup.py --check` takes them), and the sidecar of backup()
 export async function fullBackup(sw: Swd, r: Report): Promise<FullBackup> {
-  const { flash, meta } = await backup(sw, r);
+  return addRest(sw, await backup(sw, r), r);
+}
+
+// The page's backup: everything, or if the rest can't be read the MCU's flash alone and why. That much must do for an
+// install: a scope left in an unfinished write can't run the rest, and only an install or a restore repairs it
+export async function pageBackup(sw: Swd, r: Report): Promise<{ flash: Uint8Array; meta: BackupMeta; full: FullBackup | null; why: string }> {
+  const b = await backup(sw, r);
+  try {
+    return { ...b, full: await addRest(sw, b, r), why: '' };
+  } catch (e) {
+    return { ...b, full: null, why: (e as Error).message };
+  }
+}
+
+async function addRest(sw: Swd, { flash, meta }: { flash: Uint8Array; meta: BackupMeta }, r: Report): Promise<FullBackup> {
   const options = await sw.readBlock(OPTIONS, OPTIONS_LEN);
   if (!same(options, await sw.readBlock(OPTIONS, OPTIONS_LEN))) throw new FlashFailed('the two reads of the option bytes differ: read again');
   const { data, fpga } = await spiFlashes(sw, r);
