@@ -340,7 +340,7 @@ class Pulls(unittest.TestCase):
                 path.write_text(head + body)
                 with self.assertRaises(SystemExit) as e:
                     gw_build.read_levels(path)
-                self.assertIn("not made from stock's V8 image", str(e.exception))
+                self.assertIn(f"not made from stock's {gw_build.STOCK} image", str(e.exception))
             path.write_text("ball,level\nA1,1\n")
             with self.assertRaises(SystemExit):
                 gw_build.read_levels(path)
