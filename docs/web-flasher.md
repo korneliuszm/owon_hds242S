@@ -165,13 +165,13 @@ The steps, as `mcuflash.py`:
    `0x0807D83C`/`0x0807D814`, and the two bytes that name the display type, `0x0807D87C`: [re/bringup-notes.md](re/bringup-notes.md)). Install and Restore stay disabled until a backup of the connected unit was saved in this
    session; the write path reads the unit ID again and refuses another.
    Then the rest, as `tools/re/backup.py` (*not yet run on a scope*): the
-   option bytes, the data flash (8 MB) and the FPGA's flash (2 MB), each read twice, saved as `hds25s-<unit ID>-full.zip` with
+   option bytes, the data flash (8 MB) and the FPGA's flash (2 MB), each read twice, saved as `<model>-<unit ID>-backup.zip` (`HDS242S-…`; `scope-…` without a readable record) with
    `backup.py`'s file names and `SHA256SUMS` (unzipped, `backup.py --check` takes the folder) and the sidecar as `backup.json`.
    The two SPI flashes hang on the MCU: watchdog held, halt, PA1 high, then `tools/re/spi_xfer.S` runs from RAM (`src/swd/spicode.ts`
    has its bytes, `src/swd/spiflash.ts` the session), sending only status, ID and read commands. It overwrites the firmware's RAM, so
    the end, a failure too, is a core-only reset: the scope starts again. If the page is closed or the probe pulled out in the
    middle, the scope stays stopped with its power held; connecting again finds that code in RAM and starts the scope. Estimated at about 5 minutes.
-   **If the rest can't be read**, or there is no firmware to start again, the MCU's flash is saved alone (`hds25s-<unit ID>-flash.bin` and `.json`), the page
+   **If the rest can't be read**, or there is no firmware to start again, the MCU's flash is saved alone (`<model>-<unit ID>-flash.bin` and `.json`), the page
    says why, and Install and Restore open all the same: only they repair a scope left in an unfinished write (`pageBackup`).
 3. Install `install.bin` (refused unless `check_install` passes and the record names a model FreeHDS runs on, `MODEL_RE`, `models.md`): `DBGMCU_CTL` `|= 0x100` (watchdog held) and fed, halt, PA1
    high, core-only reset into a halt at the reset vector (`VC_CORERESET`, VECTRESET; the PC must be the bootloader's

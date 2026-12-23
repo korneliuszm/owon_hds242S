@@ -232,7 +232,9 @@ function text(flash: Uint8Array, addr: number) {
 const hexBytes = (flash: Uint8Array, addr: number, n: number) =>
   Array.from(flash.subarray(addr - FLASH, addr - FLASH + n), (x) => x.toString(16).padStart(2, '0')).join('');
 
-export const backupName = (uid: string, ext: 'bin' | 'json') => `hds25s-${uid}-flash.${ext}`;
+// A saved file's name: the model in the unit's record without its board number (HDS242S_1), and the unit ID
+export const backupName = (m: { model: string; uid: string }, end: 'backup.zip' | 'flash.bin' | 'flash.json') =>
+  `${m.model.replace(/_1$/, '').replace(/[^A-Za-z0-9_-]/g, '') || 'scope'}-${m.uid}-${end}`;
 
 // The whole 512 KB, read twice and compared, and its sidecar
 export async function backup(sw: Swd, r: Report): Promise<{ flash: Uint8Array; meta: BackupMeta }> {

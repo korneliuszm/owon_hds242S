@@ -11,7 +11,7 @@ import { Swd } from '../src/swd/adi.ts';
 import {
   MODEL_RE, APP_BASE, COMMIT_MAGIC, COMMIT_PAGE, FLASH, FLASH_END, FLASH_PAGE, FLASH_SIZE, LOADER_TAG_MAGIC, LOADER_TAG_OFF, SLOT_A_BASE,
   SLOT_B_BASE, SLOT_MAGIC, SLOT_SIZE, STAGE0_BASE, STAGE0_TAG_MAGIC, STAGE0_TAG_OFF, STAGE0_VERSION, SWD_HZ,
-  backup, checkDump, checkInstall, checkRestore, contact, guard, identify, install, restore,
+  backup, backupName, checkDump, checkInstall, checkRestore, contact, guard, identify, install, restore,
 } from '../src/swd/gd32.ts';
 import { DATA_FLASH, FPGA_FLASH, SPI_CODE } from '../src/swd/spicode.ts';
 import { fullBackup, pageBackup } from '../src/swd/spiflash.ts';
@@ -611,6 +611,8 @@ for (const [what, set, why] of [
   await assert.rejects(fullBackup((await session(u)).sw, quiet), /no firmware on the scope/); check();
   assert.deepEqual(u.events, ['fwdgt-hold']); check();
 }
+for (const [model, want] of [['HDS242S_1', 'HDS242S-1A'], ['HDS25-2_1', 'HDS25-2-1A'], ['../x', 'x-1A'], ['', 'scope-1A']])
+  { assert.equal(backupName({ model, uid: '1A' }, 'backup.zip'), `${want}-backup.zip`); check(); }
 { // the page's backup: everything where it can
   const u = new FakeGd32(), b = await pageBackup((await session(u)).sw, quiet);
   assert.ok(b.full?.files.some((f) => f.name === 'fpgaflash.bin') && b.why === ''); check();

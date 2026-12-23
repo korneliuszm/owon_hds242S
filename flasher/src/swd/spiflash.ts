@@ -90,7 +90,6 @@ async function startOver(sw: Swd, ctl1: number | null) {
 }
 
 export type FullBackup = { files: { name: string; data: Uint8Array }[]; meta: BackupMeta };
-export const fullBackupName = (uid: string) => `hds25s-${uid}-full`;
 
 // The files of a backup.py folder, its SHA256SUMS too (`backup.py --check` takes them), and the sidecar of backup()
 export async function fullBackup(sw: Swd, r: Report): Promise<FullBackup> {

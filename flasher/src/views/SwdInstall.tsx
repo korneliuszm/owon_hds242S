@@ -11,7 +11,7 @@ import {
   backupName, checkDump, checkInstall, checkRestore, contact, identify, install, restore, sha256, SWD_HZ,
   type Report, type RestoreCheck, type Target,
 } from '../swd/gd32';
-import { fullBackupName, pageBackup } from '../swd/spiflash';
+import { pageBackup } from '../swd/spiflash';
 import { zip } from '../zip';
 import { fetchRelease, fetchReleaseFile, releaseEntry } from '../fw/release';
 import { openProbe, pickProbe } from '../swd/webusb';
@@ -119,14 +119,14 @@ const runBackup = () => step('backup', async (sw) => {
   try {
     const { flash, meta, full, why } = await pageBackup(sw, report);
     if (full) {
-      const name = fullBackupName(meta.uid);
-      download(`${name}.zip`, new Blob([zip(name, full.files) as Uint8Array<ArrayBuffer>], { type: 'application/zip' }));
-      say(`saved ${name}.zip`);
+      const name = backupName(meta, 'backup.zip');
+      download(name, new Blob([zip(name.replace(/\.zip$/, ''), full.files) as Uint8Array<ArrayBuffer>], { type: 'application/zip' }));
+      say(`saved ${name}`);
     } else {
-      download(backupName(meta.uid, 'bin'), new Blob([flash as Uint8Array<ArrayBuffer>], { type: 'application/octet-stream' }));
-      download(backupName(meta.uid, 'json'), new Blob([JSON.stringify(meta, null, 2) + '\n'], { type: 'application/json' }));
+      download(backupName(meta, 'flash.bin'), new Blob([flash as Uint8Array<ArrayBuffer>], { type: 'application/octet-stream' }));
+      download(backupName(meta, 'flash.json'), new Blob([JSON.stringify(meta, null, 2) + '\n'], { type: 'application/json' }));
       say(`the rest failed: ${why}`);
-      say(`saved the MCU's flash alone: ${backupName(meta.uid, 'bin')} and .json`);
+      say(`saved the MCU's flash alone: ${backupName(meta, 'flash.bin')} and .json`);
     }
     put({ saved: { uid: meta.uid, sha: meta.sha256, why } });
   } finally {
@@ -257,10 +257,10 @@ export function SwdInstallDialog() {
               )}
             </Section>
             <Section n={2} title="Back up this unit">
-              <p className="mt-1 text-sm text-muted">Reads the MCU's flash with the calibration, its option bytes, the data flash and the FPGA's
-                {' '}flash, all twice, and saves them as <span className="font-mono">hds25s-&lt;unit ID&gt;-full.zip</span>. Keep it: it is the
-                {' '}only way back to stock. About 5 minutes. The scope stops meanwhile and then starts again: press nothing on it, and leave
-                {' '}this page and the probe alone.</p>
+              <p className="mt-1 text-sm text-muted">Saves Owon's firmware, this scope's calibration, its data flash and the FPGA's flash in
+                {' '}one file, <span className="font-mono">&lt;model&gt;-&lt;unit ID&gt;-backup.zip</span>. Keep it: it is the only way back to stock.</p>
+              <p className="mt-1 text-sm text-muted">Takes about 5 minutes. The scope stops during it and restarts by itself: don't press its
+                {' '}keys, close this page or unplug the probe.</p>
               <Btn className="mt-2" onClick={() => void runBackup()} disabled={!live}>
                 {busy === 'backup' ? <><Loader2 size={13} className="animate-spin" /> Reading…</> : <><HardDriveDownload size={13} /> Back up</>}
               </Btn>
@@ -293,7 +293,7 @@ export function SwdInstallDialog() {
             </Section>
             <Section n={4} title="Restore stock firmware">
               <p className="mt-1 text-sm text-muted">From this unit's backup, unzipped: writes the dump's app range back, with the same checks.</p>
-              <FilePick label="Choose gd32f303-flash-a.bin, or hds25s-…-flash.bin…" file={dump} disabled={!!busy}
+              <FilePick label="Choose gd32f303-flash-a.bin, or …-flash.bin…" file={dump} disabled={!!busy}
                 onPick={(f) => void pick(f).then((p) => p && put({ dump: { ...p, problem: checkDump(p.data), check: null }, confirm: false }))} />
               {dump?.problem && <p className="mt-2 text-sm text-amber">{dump.problem}</p>}
               {dump?.check && (
