@@ -105,7 +105,11 @@ def make(count, seed, curves=0):
     for c in cases:
         c["sinc"] = False
         order_peaks(c)
-    return cases + with_curve(cases, curves, random.Random(seed + 2))
+    cases += with_curve(cases, curves, random.Random(seed + 2))
+    pens = random.Random(seed + 3)              # TRACE_INTERP bit 1, half of them: the pictures stay as they were
+    for c in cases:
+        c["thin"] = pens.random() < 0.5
+    return cases
 
 
 def with_curve(cases, count, rnd):
@@ -166,7 +170,7 @@ def text(c):
             f"{c['step'] >> 8:x} {c['step'] & 255:x} {c['gain_a']:x} {c['gain_b']:x} {c['pos_a'] & 0xFFFF:x} "
             f"{c['pos_b'] & 0xFFFF:x} "
             f"{c['show']} {int(c['grid'])} {int(c['busy'])} {int(c['cancel'])} {int(c['wrap'])} {c['unit']} "
-            f"{int(c['sinc'])} "
+            f"{int(c['sinc']) + 2 * int(c['thin'])} "
             + " ".join(f"{w:04x}" for w in c["rec"]))
 
 
@@ -273,11 +277,11 @@ def columns(c):
         rows.append([None if v is None else (119 - pos - v[1] * gain // 65536, 119 - pos - v[0] * gain // 65536)
                      for v, gain, pos in zip(sp, (c["gain_a"], c["gain_b"]), (c["pos_a"], c["pos_b"]))])
     out = []
-    for i in range(COLS):                       # the pen: columns i - 2 to i, a row wider each way, clipped
-        ent = []
+    for i in range(COLS):                       # the pen: columns i - 2 to i, a row wider each way, clipped; thin: i - 1
+        ent, wide = [], int(not c.get("thin"))
         for ch in (0, 1):
-            got = [rows[j][ch] for j in (i - 2, i - 1, i) if j >= 0 and rows[j][ch] is not None]
-            ent.append((clip(min(g[0] for g in got) - 1), clip(max(g[1] for g in got) + 1)) if got else None)
+            got = [rows[j][ch] for j in range(i - 1 - wide, i + wide) if j >= 0 and rows[j][ch] is not None]
+            ent.append((clip(min(g[0] for g in got) - wide), clip(max(g[1] for g in got) + wide)) if got else None)
         out.append(ent)
     return out
 

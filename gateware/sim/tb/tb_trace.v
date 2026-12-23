@@ -200,7 +200,7 @@ module tb_trace;
                 r32 = $urandom;
                 write(`R_TRACE_START0 + k, r32[15:0]);
                 if (k == 1) write(`R_TRACE_STEP_FINE, r32[31:16]);
-                if (k == 2) write(`R_TRACE_INTERP, v[19] == 0);
+                if (k == 2) write(`R_TRACE_INTERP, v[19] ^ 3);
                 if (v[15] != 0 && k == 2) shown = 0;     // the record goes: the pass ends unshown
             end
             waited = 0;
