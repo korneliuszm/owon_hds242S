@@ -652,8 +652,8 @@ static void draw_coverage(void) {
     pair_num(1, y, 8, "Bytes discarded", mb.lost, UI_TEXT);
 }
 void mb_draw(void) {
-    static const struct col regs[] = {{"ID", 38, GFX_RIGHT}, {"Address", 60, GFX_RIGHT}, {"Value", 58, GFX_RIGHT},
-                                      {"Previous", 58, GFX_RIGHT}, {"Changes", 56, GFX_RIGHT}, {"Source", 44, GFX_LEFT}};
+    static const struct col regs[] = {{"ID", 30, GFX_RIGHT}, {"Address", 58, GFX_RIGHT}, {"Value", 54, GFX_RIGHT},
+                                      {"Previous", 58, GFX_RIGHT}, {"Changes", 64, GFX_RIGHT}, {"Source", 50, GFX_LEFT}};
     static const struct col lean_regs[] = {{"ID", 50, GFX_RIGHT}, {"Address", 88, GFX_RIGHT}, {"Value", 88, GFX_RIGHT},
                                            {"Changes", 88, GFX_RIGHT}};
     static const struct col frames[] = {{"Time, s", 72, GFX_RIGHT}, {"ID", 40, GFX_RIGHT}, {"FC", 34, GFX_RIGHT},
