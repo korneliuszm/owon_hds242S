@@ -202,7 +202,8 @@ To test on hardware, in this order (the owner's unit, debugprobe wired as the pi
 4. Install `build/install.bin` on the scope already on FreeHDS (it rewrites the same app range): watch the log's PC
    line (the core-only reset), the time (estimated under a minute at 2 MHz), and that the scope starts FreeHDS.
 5. `npm run hw:swd -- full <folder>`, then `python3 tools/re/backup.py --check <folder>`: complete; the FPGA's flash and the option
-   bytes equal an earlier `backup.py`'s, and the scope starts again. Then **Back up everything** in Chrome.
+   bytes equal those of a `backup.py` run just before or after, and the scope starts again. With our FPGA image installed, `--check` says that
+   `0xD0000`-`0x18FFFF` is not blank (stock's kept copy is there): no fault of the reading. Then **Back up everything** in Chrome.
 6. If the owner wants the round trip: Restore from the stock dump (`out/firmware/gd32f303-flash-a.bin`), check stock
    starts, then Install again. `mcuflash.py` stays the fallback for every step.
 
