@@ -2,6 +2,7 @@
 // restore-app). Only FMC page erase and halfword program, only inside 0x0800C800-0x0807CFFF (docs/web-flasher.md).
 import { crc32, hex8 } from '../fw/update';
 import { Swd, SwdError, REG_PC, REG_SPECIAL, type Batch } from './adi';
+import { DATA_FLASH, FPGA_FLASH, SPI_CODE } from './spicode';
 
 // Repeated from FreeHDS src/layout.h (tools/check_layout.py compares them)
 export const FLASH_PAGE = 0x800;
@@ -33,7 +34,7 @@ export const FLASH = 0x08000000;
 export const FLASH_SIZE = 0x80000;
 const DUMP_BOOT_END = STAGE0_BASE; // Owon's bootloader: 0x08000000-0x0800C7FF
 const UID = 0x1ffff7e8, FLASH_KB = 0x1ffff7e0, DBGMCU_IDCODE = 0xe0042000, DBGMCU_CTL = 0xe0042004, FWDGT_HOLD = 0x100;
-const PARAM = 0x0807d000, REC_VERSION = 0x0807d814, REC_MODEL = 0x0807d83c;
+const PARAM = 0x0807d000, REC_VERSION = 0x0807d814, REC_MODEL = 0x0807d83c, REC_PANEL = 0x0807d87c;
 // The boards FreeHDS runs on, by the model string in the unit's record: as tools/re/mcuflash.py and src/model.c
 export const MODEL_RE = "^HDS2(-25-2|-25|42|52|72)S?_1$";
 const RCU_APB2EN = 0x40021018, GPIOA_CTL0 = 0x40010800, GPIOA_BOP = 0x40010810, FWDGT_CTL = 0x40003000;
@@ -52,7 +53,7 @@ export type Report = { log(text: string): void; progress(phase: string, done: nu
 
 const hex = (n: number) => `0x${(n >>> 0).toString(16).padStart(8, '0')}`;
 const u32 = (b: Uint8Array, o: number) => (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0;
-const same = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((x, i) => x === b[i]);
+export const same = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((x, i) => x === b[i]);
 
 export async function sha256(b: Uint8Array) {
   const d = new Uint8Array(await crypto.subtle.digest('SHA-256', b as Uint8Array<ArrayBuffer>));
@@ -163,7 +164,7 @@ async function readUid(sw: Swd) {
 
 // The bootloader's watchdog runs on while the core is halted, and its reset switches the scope off after 19 s
 // (docs/hardware): so hold it for a halted core (bit 8), and fill it up, before anything else
-async function holdWatchdog(sw: Swd) {
+export async function holdWatchdog(sw: Swd) {
   await sw.write32(DBGMCU_CTL, ((await sw.read32(DBGMCU_CTL)) | FWDGT_HOLD) >>> 0);
   await feed(sw);
 }
@@ -172,16 +173,30 @@ const bootEntry = async (sw: Swd) => ((await sw.read32(FLASH + 4)) & ~1) >>> 0;
 
 // May a core found halted run on? Not in an unfinished write (our session: the bootloader's entry with interrupts masked),
 // not in a tool's code in RAM, not without an app: the bootloader would drop the power hold
-async function mayRun(sw: Swd) {
+export async function mayRun(sw: Swd) {
   const pc = await sw.readCoreReg(REG_PC), primask = (await sw.readCoreReg(REG_SPECIAL)) & 1;
   if (pc < FLASH || pc >= FLASH + FLASH_SIZE || (primask && pc === await bootEntry(sw))) return false;
   return (await sw.read32(STAGE0_BASE)) !== 0xffffffff;
+}
+
+// Halted in the full backup's code (spiflash.ts): its page was closed or the probe pulled out
+async function inSpiRead(sw: Swd) {
+  const pc = await sw.readCoreReg(REG_PC), n = DATA_FLASH.code.length;
+  if (pc < SPI_CODE || pc >= SPI_CODE + n) return false;
+  const ram = await sw.readBlock(SPI_CODE, n);
+  return (same(ram, DATA_FLASH.code) || same(ram, FPGA_FLASH.code)) && (await sw.read32(STAGE0_BASE)) !== 0xffffffff;
 }
 
 // Right after connecting. A probe may stop the core by itself (yapicoprobe, 2026-12-19): it is started again where safe
 export async function contact(sw: Swd, r: Report): Promise<'running' | 'resumed' | 'halted'> {
   await holdWatchdog(sw);
   if (!(await sw.halted())) return 'running';
+  if (await inSpiRead(sw)) {
+    await holdPower(sw);
+    if (!(await sw.resetRun())) throw new SwdError('the core did not start again: switch the scope off and on');
+    r.log('the scope was stopped in a full backup cut short: started again');
+    return 'resumed';
+  }
   if (!(await mayRun(sw))) {
     r.log('the core was found halted in an unfinished write: left halted; install or restore to finish it');
     return 'halted';
@@ -203,7 +218,7 @@ export async function identify(sw: Swd): Promise<Target> {
 
 export type BackupMeta = {
   uid: string; date: string; size: number; sha256: string; crc32: string; param: string;
-  model: string; version: string; dpidr: string; idcode: string; app: string;
+  model: string; version: string; panel: string; dpidr: string; idcode: string; app: string;
 };
 
 // A NUL-ended printable string of up to 20 bytes at ADDR in the dump, '' if none
@@ -213,6 +228,9 @@ function text(flash: Uint8Array, addr: number) {
   const s = b.subarray(0, n < 0 ? b.length : n);
   return s.length && s.every((c) => c >= 0x20 && c < 0x7f) ? String.fromCharCode(...s) : '';
 }
+
+const hexBytes = (flash: Uint8Array, addr: number, n: number) =>
+  Array.from(flash.subarray(addr - FLASH, addr - FLASH + n), (x) => x.toString(16).padStart(2, '0')).join('');
 
 export const backupName = (uid: string, ext: 'bin' | 'json') => `hds25s-${uid}-flash.${ext}`;
 
@@ -226,23 +244,24 @@ export async function backup(sw: Swd, r: Report): Promise<{ flash: Uint8Array; m
   if ((await readUid(sw)) !== t.uid) throw new FlashFailed('the unit ID changed during the read');
   const meta: BackupMeta = {
     uid: t.uid, date: new Date().toISOString(), size: FLASH_SIZE, sha256: await sha256(first), crc32: hex8(crc32(first)),
-    param: Array.from(first.subarray(PARAM - FLASH, PARAM - FLASH + 16), (x) => x.toString(16).padStart(2, '0')).join(''),
-    model: text(first, REC_MODEL), version: text(first, REC_VERSION), dpidr: t.dpidr, idcode: t.idcode, app: t.app,
+    param: hexBytes(first, PARAM, 16),
+    model: text(first, REC_MODEL), version: text(first, REC_VERSION),
+    panel: hexBytes(first, REC_PANEL, 2), dpidr: t.dpidr, idcode: t.idcode, app: t.app,
   };
   if (await sw.halted()) await contact(sw, r); // the probe may stop the core later than at contact
-  r.log(`backup: sha256 ${meta.sha256}${meta.model ? `, ${meta.model} ${meta.version}` : ''}`);
+  r.log(`backup: sha256 ${meta.sha256}${meta.model ? `, ${meta.model} ${meta.version}, display type bytes ${meta.panel}` : ''}`);
   return { flash: first, meta };
 }
 
 // --- The write session (mcuflash.py SESSION and program_app)
 
-async function holdPower(sw: Swd) { // PA1 = power hold: GPIOA clock on, PA1 push-pull output, high
+export async function holdPower(sw: Swd) { // PA1 = power hold: GPIOA clock on, PA1 push-pull output, high
   await sw.write32(RCU_APB2EN, (await sw.read32(RCU_APB2EN)) | 0x4);
   await sw.write32(GPIOA_CTL0, (((await sw.read32(GPIOA_CTL0)) & ~0xf0) | 0x30) >>> 0);
   await sw.write32(GPIOA_BOP, 0x2);
 }
 
-const feed = (sw: Swd) => sw.write32(FWDGT_CTL, 0xaaaa);
+export const feed = (sw: Swd) => sw.write32(FWDGT_CTL, 0xaaaa);
 
 // FWDGT held; halt; power held; core-only reset into a halt; power held again; PRIMASK set
 async function prepare(sw: Swd, r: Report) {

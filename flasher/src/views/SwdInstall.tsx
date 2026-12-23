@@ -11,11 +11,13 @@ import {
   backup, backupName, checkDump, checkInstall, checkRestore, contact, identify, install, restore, sha256, SWD_HZ,
   type Report, type RestoreCheck, type Target,
 } from '../swd/gd32';
+import { fullBackup, fullBackupName } from '../swd/spiflash';
+import { zip } from '../zip';
 import { fetchRelease, fetchReleaseFile, releaseEntry } from '../fw/release';
 import { openProbe, pickProbe } from '../swd/webusb';
 import { Btn, download } from '../ui';
 
-type Busy = null | 'connect' | 'backup' | 'install' | 'check' | 'restore';
+type Busy = null | 'connect' | 'backup' | 'full' | 'install' | 'check' | 'restore';
 type Picked = { name: string; data: Uint8Array; sha: string };
 type Image = Picked & { problems: string[] };
 type SwdState = {
@@ -118,6 +120,21 @@ const runBackup = () => step('backup', async (sw) => {
   say(`saved ${backupName(meta.uid, 'bin')} and .json`);
 });
 
+const stay = (e: BeforeUnloadEvent) => e.preventDefault(); // a closed page would leave the scope stopped
+
+const runFull = () => step('full', async (sw) => {
+  window.addEventListener('beforeunload', stay);
+  try {
+    const { files, meta } = await fullBackup(sw, report);
+    const name = fullBackupName(meta.uid);
+    download(`${name}.zip`, new Blob([zip(name, files) as Uint8Array<ArrayBuffer>], { type: 'application/zip' }));
+    put({ saved: { uid: meta.uid, sha: meta.sha256 } });
+    say(`saved ${name}.zip`);
+  } finally {
+    window.removeEventListener('beforeunload', stay);
+  }
+});
+
 const finish = async (done: 'install' | 'restore') => {
   await dropProbe();
   put({ done, target: null });
@@ -190,7 +207,9 @@ function FilePick({ label, file, disabled, onPick }: { label: string; file: Pick
   );
 }
 
-const PHASE: Record<string, string> = { read: 'Reading', erase: 'Erasing', program: 'Programming', verify: 'Verifying' };
+const PHASE: Record<string, string> = {
+  read: 'Reading the MCU', dataflash: 'Reading the data flash', fpgaflash: "Reading the FPGA's flash", erase: 'Erasing', program: 'Programming', verify: 'Verifying',
+};
 
 export function SwdInstallDialog() {
   const s = useSwd();
@@ -244,7 +263,14 @@ export function SwdInstallDialog() {
               <Btn className="mt-2" onClick={() => void runBackup()} disabled={!live}>
                 {busy === 'backup' ? <><Loader2 size={13} className="animate-spin" /> Reading…</> : <><HardDriveDownload size={13} /> Back up</>}
               </Btn>
-              {backedUp && <p className="mt-2 overflow-x-auto whitespace-nowrap font-mono text-xs text-success">Saved: sha256 {saved.sha}</p>}
+              <p className="mt-3 text-sm text-muted"><b className="text-fg">Everything</b> also reads the option bytes, the data flash (8 MB) and
+                {' '}the FPGA's flash (2 MB), into one <span className="font-mono">.zip</span>: for a board FreeHDS hasn't run on yet. About 5 minutes.
+                {' '}The scope stops meanwhile and then starts again: press nothing on it, and leave this page and the probe alone.
+                {' '}To restore from it, unzip it and choose <span className="font-mono">gd32f303-flash-a.bin</span>.</p>
+              <Btn className="mt-2" onClick={() => void runFull()} disabled={!live}>
+                {busy === 'full' ? <><Loader2 size={13} className="animate-spin" /> Reading…</> : <><HardDriveDownload size={13} /> Back up everything</>}
+              </Btn>
+              {backedUp && <p className="mt-2 overflow-x-auto whitespace-nowrap font-mono text-xs text-success">Saved: MCU flash sha256 {saved.sha}</p>}
             </Section>
             <Section n={3} title="Install FreeHDS">
               {fromRel ? (
@@ -271,7 +297,7 @@ export function SwdInstallDialog() {
             </Section>
             <Section n={4} title="Restore stock firmware">
               <p className="mt-1 text-sm text-muted">From this unit's backup: writes the dump's app range back, with the same checks.</p>
-              <FilePick label="Choose hds25s-…-flash.bin…" file={dump} disabled={!!busy}
+              <FilePick label="Choose hds25s-…-flash.bin, or gd32f303-flash-a.bin…" file={dump} disabled={!!busy}
                 onPick={(f) => void pick(f).then((p) => p && put({ dump: { ...p, problem: checkDump(p.data), check: null }, confirm: false }))} />
               {dump?.problem && <p className="mt-2 text-sm text-amber">{dump.problem}</p>}
               {dump?.check && (

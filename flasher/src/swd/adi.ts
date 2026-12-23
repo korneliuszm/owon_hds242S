@@ -21,6 +21,7 @@ const DHCSR = 0xe000edf0, DCRSR = 0xe000edf4, DCRDR = 0xe000edf8, DEMCR = 0xe000
 const DBGKEY = 0xa05f0000, C_DEBUGEN = 1, C_HALT = 2, S_REGRDY = 1 << 16, S_HALT = 1 << 17;
 const REGWNR = 1 << 16, VC_CORERESET = 1, VECTKEY = 0x05fa0000, VECTRESET = 1;
 export const REG_PC = 15;
+const REG_XPSR = 16, XPSR_T = 0x01000000, XPSR_IT = 0x0600fc00;
 export const REG_SPECIAL = 0x14; // special: CONTROL, FAULTMASK, BASEPRI, PRIMASK (bits 7:0)
 const HALT_MS = 500;
 
@@ -220,8 +221,8 @@ export class Swd {
 
   // --- Cortex-M core
 
-  private async untilDhcsr(bit: number, what: string) {
-    for (const end = Date.now() + HALT_MS; ;) {
+  private async untilDhcsr(bit: number, what: string, ms = HALT_MS) {
+    for (const end = Date.now() + ms; ;) {
       const v = await this.read32(DHCSR);
       if (v & bit) return v;
       if (Date.now() > end) throw new SwdError(`${what}: timeout (DHCSR 0x${v.toString(16)})`);
@@ -250,6 +251,17 @@ export class Swd {
     await this.write32(DCRDR, v);
     await this.write32(DCRSR, sel | REGWNR);
     await this.untilDhcsr(S_REGRDY, 'core register write');
+  }
+
+  // Runs code in RAM at PC with r0-r3, interrupts masked, until its BKPT; the core must be halted
+  async call(pc: number, args: number[], ms: number) {
+    for (const [i, v] of args.entries()) await this.writeCoreReg(i, v);
+    await this.writeCoreReg(REG_PC, pc);
+    // The halted code's IT state would skip our first instructions
+    await this.writeCoreReg(REG_XPSR, (((await this.readCoreReg(REG_XPSR)) & ~XPSR_IT) | XPSR_T) >>> 0);
+    await this.writeCoreReg(REG_SPECIAL, ((await this.readCoreReg(REG_SPECIAL)) | 1) >>> 0);
+    await this.write32(DHCSR, DBGKEY | C_DEBUGEN);
+    await this.untilDhcsr(S_HALT, 'code in RAM', ms);
   }
 
   // Core-only reset into a halt at the reset vector (VC_CORERESET, then VECTRESET); returns the PC there.

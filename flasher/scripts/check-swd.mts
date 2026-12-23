@@ -1,6 +1,10 @@
 // Self-check for src/swd/ (first install over SWD, as tools/re/mcuflash.py) against a fake CMSIS-DAP probe and a fake
 // GD32F303: DP/AP, 512 KB flash with the FMC's rules, the core's debug registers, PA1 and the watchdog. Run: `npm run check`.
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { crc32 } from '../src/fw/update.ts';
 import { Dap, type Transport } from '../src/swd/dap.ts';
 import { Swd } from '../src/swd/adi.ts';
@@ -9,6 +13,9 @@ import {
   SLOT_B_BASE, SLOT_MAGIC, SLOT_SIZE, STAGE0_BASE, STAGE0_TAG_MAGIC, STAGE0_TAG_OFF, STAGE0_VERSION, SWD_HZ,
   backup, checkDump, checkInstall, checkRestore, contact, guard, identify, install, restore,
 } from '../src/swd/gd32.ts';
+import { DATA_FLASH, FPGA_FLASH, SPI_CODE } from '../src/swd/spicode.ts';
+import { fullBackup } from '../src/swd/spiflash.ts';
+import { zip } from '../src/zip.ts';
 import { check, passed } from './count.mts';
 
 const UID = [0x01234567, 0x89abcdef, 0x31323334];
@@ -17,6 +24,8 @@ const BOOT_ENTRY = 0x08000144;
 const put32 = (b: Uint8Array, o: number, v: number) => new DataView(b.buffer, b.byteOffset).setUint32(o, v >>> 0, true);
 const get32 = (b: Uint8Array, o: number) => new DataView(b.buffer, b.byteOffset).getUint32(o, true);
 const fill = (b: Uint8Array, from: number, to: number, seed: number) => { for (let i = from; i < to; i++) b[i] = (i * 131 + seed) & 0xff; };
+
+const chip = (log2: number, seed: number) => { const b = new Uint8Array(2 ** log2); for (let i = 0; i < b.length; i++) b[i] = ((i * 131) ^ (i >>> 8) ^ seed) & 0xff; return b; };
 
 // --- the fake GD32F303: what mcuflash's session touches, strict about everything else
 class FakeGd32 {
@@ -29,7 +38,18 @@ class FakeGd32 {
   corruptAt = -1; // a halfword that programs wrong (a weak cell): only the read back can see it
   skipErase = -1; // a page whose erase does nothing
 
+  ram = new Uint8Array(0x10000);
+  regs = [0, 0, 0, 0]; xpsr = 0x0600fc00; // halted inside an IT block
+  apb1 = 0; ctl1B = 0x44444444; octlB = 0;
+  // Smaller chips than the scope's, for time; the size goes by the ID
+  chips = { dataflash: chip(0x10, 5), fpgaflash: chip(0x11, 9) };
+  wip = 0; // status reads the data flash stays busy for
+  flipAt = -1; // the data flash transaction in which one bit reads wrong
+  hang = false; calls = 0;
+
   constructor() {
+    this.chips.fpgaflash.set([0xcc, 0x55, 0xaa, 0x33, 0xf0, 0, 0, 6, 0, 1, 0x4c, 0x35], 0x20);
+    this.chips.fpgaflash.fill(0xff, 0, 0x20);
     fill(this.flash, 0, FLASH_SIZE, 7);
     put32(this.flash, 0, 0x2000fa68);
     put32(this.flash, 4, BOOT_ENTRY | 1);
@@ -41,6 +61,30 @@ class FakeGd32 {
     this.flash.set([0x13, 0x5f, 0xc5, 0x5c, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff], 0x7d000);
     this.flash.set([...new TextEncoder().encode('V8.8.0'), 0, 0], 0x7d814);
     this.flash.set([...new TextEncoder().encode('HDS2-25-2S_1'), 0, 0], 0x7d83c);
+  }
+
+  // The RAM code's run: only spicode.ts, only in a safe session, with its bus's pins set up
+  private runRam() {
+    const bus = [DATA_FLASH, FPGA_FLASH].find((b) => b.code.every((x, i) => this.ram[i] === x));
+    if (!bus) throw new Error('unknown code in RAM');
+    if (this.xpsr !== 0x01000000) throw new Error('xPSR: Thumb bit or IT state');
+    this.ready('SPI transaction');
+    if (bus === FPGA_FLASH && (!(this.apb1 & 0x4000) || this.ctl1B !== 0xb4b34444 || !(this.octlB & 0x1000))) throw new Error("SPI1's pins or clock");
+    this.event(bus.name);
+    this.calls++;
+    if (this.hang) return;
+    const [tx, n, rx, len] = this.regs, mem = this.chips[bus.name];
+    const c = Array.from(this.ram.subarray(tx - 0x20000000, tx - 0x20000000 + n));
+    const out = this.ram.subarray(rx - 0x20000000, rx - 0x20000000 + len);
+    if (out.length !== len) throw new Error('past the RAM');
+    if (n === 1 && c[0] === 5) out.fill(bus === DATA_FLASH && this.wip-- > 0 ? 1 : 0);
+    else if (n === 1 && c[0] === 0x9f) out.set([0xc8, 0x40, Math.log2(mem.length)]);
+    else if (n === 4 && c[0] === 3) out.set(mem.subarray((c[1] << 16) | (c[2] << 8) | c[3]).subarray(0, len));
+    else throw new Error(`SPI command ${c}: only status, ID and read`);
+    if (this.calls === this.flipAt) out[77] ^= 4;
+    this.halted = true;
+    this.cHalt = true;
+    this.pc = SPI_CODE + 0x48;
   }
 
   pa1High = () => (this.rcu & 4) !== 0 && ((this.gpioCtl0 >> 4) & 0xf) === 0x3 && (this.octl & 2) !== 0;
@@ -61,7 +105,11 @@ class FakeGd32 {
   read32(a: number): number {
     if (a >= FLASH && a < FLASH + FLASH_SIZE) return get32(this.flash, a - FLASH);
     if (a >= 0x1ffff7e8 && a < 0x1ffff7f4) return UID[(a - 0x1ffff7e8) / 4];
+    if (a >= 0x20000000 && a < 0x20010000) return get32(this.ram, a - 0x20000000);
+    if (a >= 0x1ffff800 && a < 0x1ffff810) return 0x00ff5aa5 + a;
     switch (a) {
+      case 0x4002101c: return this.apb1;
+      case 0x40010c04: return this.ctl1B;
       case 0x1ffff7e0: return 0xffff0200;
       case 0xe0042000: return 0x21040414;
       case 0xe0042004: return this.dbgmcu;
@@ -84,7 +132,14 @@ class FakeGd32 {
     this.writes++;
     if (a >= FLASH && a < FLASH + FLASH_SIZE) return this.program(a, v, size);
     if (size !== 4) throw new Error(`halfword write to 0x${a.toString(16)}`);
+    if (a >= 0x20000000 && a < 0x20010000) {
+      if (!this.halted) throw new Error('RAM written while the firmware runs');
+      return put32(this.ram, a - 0x20000000, v);
+    }
     switch (a) {
+      case 0x4002101c: this.apb1 = v; return;
+      case 0x40010c04: this.ctl1B = v; return;
+      case 0x40010c10: this.octlB = (this.octlB | (v & 0xffff)) & ~(v >>> 16); return;
       case 0xe000edf0: return this.dhcsr(v);
       case 0xe000edf4: return this.dcrsr(v);
       case 0xe000edf8: this.dcrdr = v; return;
@@ -108,12 +163,19 @@ class FakeGd32 {
     this.debugen = (v & 1) !== 0;
     this.cHalt = (v & 2) !== 0;
     if (this.cHalt && !this.halted) { this.halted = true; this.event('halt'); if (!(this.dbgmcu & 0x100)) this.unheld++; }
-    if (!this.cHalt && this.halted) { this.halted = false; this.event('run'); }
+    if (!this.cHalt && this.halted) {
+      if (this.pc === SPI_CODE) this.runRam();
+      else this.event('run');
+      this.halted = this.cHalt;
+    }
   }
 
   private dcrsr(v: number) {
     if (!this.halted) throw new Error('core register access while running');
     const sel = v & 0x7f, write = (v & 0x10000) !== 0;
+    if (sel < 4 && write) { this.regs[sel] = this.dcrdr; return; }
+    if (sel === 16) { if (write) this.xpsr = this.dcrdr; else this.dcrdr = this.xpsr; return; }
+    if (sel === 15 && write && this.dcrdr === SPI_CODE) { this.pc = SPI_CODE; return; }
     if (sel !== 15 && sel !== 0x14) throw new Error(`core register ${sel}`);
     if (write && sel === 0x14) { this.special = this.dcrdr; if (v & 1 || this.dcrdr & 1) this.event('primask'); }
     else if (write) throw new Error('PC written');
@@ -466,6 +528,7 @@ assert.equal(meta.uid, UID_TEXT); check();
 assert.equal(meta.model, 'HDS2-25-2S_1'); check();
 assert.equal(meta.version, 'V8.8.0'); check();
 assert.equal(meta.param, '135fc55c0000000000000000ffffffff'); check();
+assert.equal(meta.panel, Buffer.from(before.subarray(0x7d87c, 0x7d87e)).toString('hex')); check();
 assert.equal(meta.sha256.length, 64); check();
 
 { // the probe stops the core during the read: it runs again at the end
@@ -474,6 +537,79 @@ assert.equal(meta.sha256.length, 64); check();
   let n = 0;
   await backup(s, { log: () => {}, progress: () => { if (n++ === 5) late.halted = late.cHalt = true; } });
   assert.deepEqual(late.events, ['fwdgt-hold', 'run']); check();
+}
+
+// --- the full backup: both SPI flashes too, nothing in any flash changed, the bus given back, the firmware started over
+{
+  const u = new FakeGd32(), was = u.flash.slice(), phases = new Set<string>();
+  u.wip = 3;
+  const { sw: s } = await session(u);
+  const { files, meta: m } = await fullBackup(s, { log: () => {}, progress: (p) => phases.add(p) });
+  const by = Object.fromEntries(files.map((f) => [f.name, f.data]));
+  assert.deepEqual(by['gd32f303-flash-a.bin'], was); check();
+  assert.deepEqual(by['dataflash.bin'], u.chips.dataflash); check();
+  assert.deepEqual(by['fpgaflash.bin'], u.chips.fpgaflash); check();
+  assert.equal(by['gd32f303-optbytes.bin'].length, 16); check();
+  assert.equal(new TextDecoder().decode(by.SHA256SUMS).split('\n')[0], `${m.sha256}  gd32f303-flash-a.bin`); check();
+  assert.deepEqual(u.flash, was); check();
+  order(u.events, ['fwdgt-hold', 'halt', 'pa1-high', 'dataflash', 'fpgaflash', 'pa1-high', 'vectreset', 'run']); check();
+  assert.equal(u.events.at(-1), 'run'); check();
+  assert.ok(!u.halted && !(u.demcr & 1) && u.ctl1B === 0x44444444 && u.unheld === 0); check();
+  assert.deepEqual([...phases], ['read', 'dataflash', 'fpgaflash']); check();
+
+  const dir = mkdtempSync(join(tmpdir(), 'zip-'));
+  try { // as another program reads it, where Python is there
+    const file = join(dir, 'x.zip');
+    writeFileSync(file, zip('unit', files));
+    const p = spawnSync('python3', ['-I', '-m', 'zipfile', '-e', file, dir], { encoding: 'utf8' });
+    if (!p.error) {
+      assert.equal(p.status, 0, p.stderr); check();
+      for (const f of files) assert.deepEqual(new Uint8Array(readFileSync(join(dir, 'unit', f.name))), f.data);
+      check();
+    }
+    // The bytes in spicode.ts are spi_xfer.S's
+    for (const b of [DATA_FLASH, FPGA_FLASH]) {
+      const defs = [['SPI', b.spi], ['GPIO', b.gpio], ['CSMASK', b.csmask]].map(([k, v]) => `--defsym=${k}=${v}`);
+      const as = spawnSync('arm-none-eabi-as', [...defs, '-o', join(dir, 'x.o'), '../tools/re/spi_xfer.S'], { encoding: 'utf8' });
+      if (as.error) continue; // not on the Pages runner
+      assert.equal(as.status, 0, as.stderr);
+      assert.equal(spawnSync('arm-none-eabi-objcopy', ['-O', 'binary', join(dir, 'x.o'), join(dir, 'x.bin')]).status, 0);
+      assert.deepEqual(new Uint8Array(readFileSync(join(dir, 'x.bin'))), b.code); check();
+    }
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+}
+// Failures: the firmware starts over, the bus given back, no backup returned
+for (const [what, set, why] of [
+  ['a bit read wrong', (u) => { u.flipAt = 5; }, /dataflash: the two reads differ.*starts again/],
+  ['no chip', (u) => { u.chips.fpgaflash = new Uint8Array(2); }, /fpgaflash: no believable flash ID.*starts again/],
+] as [string, (u: FakeGd32) => void, RegExp][]) {
+  const u = new FakeGd32();
+  set(u);
+  await assert.rejects(fullBackup((await session(u)).sw, quiet), why, what); check();
+  assert.ok(!u.halted && u.events.at(-1) === 'run' && u.ctl1B === 0x44444444, what); check();
+}
+{ // code that never ends: stopped after its time, and started over
+  const u = new FakeGd32();
+  u.hang = true;
+  await assert.rejects(fullBackup((await session(u)).sw, quiet), /code in RAM: timeout.*starts again/); check();
+  assert.ok(!u.halted && u.events.at(-1) === 'run'); check();
+}
+{ // the page closed in the middle: the next contact starts the scope again
+  const u = new FakeGd32();
+  u.halted = u.cHalt = u.debugen = true;
+  u.pc = SPI_CODE + 0x48;
+  u.special = 1;
+  u.ram.set(FPGA_FLASH.code);
+  assert.equal(await contact((await session(u)).sw, quiet), 'resumed'); check();
+  order(u.events, ['fwdgt-hold', 'pa1-high', 'vectreset', 'run']); check();
+}
+{ // no firmware to start again: nothing is halted
+  const u = new FakeGd32();
+  u.flash.fill(0xff, STAGE0_BASE - FLASH, FLASH_END - FLASH);
+  await assert.rejects(fullBackup((await session(u)).sw, quiet), /no firmware on the scope/); check();
+  assert.deepEqual(u.events, ['fwdgt-hold']); check();
 }
 
 // --- refusals: nothing halted, nothing erased

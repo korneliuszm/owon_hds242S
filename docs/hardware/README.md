@@ -172,7 +172,8 @@ In `out/firmware/` (git-ignored: Owon's firmware stays out of git). Firmware rep
 
 | `fpgaflash.bin` (two passes, identical) | SPI1 FPGA configuration flash, 2 MB | `1dc9e1ecdb9c3d46814ec2c7bfb5fd6d077f6924db2ef7db631b8184500695b6` |
 
-- A new unit: `tools/re/backup.py` makes all of these files in one go, into `out/backup/<unique ID>/`.
+- A new unit: `tools/re/backup.py` makes all of these files in one go, into `out/backup/<unique ID>/`; the browser flasher's
+  **Back up everything** saves the same files as a `.zip` ([web-flasher.md](../web-flasher.md)).
 - Both SPI flashes are read by `tools/re/spiflash.py dump spi0|spi1` (debugprobe, 500 kHz SWD). It freezes the
   watchdog (`FWDGT_HOLD`), halts the MCU, drives PA1 (power hold) high, runs `tools/re/spi_xfer.S` from RAM in 32 KB
   chunks, reads the chip twice (size from the JEDEC ID), then (after a failure too) resets the core: the scope reboots. About 26 KB/s.

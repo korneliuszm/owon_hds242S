@@ -85,7 +85,7 @@ Open on it:
 On the next model (272, or one without the S), first:
 
 0. The version on its About page: V11 is a [1 MB board](#the-1-mb-boards), stop there. The tools check the MCU themselves.
-1. Back up as in [install-recovery.md](install-recovery.md), and note the record's model and version strings. V1.7 lacks 13 of the
+1. Back up everything (`tools/re/backup.py`, or the browser flasher's **Back up everything**, [web-flasher.md](web-flasher.md)), and note the record's model and version strings. V1.7 lacks 13 of the
    FPGA's registers: stop there.
 2. `:DEBug:DFLASH?`: the chip's ID and `state=ready`. `region not ours` means stock's files reach into our region: look in stock's FAT
    (the dump) for user files above `0x100000` before the first log (`0x200000` up). Storing an FPGA image looks by itself and refuses.

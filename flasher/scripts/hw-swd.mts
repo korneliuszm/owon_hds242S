@@ -1,15 +1,16 @@
 // The flasher's SWD code (src/swd/) on a real probe and scope, node-usb's WebUSB standing in for the browser's. Read only:
-// `npm run hw:swd -- info` or `npm run hw:swd -- backup <out.bin>` (writes out.bin and out.json). Never halts the core; holds
-// the watchdog, and starts a core found halted again where that is safe.
-import { writeFileSync } from 'node:fs';
+// `npm run hw:swd -- info`, `-- backup <out.bin>` (writes out.bin and out.json) or `-- full <folder>` (the files of
+// tools/re/backup.py, for its --check). Only `full` halts the core, and starts the scope over at the end.
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { WebUSB } from 'usb';
 import { Dap } from '../src/swd/dap.ts';
 import { Swd } from '../src/swd/adi.ts';
 import { backup, contact, identify, SWD_HZ } from '../src/swd/gd32.ts';
+import { fullBackup } from '../src/swd/spiflash.ts';
 import { openProbe, PI_PROBE } from '../src/swd/webusb.ts';
 
 const [cmd, out] = process.argv.slice(2);
-if (cmd !== 'info' && !(cmd === 'backup' && out)) throw new Error('usage: npm run hw:swd -- info | backup <out.bin>');
+if (cmd !== 'info' && !((cmd === 'backup' || cmd === 'full') && out)) throw new Error('usage: npm run hw:swd -- info | backup <out.bin> | full <folder>');
 
 const usb = new WebUSB({ allowedDevices: [PI_PROBE] }) as unknown as USB;
 const [dev] = await usb.getDevices();
@@ -37,6 +38,17 @@ try {
     writeFileSync(out, flash);
     writeFileSync(out.replace(/\.bin$/, '') + '.json', JSON.stringify(meta, null, 2) + '\n');
     console.log(`${out}: ${flash.length} bytes in ${((Date.now() - t0) / 1000).toFixed(1)} s, sha256 ${meta.sha256}`);
+  }
+  if (cmd === 'full') {
+    const t0 = Date.now();
+    let shown = '';
+    const { files } = await fullBackup(sw, {
+      log: (s) => console.log(s),
+      progress: (what, d, n) => { const p = `${what} ${Math.floor((d * 10) / n) * 10} %`; if (p !== shown) { shown = p; console.log(p); } },
+    });
+    mkdirSync(out, { recursive: true });
+    for (const f of files) writeFileSync(`${out}/${f.name}`, f.data, { flag: 'wx' }); // never over an earlier one
+    console.log(`${out}: ${files.length} files in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
   }
   await dap.disconnect();
 } finally {
