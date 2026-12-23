@@ -2,7 +2,6 @@
 // Owon's bootloader and our resident loader use these indexes on any gateware and know no lock.
 `include "fh_regs.vh"
 module panel_port #(
-    parameter        RESET      = 1'b1,             // 0: the reset ball stays high, and select while idle (fh_board.vh)
     parameter [14:0] RESET_CLKS = 15'd19_250,       // 0.154 ms, stock's 1,000 pixel clocks (V8)
     parameter [8:0]  BIT_CLKS   = 9'd400,           // 312.5 kHz
     parameter [8:0]  LEAD_CLKS  = 9'd225            // from a write to its word: stock's 18 clocks of 10 MHz
@@ -38,7 +37,7 @@ module panel_port #(
         bits = 16'd0;
         next = 16'd0;
         waiting = 1'b0;
-        {pin_reset, pin_cs, pin_scl, pin_sda} = {!RESET, !RESET, 2'b11};    // as stock's after configuration
+        {pin_reset, pin_cs, pin_scl, pin_sda} = 4'b0011;    // as stock's after configuration
     end
     always @(posedge clk) begin
         if (!up) wait_n <= wait_n + 15'd1;
@@ -81,9 +80,9 @@ module panel_port #(
         end
     end
     always @(posedge clk or negedge live)
-        if (!live) {pin_reset, pin_cs, pin_scl, pin_sda} <= {!RESET, !RESET, 2'b11};
+        if (!live) {pin_reset, pin_cs, pin_scl, pin_sda} <= 4'b0011;
         else begin
-            pin_reset <= up || !RESET;
+            pin_reset <= up;
             pin_cs    <= left == 5'd0;
             pin_scl   <= left == 5'd0 || half;
             pin_sda   <= left == 5'd0 || bits[15];

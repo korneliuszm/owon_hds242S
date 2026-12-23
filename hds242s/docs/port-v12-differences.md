@@ -107,8 +107,10 @@ all, but the scope runs Owon's design and **the installer refuses to replace it,
   - The same, inferred: N5 (CH1's position). It is a PWM of a 16-bit register like P4's, but the strobe behind it comes over a clock line the
     tools can't name. `50` moves CH1 on the scope, so it is that register. The clock outputs H3, F1, E7 and N16 and the setup port's J13 and
     J14 follow from their kind and place; the 10 MHz input T7 from its place.
-  - **Different: J12**, the panel's reset. V8 holds it low for 1,000 pixel clocks after configuration and after a write to `F8`; in V12 no wire is
-    found to drive its data, which reads as a constant 1. Our design would pulse it low, on a ball stock drives too.
+  - J12, the panel's reset: the author's map finds no driver (its data reads as a constant 1). A second map, learnt with TD 4.6.8, finds it: a
+    register that holds it low for about 1,000 pixel clocks after configuration and after a write to `F8`, as V8. Our design does the same.
+  - The position PWM's period (N5, P4): 30,000 clocks with the author's map, run at 0, 1, 15000 and 29999, as V8. The second map gave 25,904, one
+    bit (4,096) apart: *likely* its misreading. If the traces sit off centre under our image, look here first.
   - **Different: the panel's timing.** 401 clocks a line and data enable from clock 75 (V8 and ours: 375 and 49); 264 lines and the sync widths
     are the same. If the panel goes by HSYNC and not by data enable, our picture would sit 26 pixels off.
   - The generator behaves as V8's (`stockgen.py`), with one hold a clock apart from V6.1.0's. `stocklevels.py` did not finish on this
@@ -116,7 +118,6 @@ all, but the scope runs Owon's design and **the installer refuses to replace it,
 - **Panel port:** V12's stock design forwards the panel's setup from register `FD`, our gateware from `FC` as V8. `src/lcd.c` reads the
   gateware's ID (`FH`, `DS`) and takes `FC` then; it is part of the loader (V28). Not yet run under that gateware.
 - **The V12's own image:** `FREEHDS_BOARD=HDS242S_V12 python3 tools/gw_build.py --top fh_bench_top` builds it with V12's panel
-  (`gateware/rtl/fh_board.vh`: 401 clocks a line, the picture from clock 75, the reset ball always high, select high while idle as the
-  panel is never in reset). Everything else is the FreeHDS design. `python3 gateware/sim/run.py --sim verilator --v12 panel` checks it.
+  (`gateware/rtl/fh_board.vh`: 401 clocks a line, the picture from clock 75). Everything else is the FreeHDS design. `python3 gateware/sim/run.py --sim verilator --v12 panel` checks it.
   It takes the levels of V12's image, `out/fabric/stock-levels-v12.csv`.
 - The decode logs lay where the FPGA image is kept in the data flash; they moved to `0x607000`-`0x696FFF` (`src/dflash_layout.h`).

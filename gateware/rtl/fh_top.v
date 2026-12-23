@@ -77,7 +77,7 @@ module fh_top (
     wire [15:0] rgb, below;
     wire [8:0]  px_x;
     wire [7:0]  px_y;
-    fh_core #(.BUILD(`FH_BUILD_ID), .PANEL_RESET(`FH_PANEL_RESET)) core (
+    fh_core #(.BUILD(`FH_BUILD_ID)) core (
         .clk(clk), .rst(rst), .pll_lock(lock_s[1]), .bus_a(bus_a), .bus_d(bus_d), .bus_ne(bus_ne),
         .bus_noe(bus_noe), .bus_nwe(bus_nwe), .bus_q(q), .bus_oe(oe), .restart(restart),
         .reboot(reboot), .reboot_addr(reboot_addr),

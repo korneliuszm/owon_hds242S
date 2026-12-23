@@ -31,7 +31,8 @@ module tb_panel;
     integer errors, i, count, sent, bad, last, out;
     realtime t0, high, period;
 
-    // The frame's start leads its first pixel by 16 lines: 114,000 clocks (V12's 121,904), where a trace pass takes up to 66,000
+    // The frame's start leads its first pixel by 16 lines: 114,000 clocks (V12's 121,904), where a trace
+    // pass takes up to 66,000
     integer lead, short_lead, leads;
     initial {lead, short_lead, leads} = 0;
     always @(posedge dut.clk) begin
@@ -44,9 +45,6 @@ module tb_panel;
     end
     integer in_reset;                         // select low while the panel is in reset
     initial in_reset = 0;
-    integer resets;
-    initial resets = 0;
-    always @(negedge rst_n) resets = resets + 1;
     always @(negedge cs) if (rst_n === 1'b0 && $realtime > 0) begin     // at 0: the simulator's start values
         in_reset = in_reset + 1;
         $display("select fell in the panel's reset at %0t ns", $realtime);
@@ -61,7 +59,7 @@ module tb_panel;
         end
     endtask
 
-    wire safe = {px_clk, hs, vs, de, rgb, rst_n, cs, scl, sda, light, buzz, comp} === {20'd0, {2{!`FH_PANEL_RESET}}, 2'b11, 3'b000};
+    wire safe = {px_clk, hs, vs, de, rgb, rst_n, cs, scl, sda, light, buzz, comp} === {20'd0, 4'b0011, 3'b000};
     task check(input ok, input [8*48-1:0] what);
         if (!ok) begin
             errors = errors + 1;
@@ -105,8 +103,7 @@ module tb_panel;
         while (v !== 16'd1) mcu.read(`R_READY, v);
         t0 = $realtime;
         fork
-            if (`FH_PANEL_RESET)
-                @(posedge rst_n) check($realtime - t0 > 0.1535e6 && $realtime - t0 < 0.1545e6, "the panel's reset");
+            @(posedge rst_n) check($realtime - t0 > 0.1535e6 && $realtime - t0 < 0.1545e6, "the panel's reset");
         join_none
         sent = 0;
         for (i = 0; list[i] !== 24'hFFFFFF; i = i + 1) begin
@@ -175,13 +172,12 @@ module tb_panel;
 
         mcu.write(`R_PANEL_RESET, 16'd1);         // the main image resets the panel again
         t0 = $realtime;
-        #1000 check(rst_n === !`FH_PANEL_RESET, "reset by F8");
+        #1000 check(rst_n === 1'b0, "reset by F8");
         mcu.write(`R_PANEL_SETUP, 16'h4321);      // a word right after F8 waits for the reset's end
-        if (`FH_PANEL_RESET) @(posedge rst_n) check($realtime - t0 > 0.1535e6 && $realtime - t0 < 0.1545e6,
-                                                    "the length of F8's reset");
+        @(posedge rst_n) check($realtime - t0 > 0.1535e6 && $realtime - t0 < 0.1545e6,
+                               "the length of F8's reset");
         word_in(lcd.words + 1, 16'h4321);
         check(in_reset == 0, "no transfer in reset");
-        check(`FH_PANEL_RESET || resets == 0, "V12's reset ball low");
         check(lcd.errors == 0, "the panel's timing");
         check(leads > 3 && short_lead == 0, "the start's lead on the first line");
 
