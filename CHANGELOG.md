@@ -13,6 +13,8 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
   - `DEC:UART:FORM` and `DEC:UART:RAD` set the same thing, Decode > Show as. Settings written by the V12 version are read.
   - The triangle goes up to 25 MHz as the other shapes.
   - Loader V28: it draws through the panel port of our FPGA design too.
+  - The FPGA design can be built for the V12's panel (`FREEHDS_BOARD=HDS242S_V12 tools/gw_build.py`): line length, the picture's place
+    and the panel's reset as Owon's V12 image has them.
 
 - HDS242S V12: the Modbus diagnostics take 1.7 KB less flash, and 2.6 KB of the fast flash is free again (their
   pages' strings and tables now sit with their code past it). The pages and SCPI replies are unchanged.

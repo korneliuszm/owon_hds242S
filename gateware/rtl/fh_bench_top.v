@@ -3,6 +3,7 @@
 // firmware's BENCH_GROUPS opens them one at a time; a shut group stands at stock's levels after configuration, the
 // generator's at stock's off (0 V) instead. A new group opens here, in tools/gw_build.py TOPS and in drivers.py OPENED.
 `include "build_id.vh"
+`include "fh_board.vh"
 module fh_bench_top (
     input         clk_10m,
     input  [7:0]  bus_a,
@@ -78,7 +79,7 @@ module fh_bench_top (
     wire [15:0] rgb, below;
     wire [8:0]  px_x;
     wire [7:0]  px_y;
-    fh_core #(.BUILD(`FH_BUILD_ID)) core (
+    fh_core #(.BUILD(`FH_BUILD_ID), .PANEL_RESET(`FH_PANEL_RESET)) core (
         .clk(clk), .rst(rst), .pll_lock(lock_s[1]), .bus_a(bus_a), .bus_d(bus_d), .bus_ne(bus_ne),
         .bus_noe(bus_noe), .bus_nwe(bus_nwe), .bus_q(q), .bus_oe(oe), .restart(restart),
         .reboot(reboot), .reboot_addr(reboot_addr),
@@ -96,7 +97,8 @@ module fh_bench_top (
 
     fpga_reboot reload (.clk(clk), .rst(rst), .request(reboot), .flash_addr(reboot_addr));
 
-    panel lcd (.clk(clk), .rst(rst), .live(live), .start(start), .valid(valid), .ready(ready), .rgb(hole ? below : rgb),
+    panel #(.H_TOTAL(`FH_PANEL_H_TOTAL), .H_FIRST(`FH_PANEL_H_FIRST)) lcd (
+               .clk(clk), .rst(rst), .live(live), .start(start), .valid(valid), .ready(ready), .rgb(hole ? below : rgb),
                .pin_clk(lcd_clk), .pin_hsync(lcd_hsync), .pin_vsync(lcd_vsync), .pin_de(lcd_de), .pin_rgb(lcd_rgb),
                .x(px_x), .y(px_y));
     wire unused = &{1'b0, first, last};

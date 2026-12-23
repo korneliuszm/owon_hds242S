@@ -2,7 +2,8 @@
 `include "fh_regs.vh"
 module fh_core #(
     parameter [15:0] VERSION = 16'h0001,
-    parameter [31:0] BUILD = 32'h0
+    parameter [31:0] BUILD = 32'h0,
+    parameter        PANEL_RESET = 1'b1     // fh_board.vh
 ) (
     input             clk,
     input             rst,
@@ -106,7 +107,7 @@ module fh_core #(
     always @(posedge clk or negedge alive)
         if (!alive) live <= 1'b0;
         else live <= !rst;
-    panel_port setup (.clk(clk), .rst(rst), .live(live), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd(rd_panel),
+    panel_port #(.RESET(PANEL_RESET)) setup (.clk(clk), .rst(rst), .live(live), .wr(wr), .wa(wa), .wd(wd), .ra(ra), .rd(rd_panel),
                       .layers(layers),
                       .pin_reset(lcd_reset), .pin_cs(lcd_cs), .pin_scl(lcd_scl), .pin_sda(lcd_sda));
     wire trg_out, t_pulse, g_cycle, by_phase;       // the capture's triggers, trigger out's pulse, the generator's cycle

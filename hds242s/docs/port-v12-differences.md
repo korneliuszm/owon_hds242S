@@ -115,4 +115,8 @@ all, but the scope runs Owon's design and **the installer refuses to replace it,
     image in 5 minutes, so the levels after configuration aren't listed yet.
 - **Panel port:** V12's stock design forwards the panel's setup from register `FD`, our gateware from `FC` as V8. `src/lcd.c` reads the
   gateware's ID (`FH`, `DS`) and takes `FC` then; it is part of the loader (V28). Not yet run under that gateware.
+- **The V12's own image:** `FREEHDS_BOARD=HDS242S_V12 python3 tools/gw_build.py --top fh_bench_top` builds it with V12's panel
+  (`gateware/rtl/fh_board.vh`: 401 clocks a line, the picture from clock 75, the reset ball always high, select high while idle as the
+  panel is never in reset). Everything else is the FreeHDS design. `python3 gateware/sim/run.py --sim verilator --v12 panel` checks it.
+  It takes the levels of V12's image, `out/fabric/stock-levels-v12.csv`.
 - The decode logs lay where the FPGA image is kept in the data flash; they moved to `0x607000`-`0x696FFF` (`src/dflash_layout.h`).
