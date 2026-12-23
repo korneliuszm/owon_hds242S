@@ -132,7 +132,7 @@ A portable scope: Bode, X-Y, math, masks and the pulse-width or runt trigger are
 the USB drive is built (item 10 above).
 
 - **The HDS242S with a 1 MB MCU:** done here for the MCU firmware (`FREEHDS_BOARD=HDS242S_V12`, `hds242s/docs/port-v12-differences.md`).
-  Left: our FPGA image on it (its nets have to be traced first, the note's "Our gateware" section), `tools/re/backup.py` for 1 MB, and the browser flasher.
+  Left: our FPGA image on it (its balls are traced: the note's "Our gateware" section; the panel's timing and the way back come next), `tools/re/backup.py` for 1 MB, and the browser flasher.
 - **An FFT on the scope: built 2026-12-20 for the HDS242S V12 (`src/fft.c`, `src/fft_app.c`; [scpi.md](scpi.md#fft)); still open: stored settings, THD readout, `WAV:SPEC?`, other models. Original plan (owner, 2026-12-05):** Fyfar's OpenOSC Panel has one
   (its `src/views/ScopeFft.tsx`); this is for use away from a computer. Plan: a full-screen MCU-drawn view (the FPGA
   draws the trace; we can only overlay), from a record read a few times a second or on Single (a read stops the

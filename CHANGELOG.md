@@ -7,7 +7,7 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
 ## Unreleased
 
 - Merged FreeHDS 0.23.0 into the HDS242S V12 version, with Owon's FPGA design still in use. The V12 board keeps that design: the scope refuses
-  to install our FPGA image there until its nets are checked. Host-tested; not yet run on a scope. What changes for a V12 owner:
+  to install our FPGA image there until it has been tried on one. Host-tested; not yet run on a scope. What changes for a V12 owner:
   - The decode logs moved to `0x607000`-`0x696FFF` (the FPGA image is kept where they were), so logs recorded before are no longer listed;
     fetch them first. The meter logs' ring is 12 % smaller (1,031 sectors).
   - `DEC:UART:FORM` and `DEC:UART:RAD` set the same thing, Decode > Show as. Settings written by the V12 version are read.

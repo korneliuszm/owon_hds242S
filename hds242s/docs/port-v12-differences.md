@@ -97,15 +97,22 @@ FreeHDS 0.20.0 brought its own FPGA design (`docs/gateware.md`), tested by its a
 all, but the scope runs Owon's design and **the installer refuses to replace it, on purpose**:
 
 - `GWI_STOCK_CRC` (`src/gwinstall.h`) is V8's image, `0xE9967213`. V12's slot has CRC-32 `0x01DF5F91` (the slot's 0xC0000 bytes of the unit's
-  backup). Don't add it before the next point is done: a stored image installs by itself (`gwauto.c`), so that CRC is what holds it back.
-- **Balls:** `tools/re/fpgaio.py` on the V12 image shows the same 113 balls as V8's, each with the same direction (109 in
-  `gateware/constraints/balls.csv` and the configuration flash's T3, R11, P10, T10). Standard, drive, slew and
-  pull agree with `gateware/constraints/pins.adc` on all 109 too (2026-12-23), and the pads tell the groups apart: double-rate inputs on the
-  16 ADC balls, clock outputs on H3, F1, E7 and N16, fast drivers only on the DAC and those of the ADC, pulled-up two-way pads on the 16 data balls.
-  So our design would drive no ball that V12's stock leaves an input. **Unproven:** the order within a group and which slow control line
-  (gain, coupling, attenuator, meter) is on which ball. That takes
-  `tools/re/fabric/trace.py`, whose map `out/fabric/fabric-map.json` is learnt from designs built with Anlogic's TD. The data
-  balls drive against the MCU if NE or NOE were on another ball; a swapped control line would set the front end wrongly.
+  backup). Don't add it before the owner agrees to a write: a stored image installs by itself (`gwauto.c`), so that CRC is what holds it back.
+- **Balls: traced on 2026-12-23**, with the map the FreeHDS author shared (`out/fabric/fabric-map.json`, learnt from his own designs; not in
+  git) and `tools/re/fabric/` on the unit's own image. Same 113 balls as V8, each with the same direction; standard, drive, slew and pull agree
+  with `gateware/constraints/pins.adc` on all its 109. What each carries, against `balls.csv`:
+  - The same, traced: D0-D15, the 8 index bits, NE, NOE and NWE; the 16 ADC bits (along the offset adders' carry chains); gain, coupling, attenuator
+    and bandwidth lines; J4 and G3; CH2's position; the generator's data, range, offset and off; the panel's 16 colour bits (each next to its own bit of
+    palette register `CD`), HSYNC, VSYNC, data enable and setup data; backlight, buzzer, E4; T14, and T13 with V8's 1,204 of 2,315 clocks.
+  - The same, inferred: N5 (CH1's position). It is a PWM of a 16-bit register like P4's, but the strobe behind it comes over a clock line the
+    tools can't name. `50` moves CH1 on the scope, so it is that register. The clock outputs H3, F1, E7 and N16 and the setup port's J13 and
+    J14 follow from their kind and place; the 10 MHz input T7 from its place.
+  - **Different: J12**, the panel's reset. V8 holds it low for 1,000 pixel clocks after configuration and after a write to `F8`; in V12 no wire is
+    found to drive its data, which reads as a constant 1. Our design would pulse it low, on a ball stock drives too.
+  - **Different: the panel's timing.** 401 clocks a line and data enable from clock 75 (V8 and ours: 375 and 49); 264 lines and the sync widths
+    are the same. If the panel goes by HSYNC and not by data enable, our picture would sit 26 pixels off.
+  - The generator behaves as V8's (`stockgen.py`), with one hold a clock apart from V6.1.0's. `stocklevels.py` did not finish on this
+    image in 5 minutes, so the levels after configuration aren't listed yet.
 - **Panel port:** V12's stock design forwards the panel's setup from register `FD`, our gateware from `FC` as V8. `src/lcd.c` reads the
   gateware's ID (`FH`, `DS`) and takes `FC` then; it is part of the loader (V28). Not yet run under that gateware.
 - The decode logs lay where the FPGA image is kept in the data flash; they moved to `0x607000`-`0x696FFF` (`src/dflash_layout.h`).
