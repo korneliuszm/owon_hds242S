@@ -99,9 +99,13 @@ all, but the scope runs Owon's design and **the installer refuses to replace it,
 - `GWI_STOCK_CRC` (`src/gwinstall.h`) is V8's image, `0xE9967213`. V12's slot has CRC-32 `0x01DF5F91` (the slot's 0xC0000 bytes of the unit's
   backup). Don't add it before the next point is done: a stored image installs by itself (`gwauto.c`), so that CRC is what holds it back.
 - **Balls:** `tools/re/fpgaio.py` on the V12 image shows the same 113 balls as V8's, each with the same direction (109 in
-  `gateware/constraints/balls.csv` and the configuration flash's T3, R11, P10, T10). **Which signal each one carries is unproven.** That takes
-  `tools/re/fabric/trace.py`, whose map `out/fabric/fabric-map.json` is learnt from designs built with Anlogic's TD. A ball with another
-  signal could drive against the ADC or the MCU.
+  `gateware/constraints/balls.csv` and the configuration flash's T3, R11, P10, T10). Standard, drive, slew and
+  pull agree with `gateware/constraints/pins.adc` on all 109 too (2026-12-23), and the pads tell the groups apart: double-rate inputs on the
+  16 ADC balls, clock outputs on H3, F1, E7 and N16, fast drivers only on the DAC and those of the ADC, pulled-up two-way pads on the 16 data balls.
+  So our design would drive no ball that V12's stock leaves an input. **Unproven:** the order within a group and which slow control line
+  (gain, coupling, attenuator, meter) is on which ball. That takes
+  `tools/re/fabric/trace.py`, whose map `out/fabric/fabric-map.json` is learnt from designs built with Anlogic's TD. The data
+  balls drive against the MCU if NE or NOE were on another ball; a swapped control line would set the front end wrongly.
 - **Panel port:** V12's stock design forwards the panel's setup from register `FD`, our gateware from `FC` as V8. `src/lcd.c` reads the
   gateware's ID (`FH`, `DS`) and takes `FC` then; it is part of the loader (V28). Not yet run under that gateware.
 - The decode logs lay where the FPGA image is kept in the data flash; they moved to `0x607000`-`0x696FFF` (`src/dflash_layout.h`).
