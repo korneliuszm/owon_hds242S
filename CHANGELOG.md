@@ -6,6 +6,9 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
 
 ## Unreleased
 
+- HDS242S V12: the Modbus diagnostics take 1.7 KB less flash, and 2.6 KB of the fast flash is free again (their
+  pages' strings and tables now sit with their code past it). The pages and SCPI replies are unchanged.
+
 - Generator: every shape goes up to 25 MHz (owner, 2026-12-21): square and pulse from 10 MHz, ramp and the library from
   1 MHz. The sine stays at 25 MHz. At 25 MHz a period is 5 samples of the 125 MS/s DAC and the output stage's edges are
   10-20 ns, so square, pulse, ramp and library shapes are far from their form at the top of the range.

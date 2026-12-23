@@ -26,6 +26,13 @@
   */cal.c.obj(.rodata.bands*) */crc32.c.obj(.rodata.nibble*) */uart.c.obj(.rodata.std*) */ilv.c.obj(.rodata.zero*) \
   */meter.c.obj(.rodata.patterns*)
 
+/* Files whose constants also go past the fast flash: the V12's diagnostic pages, painted only while one is open */
+#ifdef BOARD_HDS242S_V12
+#define SLOW_RODATA */mbdiag_view.c.obj
+#else
+#define SLOW_RODATA
+#endif
+
 MEMORY
 {
   FLASH (rx)  : ORIGIN = APP_LINK_BASE, LENGTH = APP_LINK_END - APP_LINK_BASE
@@ -43,14 +50,14 @@ SECTIONS
   .vectors : { KEEP(*(.vectors)) } > FLASH
   /* The first 256 KB of flash run at full speed, the rest costs a long delay per read (FLASH_ZERO_WAIT_END). So the
      hot code comes first, then the constants it reads every frame or poll, then the other constants (strings,
-     tables); all of these must be fast. The cold code follows and may run past the boundary (owner, 2026-12-03), the
+     tables); all of these must be fast (but SLOW_RODATA's files). The cold code follows and may run past the boundary (owner, 2026-12-03), the
      loader blobs last. Lists: docs/development.md "Flash zones". */
   .text : {
     *(EXCLUDE_FILE(COLD_FILES(OBJ)) .text*)
     HOT_RODATA
     . = ALIGN(4);
     _hot_end = .;
-    *(EXCLUDE_FILE(*/loader_blobs.c.obj) .rodata*)
+    *(EXCLUDE_FILE(*/loader_blobs.c.obj SLOW_RODATA) .rodata*)
     . = ALIGN(4);
     _fast_end = .;  /* past here cold code, the loader copy and .data's initial values */
     COLD_FILES(OBJ_TEXT)

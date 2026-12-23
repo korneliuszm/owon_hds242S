@@ -4,12 +4,15 @@
 #define LOG_H
 
 #include <stdbool.h>
+#include <stdarg.h>
 #include <stddef.h>
 #include <stdint.h>
 
 // Formats %d %i %u %x %X %c %s %% (flags 0 and -, width, l); adds uptime in ms and "\r\n". A line that doesn't
 // fit the buffer is dropped and counted.
 // Returns the bytes written, without a terminating NUL.
+// log_format with the arguments already started
+size_t log_vformat(char *buf, size_t cap, const char *f, va_list ap);
 size_t log_format(char *buf, size_t cap, const char *f, ...) __attribute__((format(printf, 3, 4)));
 void log_printf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 // Takes up to cap waiting bytes (whole ring: 2 KiB), as "LOG?" would send them; *lost: lines dropped since the
