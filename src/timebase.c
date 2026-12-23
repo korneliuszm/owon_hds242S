@@ -2,6 +2,8 @@
 // out/firmware/sweep-timebase.txt (emulated); every one checked on the scope (Tools-Bench tbcheck.py, 2026-12-02).
 #include "timebase.h"
 
+#include "hot.h"
+
 #define FAST_LAST 8U  // 2 us
 #define ROLL_FIRST 22U  // 100 ms: reg 26 = 1 (08041404)
 #define ROLL_START 0x7CFU  // reg 1C in roll mode, as logged
@@ -44,18 +46,126 @@ static const struct {
     {"10s", 10000000000ULL, 2500000, -147, 0},
 };
 
-const char *timebase_name(unsigned i) { return i < TIMEBASE_COUNT ? tbs[i].name : "?"; }
-uint64_t timebase_ns(unsigned i) { return i < TIMEBASE_COUNT ? tbs[i].ns : 0; }
+// ---- fine timebases ----
+
+#define FINE_M 0x3FFU
+#define FINE_E_SHIFT 10U
+#define FINE_E_MAX 10U
+
+static uint64_t pow10u(unsigned e) {
+    uint64_t p = 1;
+    while (e--) p *= 10U;
+    return p;
+}
+
+static uint64_t fine_ns(unsigned t) {
+    unsigned m = t & FINE_M, e = (t & ~TIMEBASE_FINE) >> FINE_E_SHIFT;
+    return e > FINE_E_MAX ? 0 : (uint64_t)m * pow10u(e) / 100U;
+}
+
+bool timebase_is_fine(unsigned t) { return (t & TIMEBASE_FINE) != 0; }
+
+bool timebase_valid(unsigned t) { return t < TIMEBASE_COUNT || (timebase_is_fine(t) && timebase_of_ns(fine_ns(t)) == t); }
+
+SLOW unsigned timebase_of_ns(uint64_t ns) {
+    if (ns < TIMEBASE_NS_MIN) ns = TIMEBASE_NS_MIN;
+    if (ns > TIMEBASE_NS_MAX) ns = TIMEBASE_NS_MAX;
+    unsigned e = 0;  // ns = m x 10^e / 100, m 100-999, rounded half up
+    while (ns >= pow10u(e + 1U)) e++;
+    uint64_t q = e >= 2U ? pow10u(e - 2U) : 1U;
+    ns = (ns + q / 2U) / q * q;
+    if (ns >= pow10u(e + 1U)) e++;  // 9995 rounded to 10000
+    for (unsigned i = 0; i < TIMEBASE_COUNT; i++) {
+        if (tbs[i].ns == ns) return i;
+    }
+    return TIMEBASE_FINE | e << FINE_E_SHIFT | (unsigned)(ns * 100U / pow10u(e));
+}
+
+uint64_t timebase_ns(unsigned i) { return i < TIMEBASE_COUNT ? tbs[i].ns : timebase_valid(i) ? fine_ns(i) : 0; }
+
+unsigned timebase_nearest(unsigned t) {
+    if (t < TIMEBASE_COUNT || !timebase_valid(t)) return t < TIMEBASE_COUNT ? t : TIMEBASE_BOOT;
+    uint64_t ns = fine_ns(t);
+    unsigned i = 0;
+    while (i + 1U < TIMEBASE_COUNT && tbs[i + 1U].ns <= ns) i++;
+    // by ratio: ns / a against b / ns (the squares pass 2^64)
+    float f = (float)ns;
+    return i + 1U < TIMEBASE_COUNT && f * f > (float)tbs[i].ns * (float)tbs[i + 1U].ns ? i + 1U : i;
+}
+
+// The grid's step at n: 1 below 100 ns, else a unit of the second significant digit
+static uint64_t quantum(uint64_t n) {
+    uint64_t q = 1;
+    while (n >= 100U) n /= 10U, q *= 10U;
+    return q;
+}
+
+SLOW unsigned timebase_fine_step(unsigned t, bool up) {
+    uint64_t ns = timebase_ns(t);
+    if (!ns) return t;
+    if (up) {
+        uint64_t q = quantum(ns);
+        ns = (ns / q + 1U) * q;
+    } else {
+        uint64_t q = quantum(ns - 1U);
+        ns = (ns - 1U) / q * q;
+    }
+    return timebase_of_ns(ns);
+}
+
+// "3.47us": 3 significant digits and the unit, ".0" kept below 10 as stock's names
+static const char *fine_name(uint64_t ns) {
+    static char bufs[4][8];
+    static unsigned next;
+    char *b = bufs[next++ % 4U], *p = b;
+    static const char *const units[] = {"ns", "us", "ms", "s"};
+    unsigned u = 0;
+    uint64_t div = 1;
+    while (u < 3U && ns >= div * 1000U) div *= 1000U, u++;
+    uint64_t whole = ns / div;
+    unsigned frac = (unsigned)((ns % div) * 1000U / div);
+    char d[4];
+    int n = 0;
+    do d[n++] = (char)('0' + whole % 10U); while ((whole /= 10U) != 0);
+    while (n) *p++ = d[--n];
+    if (frac || ns / div < 10U) {
+        *p++ = '.';
+        unsigned k = 100;
+        do {
+            *p++ = (char)('0' + frac / k % 10U);
+            frac %= k;
+            k /= 10U;
+        } while (frac && k);
+    }
+    for (const char *s = units[u]; *s; s++) *p++ = *s;
+    *p = '\0';
+    return b;
+}
+
+const char *timebase_name(unsigned i) {
+    if (i < TIMEBASE_COUNT) return tbs[i].name;
+    return timebase_valid(i) ? fine_name(fine_ns(i)) : "?";
+}
+
 double timebase_seconds(unsigned i) { return (double)timebase_ns(i) * 1e-9; }
-bool timebase_fast(unsigned i) { return i <= FAST_LAST; }
-bool timebase_roll(unsigned i) { return i >= ROLL_FIRST && i < TIMEBASE_COUNT; }
+bool timebase_fast(unsigned i) { return i < TIMEBASE_COUNT ? i <= FAST_LAST : timebase_ns(i) <= tbs[FAST_LAST].ns; }
+bool timebase_roll(unsigned i) { return timebase_ns(i) >= tbs[ROLL_FIRST].ns; }
+bool timebase_forced_roll(unsigned i) { return timebase_ns(i) >= tbs[TIMEBASE_ROLL_FORCE_FIRST].ns; }
 
 static uint16_t mul_of(unsigned i, bool one) { return timebase_fast(i) && one ? 2 : 1; }
 
+// A fine timebase's divider, rounded down: 8000 samples (ACQ:MDEP) span 16 divisions, fewer at the small dividers
+// (8.1 at 7.9 us/div, less than the screen's 12)
+static uint32_t div_of(unsigned i) {
+    if (i < TIMEBASE_COUNT) return tbs[i].div;
+    uint64_t d = timebase_ns(i) / 4000U;
+    return d ? (uint32_t)d : 1U;
+}
+
 // Nominal rate in mSa/s: 125 MS/s x mul / div to 3 significant digits, which undoes the dividers' -1
 static uint64_t rate_milli(unsigned i, bool one) {
-    if (i >= TIMEBASE_COUNT) return 0;
-    uint64_t r = 125000000000ULL * mul_of(i, one) / tbs[i].div, p = 1;
+    if (!timebase_valid(i)) return 0;
+    uint64_t r = 125000000000ULL * mul_of(i, one) / div_of(i), p = 1;
     while (r / p >= 1000U) p *= 10U;
     return (r + p / 2U) / p * p;
 }
@@ -66,12 +176,12 @@ double timebase_rate(unsigned i, bool one) { return (double)rate_milli(i, one) /
 void timebase_acq(unsigned i, bool one, struct timebase_acq *a) { timebase_acq_roll(i, one, timebase_roll(i), a); }
 
 void timebase_acq_roll(unsigned i, bool one, bool roll, struct timebase_acq *a) {
-    if (i >= TIMEBASE_COUNT) i = TIMEBASE_BOOT;
+    if (!timebase_valid(i)) i = TIMEBASE_BOOT;
     uint16_t mul = mul_of(i, one);
-    uint64_t n = rate_milli(i, one) * tbs[i].ns * 12U / 1000000000ULL;  // samples on screen, in 1/1000
-    a->div = tbs[i].div;
+    uint64_t n = rate_milli(i, one) * timebase_ns(i) * 12U / 1000000000ULL;  // samples on screen, in 1/1000
+    a->div = div_of(i);
     a->mul = mul;
-    a->rate_msps = 125.0 * mul / tbs[i].div;
+    a->rate_msps = 125.0 * mul / a->div;
     a->roll = roll;
     a->start = a->roll ? ROLL_START : (uint32_t)((TIMEBASE_DEPTH * 1000ULL - n) / 2000U - 1U);
     if (n >= 600000U) {  // two or more samples per column
@@ -110,7 +220,7 @@ static float f32div(float a, float b) {
 // f0 = nominal samples per column (2.5 at 500 ns, two channels), f4 its inverse; stock's own at 5 ns, 200 ns and
 // 2 us read differently on the scope (horizontal-position.md, open questions)
 static void spc(unsigned i, bool one, float *f0, float *f4) {
-    *f0 = (float)((double)rate_milli(i, one) * (double)tbs[i].ns * 12.0 / 1e9 / 300000.0);
+    *f0 = (float)((double)rate_milli(i, one) * (double)timebase_ns(i) * 12.0 / 1e9 / 300000.0);
     *f4 = f32div(1.0f, *f0);
 }
 
@@ -171,7 +281,7 @@ void timebase_pan(unsigned i, bool one, unsigned depth, int32_t h_cap, int32_t h
 }
 
 void timebase_fallback_shift(unsigned i, int32_t *r22, uint16_t *r24) {
-    if (i >= TIMEBASE_COUNT) i = TIMEBASE_BOOT;
+    i = timebase_nearest(i);
     *r22 = tbs[i].r22;
     *r24 = tbs[i].r24;
 }

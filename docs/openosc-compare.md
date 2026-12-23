@@ -1,7 +1,7 @@
 # OpenOSC and FreeHDS: UI and commands compared
 
 OpenOSC is the open firmware of the ZT703S/ZT706S (bve/OpenOSC, GPL-3.0). Goal (owner): follow its UI and its SCPI command
-set as closely as the HDS25S hardware allows; OpenOSC's command set is our only dialect. Part 1 compares the UI and keys,
+set as closely as our hardware allows; OpenOSC's command set is our only dialect. Part 1 compares the UI and keys,
 part 2 every command. Written 2026-11-30 from OpenOSC's sources, docs, wiki and screenshots (read, not copied) and ours;
 merged from two files on 2026-12-01. Statements marked **(guess)** are not checked against code or the scope. Our commands
 are in [scpi.md](scpi.md).
@@ -60,7 +60,7 @@ and 5 and most of 6; item 3 (per-channel readouts) is not built, 9 in part (the 
 
 Next after these (in the tables): colour schemes (High contrast, Daylight, Amber) by palette swap; generator
 frequency steps on the 1-2-...-9 grid and a Hz/kHz/MHz unit key; Mode hold for scope/generator; Bode first as a
-host tool; FFT, X-Y and MATH only as MCU-drawn full-screen views, later (FFT first: `todo.md`, owner 2026-12-05).
+host tool; X-Y and MATH only as MCU-drawn full-screen views, later; no FFT on the scope (owner 2026-12-17).
 
 ### Hardware limits that decide what can be adopted
 
@@ -68,9 +68,9 @@ host tool; FFT, X-Y and MATH only as MCU-drawn full-screen views, later (FFT fir
 |---|---|
 | Stock FPGA bitstream draws graticule and trace (x 10-311, y 19-220) | We cannot restyle the grid, add persistence, density, glow, square grid or X-Y drawing; the MCU can only overlay opaque pixels (non-zero values) |
 | 4 bits per pixel, 13 usable colours; the same palette registers colour the FPGA trace and grid | Themes are palette swaps only (cheap); no anti-aliased fonts, no per-element RGB themes with 13+ colours |
-| 8K record (4000 or 8000 points), deep read stops/restarts the acquisition | No 64K-512K record choice, no Zoom & Pan beyond the FPGA's own window (research item), FFT/MATH/decode only on stopped or short reads |
+| 8K record (4000 or 8000 points), deep read stops/restarts the acquisition | No 64K-512K record choice, no Zoom & Pan beyond the FPGA's own window (research item), MATH/decode only on stopped or short reads |
 | Measurements come from FPGA registers (12 items per channel) | Footer readouts are possible; OpenOSC's computed items (duty, pulse count, AC RMS) and counter are not, unless computed from the 8K read |
-| Edge trigger only in our code (stock FPGA trigger word) | No Pulse width, Runt, Rise/fall, Video trigger types, no noise-reject row (already removed, stock has none) |
+| Edge trigger only under stock's gateware (its trigger word) | No Pulse width, Runt, Rise/fall, Video trigger types there, no noise-reject row (already removed, stock has none); under our gateware ([gateware-firmware.md](gateware-firmware.md#trigger-kinds-and-holdoff)) pulse, runt, slope, window, timeout, Nth edge and holdoff, no video |
 | Keys: 18 plus power | Key layer built 2026-11-30 (hold, repeat, release); the power-hold progress bar is the shared progress box |
 | Generator through FPGA, 1 Hz-10 MHz, amplitude and offset set | No on-device AWG editor, Level profiles or DAC-code rows (the host's tables over SCPI are built, F8); amplitude and offset rows stay |
 | Meter chip U15: commands step range upward (0x03), no per-key group model | Range Down is "step until the frames show it" (as `RANG` does); current stays a deliberate two-press |
@@ -107,7 +107,7 @@ plus power, so five of ours have no OpenOSC counterpart.
 | Status bar | Left pill with run state in colour (TRIG'D green, AUTO amber, STOP/HOLD/SINGLE red); trigger summary (edge icon, channel number, level); fps or sample rate (optional); record-memory bar with trigger position; USB; battery. 20 px | One state pill (`AUTO`/`TRIG` green, `WAIT` orange, `STOP` red), trigger summary, sample rate, record map (window and trigger, no size caption: always 8000), `B`, `U`, `G` (room kept for all three), battery percent and icon (2026-12-06). 20 px | Yes, all MCU | Keep ours; it already follows closely. Optionally fold the trigger state into the pill (TRIG'D/AUTO/WAIT/STOP) to free about 40 px | S | P4 |
 | Record bar | Shows how much of the memory budget this capture uses and where the trigger sits | None; record is a fixed 8K | Fixed record, so little to show | Skip | - | P4 |
 | Plot area | Own renderer, full control of grid (full/major/axes/none, brightness), square grid | FPGA grid and trace, MCU overlays only | No | Keep ours (hardware) | - | - |
-| Channel readouts | Per channel, two measurements in a channel-coloured strip under the status bar (frequency and Vpp by default; REL cycles pages to 3-4) | Dotted strip along the grid's bottom (up to 8 items in even columns; Source Both a strip per channel), the trace showing through; V/div, coupling, probe per channel in the top bar (2026-12-04) | Yes: FPGA registers for each channel, refreshed at 2 Hz (reading both channels doubles the reads, **guess**: cheap) | Adapt: put two readouts per channel in our footer row (x 0-159 CH1, 160-319 CH2, 7x13 font fits about 22 chars per channel), channel-coloured; drop the overlay box; show V/div on the F1 card instead. Measure key keeps choosing the items | M | P1 |
+| Channel readouts | Per channel, two measurements in a channel-coloured strip under the status bar (frequency and Vpp by default; REL cycles pages to 3-4) | See-through strip along the grid's bottom (up to 8 items in even columns; Source Both a strip per channel), the trace showing through; V/div, coupling, probe per channel in the top bar (2026-12-04) | Yes: FPGA registers for each channel, refreshed at 2 Hz (reading both channels doubles the reads, **guess**: cheap) | Adapt: put two readouts per channel in our footer row (x 0-159 CH1, 160-319 CH2, 7x13 font fits about 22 chars per channel), channel-coloured; drop the overlay box; show V/div on the F1 card instead. Measure key keeps choosing the items | M | P1 |
 | Soft keys | Four two-line cards at the bottom: title and value (`Scale CH1` / `2V 20us`), selected card outlined and tinted with the channel colour; in menus the cards show what the key does now | One-line keys as the footer, values alone (timebase, trigger point, edge and level; channels in the top bar, 2026-12-04); menus use two-line 30 px cards over the footer | Yes (cards are overlay pixels). A 30 px card from y 210 covers only the grid's bottom 10 px | Adapt: keep our strip height but use OpenOSC's card semantics (title + value, selected state, channel tint); consider two-line cards if the footer readouts move into them; reopened 2026-12-05 in [ui-look.md](ui-look.md) | M | P1 (with decided arrow modes) |
 | Cursors readout | Small strip at the plot's bottom left: `dT 500ns 1/dT 2MHz`; markers labelled A, B (a, b for level) | Strip above the measurements with dT, 1/dT, V1, V2, dV; markers tagged T1, T2, V1, V2 (2026-12-04) | Yes | Keep ours (more information); adopt A/B labels only if wanted | S | P4 |
 | Fonts | IBM Plex Sans (proportional, antialiased) 11-24 px, mono and 7-segment faces for digits | X11 misc-fixed 6x10, 7x13 bold, own 36x64 seven-segment | 4 bpp: no antialiasing | Superseded 2026-12-05: Plex at 1 bit looks almost the same at 12 px ([ui-look.md](ui-look.md)) | - | - |
@@ -150,12 +150,12 @@ plus power, so five of ours have no OpenOSC counterpart.
 | Aspect | OpenOSC | Ours | Hardware? | Recommendation | Effort | Prio |
 |---|---|---|---|---|---|---|
 | Mode cycle | F3 again: Auto, Normal, Single; the menu's words on the card (`CH1 Auto`); held record: staged for next Run | Trigger menu Sweep row (Auto/Normal/Single); toast on Trig edge | Yes | Adopt via F3 (decided arrow mode) | S | P1 |
-| Types | Edge, Pulse width, Runt, Rise/fall, Video | Edge | Qualification of pulses needs samples from the 8K record, rising rate low; stock FPGA trigger word unknown beyond edge (**guess**: no) | Skip | - | P4 |
+| Types | Edge, Pulse width, Runt, Rise/fall, Video | Edge under stock's gateware; under ours also Pulse, Runt, Slope, Window, Timeout, Nth edge (no Video) | Stock's trigger word unknown beyond edge (**guess**: no); ours qualifies in the gateware | Done under our gateware (2026-12-19) | - | - |
 | Level | Up/Down with acceleration; limit pulses the arrow, warning triangle; `(min)`/`(max)` in menu | Up/Down 0.2 div, clamp +-4 div | Yes | Adopt acceleration (item 1) and a limit hint (S) | S | P2 |
 | Set level to 50 % | Hold F3 and menu action | None | Midpoint from FPGA max/min (**guess**: good enough when a signal is present) | Adopt | S | P2 |
 | Pretrigger / centre trigger | Left/Right on card, Center trigger action | Horizontal position muted ("known only at 1 ms/div") | Depends on `horizontal-position.md` work | Adopt when the position model is done | M | P2 |
 | Source, edge, coupling | In the trigger panel | Menu rows Source, Edge, Coupling (DC/AC) | Yes | Same; keep | - | - |
-| Noise reject | Row, on by default | Removed (stock has none) | No | Skip | - | - |
+| Noise reject | Row, on by default | Under our gateware, off by default (2026-12-20); stock has none | No | Done | - | - |
 | Trigger marker | Arrow at the right edge, mark on top edge | Same (T at right, triangle top, both in the trigger source's colour) | Yes | Same | - | - |
 
 #### 5. Decode UI
@@ -225,7 +225,7 @@ plus power, so five of ours have no OpenOSC counterpart.
 | Schemes | Current, High contrast, Daylight, Amber, custom RGB per element, theme JSON; separate Multimeter looks (Custom, Hybrid) | One palette (13 colours), FPGA trace and grid colours kept at stock | Palette registers `C0`-`CC` also recolour the FPGA layer; schemes are a table swap | Adopt High contrast, Daylight and Amber as built-in palettes in Display (apply live). No JSON | S | P3 |
 | Menu contrast | Theme or High contrast (black, white text) | Not offered | Palette | Fold into the High contrast scheme | S | P3 |
 | Per-channel colour | CH1 yellow, CH2 cyan, MATH green, cursor orange/pink, generator orange | CH1 yellow, CH2 light blue, cursors pink, accent orange | Same | Same look; keep | - | - |
-| Trace brightness, density, persistence, glow | Per-channel brightness, colour-graded density, persistence | None | FPGA draws the trace | Skip | - | - |
+| Trace brightness, density, persistence, glow | Per-channel brightness, colour-graded density, persistence (250 ms to 10 s, infinite) | Under our gateware, infinite persistence of the highest and lowest level (Off, Infinite) since 2026-12-20; none under stock's | Stock's FPGA draws the trace; a fading one needs about 30 ERAM9K in ours | Skip the rest | - | - |
 | Meter digit faces | Seven-segment, IBM, mono, numeric, 52-80 px | Own 36x64 seven-segment (big view 1.9x tall) | Yes | Keep | - | - |
 
 #### 10. Toasts, dialogs, notices
@@ -373,8 +373,8 @@ work. IDs point into the tables.
 | 17 | `FUNC2 FREQ` / `MEAS2?` (frequency on AC volts) | U15's `05` byte is approved and already toggles cleanly; zoyi_gui sends `FUNC2` (usbdev covers the setting, the reading is the missing part) | U15 `05` | S-M | E3 |
 | 18 | `WAV:VIEW?` | A min/max preview in at most 1024 buckets; falls out of `WAV:ENV?` | 8K record | S | D8 |
 
-Not worth doing, with the reason in the tables: qualified triggers (pulse, runt, slope, video: the FPGA trigger word is
-edge only), `ACQ:MDEP` beyond 8000, `ACQ:INT` switch, `SYST:CLOC:MODE` (the ADC clock is fixed), `SYST:PAR` parallel use
+Not worth doing, with the reason in the tables: qualified triggers under stock's gateware (pulse, runt, slope, video:
+its trigger word is edge only; our gateware has them but video, under our gateware ([gateware-firmware.md](gateware-firmware.md#trigger-kinds-and-holdoff))), `ACQ:MDEP` beyond 8000, `ACQ:INT` switch, `SYST:CLOC:MODE` (the ADC clock is fixed), `SYST:PAR` parallel use
 (screens are exclusive and simultaneous use is unproven), the generator's ZT703S level and square-drive nodes, `OUTP:STAR REST`
 (the output starts off by the owner's rule), and everything file-based except the screenshots.
 
@@ -401,7 +401,7 @@ the cheap half; the reply format needs a dialect flag per table entry (S per com
 
 | Limit | Effect on this list |
 |---|---|
-| Edge trigger only (FPGA trigger word `31`/`32`) | `TRIG:MODE`, `POL`, `WHEN`, `TIME:*`, `LEV:LOW|HIGH`, `VID:*` cannot be offered |
+| Edge trigger only under stock's gateware (trigger word `31`/`32`) | There `TRIG:MODE`, `POL`, `WHEN`, `TIME:*`, `LEV:LOW|HIGH`, `VID:*` cannot be offered; under our gateware ([gateware-firmware.md](gateware-firmware.md#trigger-kinds-and-holdoff)) all but `VID:*` are |
 | Records of 4000 or 8000 points (`1A`), one rate (`14`) | `ACQ:MDEP` beyond 8000, `WAV:` ranges to 524,288 and `WAV:ENV?` up to that many buckets are limited to 8000; 4000 halves the rate and is not modelled |
 | Roll by itself from 100 ms/div (`26`) | `ACQ:ROLL ON|OFF` sets Auto or Normal; `FORCe` (ours) rolls from 20 ms/div (done 2026-12-01) |
 | Interleave by stock's own rule (`14` = 2 on one channel) | `ACQ:INT` cannot be switched; its state follows from the timebase and channels |
@@ -461,9 +461,9 @@ and its effort. A row's `Ours` text names our command and its differences.
 | B6 | `TRIG:STAT?` | 1 | TD, WAIT, RUN, AUTO or STOP | equiv: `:TRIGger:STATus?` (`AUTo`, `TRIG`, `STOP`) | yes | usbdev (see clashes) | - |
 | B7 | `TRIG:SWE` (`TRIG:EDGE:SWE`) | 1 | AUTO, NORM, SING | equiv: `:TRIGger:SWEep` | yes | usbdev | - |
 | B8 | `TRIG:EDGE:SOUR` | 1 | CHAN1 or CHAN2 | equiv: `:TRIGger:EDGe:SOURce` (`CH1`) | yes | usbdev | - |
-| B9 | `TRIG:EDGE:SLOP` | 1 | POS or NEG | equiv: `:TRIGger:EDGe RISe\|FALL` | yes | usbdev | - |
+| B9 | `TRIG:EDGE:SLOP` | 1 | POS or NEG (ours also `EITHer`, under our gateware, 2026-12-20) | equiv: `:TRIGger:EDGe RISe\|FALL` | yes | usbdev | - |
 | B10 | `TRIG:EDGE:LEV` | 1 | Level in volts at the probe tip | equiv: `:TRIGger:EDGe:LEVel` (stock text) | yes | usbdev | - |
-| B11 | `TRIG:EDGE:NREJ` | 1 | Noise reject on or off | missing; stock has none | partly: a wider hysteresis (lower threshold = upper - 12) is possible, unproven | usbdev for the poll (fixed `0`); a real setting is a trigger-work item | S |
+| B11 | `TRIG:EDGE:NREJ` | 1 | Noise reject on or off | same under our gateware (2026-12-20); stock has none (`ON` `-241`) | yes, TRG_HYST | done | - |
 | B12 | `TRIG:POS` | 1 | Trigger position, 0-100 % of the record | equiv: `:HORizontal:OFFSet` (same knob, in divisions) | yes | usbdev | - |
 | B13 | `TIM:SCAL` (`TIM:MAIN:SCAL`) | 1 | Time per division, seconds | equiv: `:HORizontal:SCALe` (29 steps, 5 ns-10 s: wider) | yes | usbdev | - |
 | B14 | `TIM:OFFS` (`TIM:MAIN:OFFS`) | 1 | Horizontal position in seconds | equiv: `:HORizontal:OFFSet` (divisions, 0.04 steps) | yes | usbdev | - |
@@ -472,10 +472,10 @@ and its effort. A row's `Ours` text names our command and its differences.
 | B17 | `ACQ:SRAT?` | 1 | Planned sample rate | missing; derived from timebase and channels (the header's rate) | yes | usbdev | - |
 | B18 | `ACQ:ROLL` | 1 | Auto roll on or off | done 2026-12-01: ON Auto (from 100 ms/div), OFF Normal, FORCe Roll from 20 ms/div | yes | done | - |
 | B19 | `ACQ:FRAM?` | 1 | Sequence number of the newest frame | missing; a read restarts the acquisition, so a counter of our reads | yes | usbdev (as far as `WAV:FRAM?` needs it) | - |
-| B20 | `ACQ:PROG?` | 1 | Capture progress | missing | their DMA pipeline | n/a | - |
-| B21 | `ACQ:INT`, `ACQ:INT:STAT?`, `ACQ:INT:MATC?` | 3 | Interleave switch, state with blocker bits, gain profile match | missing; stock interleaves by rule, our trims are `:DEBug:ILV` | no switch | n/a | - |
-| B22 | `ACQ:STAT?`, `ACQ:SETT?` | 2 | Nine and twenty-six replies in one `\|` line | missing | yes | add (after the aliases) | S-M |
-| B23 | `TRIG:MODE`, `TRIG:POL`, `TRIG:WHEN`, `TRIG:TIME:LOW`, `TRIG:TIME:UPP`, `TRIG:LEV:LOW`, `TRIG:LEV:HIGH` | 7 | Trigger type (edge, pulse, runt, slope, video) and its qualifiers | missing | no: edge only | n/a | - |
+| B20 | `ACQ:PROG?` | 1 | Capture progress | `NAN` on purpose ([panel.md](panel.md)) | our gateware only | n/a | - |
+| B21 | `ACQ:INT`, `ACQ:INT:STAT?`, `ACQ:INT:MATC?` | 3 | Interleave switch, state with blocker bits, gain profile match | queries built 2026-12-21, always `AUTO` and the state; `MATC?` missing, our trims are `:DEBug:ILV` | no switch | done | - |
+| B22 | `ACQ:STAT?`, `ACQ:SETT?` | 2 | Nine and twenty-six replies in one `\|` line | built 2026-12-21 | yes | done | S-M |
+| B23 | `TRIG:MODE`, `TRIG:POL`, `TRIG:WHEN`, `TRIG:TIME:LOW`, `TRIG:TIME:UPP`, `TRIG:LEV:LOW`, `TRIG:LEV:HIGH` | 7 | Trigger type (edge, pulse, runt, slope, video) and its qualifiers | same under our gateware but video (2026-12-19); edge only under stock's | ours only | n/a | - |
 | B24 | `TRIG:VID:STAN`, `TRIG:VID:SYNC`, `TRIG:VID:LINE` | 3 | Video trigger standard, sync, line | missing | no | n/a | - |
 | B25 | `MEAS:FCNT?` (`MEAS:COUN?`), `CHAN<n>:FCNT?` | 2 | The hardware counter's frequency for the trigger channel, and per channel | equiv: `:MEASurement:CHn:FREQuency?` (counter and screen merged, no quality) | yes (counter registers `41`-`48`) | add (zoyi_gui polls it) | S-M |
 | B26 | `MEAS:FCNT:QUAL?` | 1 | Quality word (CLEAN, FILTERED, UNVERIFIED, UNCERTAIN, CHANGING) and filter count | missing; `ctrfilter.c` holds the group size | yes | add (zoyi_gui polls it) | S-M |
@@ -538,7 +538,7 @@ The meter commands work only while the meter screen is up (stock's rule, [AGENTS
 
 | ID | OpenOSC | n | What it does | Ours | Hardware | Rec | Eff |
 |---|---|---|---|---|---|---|---|
-| F1 | `SOUR:FUNC` | 1 | SIN, SQU, TRI, HALF, POS, RAMP, ARB | equiv: `:FUNCtion SINe\|SQUare\|RAMP\|PULSe\|ARB` (a triangle is a ramp at 50 % symmetry; ARB plays the host's table, F8, or a library shape, `SOUR:ARB:WAVE`, 2026-12-04); no HALF, POS | table shapes possible | usbdev for the names we have | - |
+| F1 | `SOUR:FUNC` | 1 | SIN, SQU, TRI, HALF, POS, RAMP, ARB | equiv: `:FUNCtion SINe\|SQUare\|RAMP\|PULSe\|ARB` (TRI a shape of its own since 2026-12-14; ARB plays the host's table, F8, or a library shape, `SOUR:ARB:WAVE`, 2026-12-04); no HALF, POS | table shapes possible | usbdev for the names we have | - |
 | F2 | `SOUR:FREQ` | 1 | Frequency (the repetition rate for ARB) | equiv: `:FUNCtion:FREQuency` (sine 25 MHz, square and pulse 10, ramp 1) | yes | usbdev | - |
 | F3 | `SOUR:PULS:DCYC` | 1 | Duty in percent | equiv: `:FUNCtion:DTYCycle` | yes | usbdev | - |
 | F4 | `SOUR:VOLT` | 1 | Amplitude in volts (ZT706S only) | equiv: `:FUNCtion:AMPLitude` | yes | alias | S |
@@ -582,7 +582,7 @@ One line each (all in [scpi.md](scpi.md)).
 
 - `:DATa:WAVe:SCReen:HEAD?`, `:CH#?` and `:DATa:WAVe:DEPMem:CH#?`: stock's screen header and data (300 max/min pairs) and the 8000-point record; OpenOSC reads waveforms by `WAV:*` only.
 - `:MEASurement:CHn:<item>?`: twelve live FPGA measurements by name, one query each; OpenOSC's `WAV:MEAS?` works on a held record only.
-- `:CH#:OFFSet`, `:HORizontal:OFFSet` in divisions, and `:TRIGger:COUPling DC|AC`: trigger coupling has no OpenOSC command.
+- `:CH#:OFFSet`, `:HORizontal:OFFSet` in divisions, and `:TRIGger:COUPling DC|AC` (`LFReject` too under our gateware): trigger coupling has no OpenOSC command.
 - `:FUNCtion:OFFSet`, `:SYMMetry`, `:DTYCycle` (ramp and pulse), `:FUNCtion:UART <baud>,"<text>"` (a serial-decode test signal), `:DEBug:GEN:FREQuency`: generator offset and symmetry have no OpenOSC command.
 - `:DECode:UART?`, `:DECode:I2C?`, `:DECode:SPI?`: one-shot capture and decode in a query; `:DECode:STATus?` and `:DECode:LIST?` as the screen's own record.
 - `:DMM:RANGE <label>`, `:DMM:HOLD:AUTO`, `:DMM:TREND:SPAN`, `:DMM:TEMPerature:RESolution`, `:DMM:TEMPerature:CJ:SOURce|FIXed|?`: meter functions OpenOSC has in the menu only.
@@ -601,7 +601,7 @@ says so): `SYST:CAP?` (a `KEY=value` list of the firmware's data kinds), `WAV:SP
 | Name | Ours | Rec |
 |---|---|---|
 | `SYST:CAP?` | built; in OpenOSC main since `f7d649d` (2026-12-03 review) | done |
-| `WAV:SPEC?` | missing; no FFT is built (wishlist: MCU FFT on the 8K record) | n/a until an FFT exists |
+| `WAV:SPEC?` | missing on purpose: no FFT on the scope (owner 2026-12-17) | n/a |
 | `BODE:STAT?`, `BODE:DATA?` | missing | host tool instead (OpenOSC issue review note 10, tag `v0.9`) |
 
 ## Sources

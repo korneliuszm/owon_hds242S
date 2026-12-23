@@ -1,14 +1,12 @@
 .DS_Store
 build/
-build-host/
-build-host-v12/
-build-v12/
-build-img2/
+build-*/
 .venv/
 __pycache__/
 .claude/
 out
 vendor/
+!/gateware/rtl/vendor/
 third_party/
 .cache/
 # The BLE bridge (ESP-IDF): the full config is generated from sdkconfig.defaults (committed)

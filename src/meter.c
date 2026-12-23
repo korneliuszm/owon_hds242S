@@ -5,6 +5,7 @@
 #include "beep.h"
 #include "board.h"
 #include "fpga.h"
+#include "hot.h"
 #include "hw.h"
 #include "log.h"
 
@@ -132,6 +133,8 @@ static void write_aa(uint16_t v) {
     aa = v;
     fpga_write(FPGA_METER, v);
 }
+
+void meter_gateware_again(void) { fpga_write(FPGA_METER, aa); }
 
 static void send(uint8_t b) {
     for (uint32_t i = 0; i < 200000U && !(USART_STAT0(USART1) & USART_STAT0_TBE); i++) {
@@ -441,7 +444,7 @@ static void start_u15(void) {
     enter(ST_STARTING);
 }
 
-void meter_init(bool start) {
+SLOW void meter_init(bool start) {
     RCU_APB2EN |= RCU_APB2_PA;
     RCU_APB2EN |= RCU_APB2_PB;
     RCU_APB2EN |= RCU_APB2_PD;

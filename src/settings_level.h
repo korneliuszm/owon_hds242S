@@ -12,6 +12,7 @@
 #define SL_ZERO (SL_COUNTS + 128)
 
 int16_t settings_level_pack(int64_t level_uv, long tip_vdiv_mv);   // level at the tip, V/div at the tip
+int16_t settings_level_far(int64_t level_uv, long tip_vdiv_mv);    // counts past +-100, up to +-200 (8 div); 0 within
 int64_t settings_level_unpack(int16_t v, long tip_vdiv_mv);         // microvolts at the tip
 bool settings_level_valid(int16_t v);                                // old mV within +-10 V, or counts within +-100
 

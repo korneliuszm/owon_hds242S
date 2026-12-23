@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "deepread.h"
+#include "hot.h"
 #include "scpi.h"
 #include "shots.h"
 #include "uart_scpi.h"
@@ -73,7 +74,7 @@ static void shot_name(uint32_t seq, char name[13]) {
 }
 
 // MMEM:CAT? "<folder>"[,<start>]: total,count,"name",bytes,... oldest first, at most MMEM_PAGE from START
-static int q_cat(const scpi_req_t *req, scpi_out_t *out) {
+SLOW static int q_cat(const scpi_req_t *req, scpi_out_t *out) {
     const char *p = req->params;
     char tok[16];
     long start = 0;

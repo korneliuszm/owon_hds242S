@@ -19,9 +19,12 @@ struct ref_info {
     uint8_t ch;        // 1 or 2
     uint8_t range;     // scope.h: 0 = 10 mV ... 9 = 10 V per division at the BNC
     uint8_t probe;     // index of 1X, 10X, 100X, 1000X
-    uint8_t timebase;  // timebase.c's index
+    uint8_t timebase;  // timebase.c's index: a fine one's nearest
     int16_t pos;       // counts, 25 per division
     int32_t hoff;      // horizontal position, columns
+    uint16_t tb_fine;  // a fine timebase (timebase.h), else 0; header bytes 24-25, which older builds write as 0
+    uint16_t v_fine;   // a fine V/div it was taken at (vdiv_code), else 0; bytes 26-27 the same way. The points are
+                       // `range`'s counts all the same
 };
 
 enum ref_result { REF_OK, REF_NO_CHIP, REF_BUSY, REF_FAILED };

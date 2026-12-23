@@ -50,6 +50,15 @@ int main(void) {
     beep_poll(2290);
     CHECK(buzzer == 0);
 
+    // Busy through the whole pattern, its silences too, and not after it
+    beep_stop();
+    CHECK(!beep_busy());
+    beep_play(twice, 3, 2400);
+    beep_poll(2490);
+    CHECK(buzzer == 0 && beep_busy());
+    beep_poll(2580), beep_poll(2670);
+    CHECK(buzzer == 0 && !beep_busy());
+
     // Stopped mid-sound, with no beep_poll after it (the main loop is left): off at once
     beep_key(3000);
     CHECK(buzzer == 1);

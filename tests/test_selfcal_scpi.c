@@ -90,7 +90,9 @@ static bool o_gen(void *c, int mv) {
     (void)mv;
     return true;
 }
-static const struct selfcal_ops OPS = {NULL, o_begin, o_end, o_mv, o_name, o_range, o_ready, o_read, o_trims, o_set, o_dpc, o_gen};
+static uint32_t o_settle(void *c, uint32_t ms) { return (void)c, ms; }
+static const struct selfcal_ops OPS = {NULL,    o_begin, o_end, o_mv,  o_name, o_range, o_ready,
+                                       o_read,  o_trims, o_set, o_dpc, o_gen,  o_settle};
 
 static char buf[512];
 static scpi_out_t out = {.buf = buf, .cap = sizeof buf};
@@ -156,6 +158,41 @@ int main(void) {
     CHECK(last_error() == -241, "no gain calibration here");
     run(":SYST:CAL:INT");
     CHECK(last_error() == -241, "no ZT703S interleave offset here");
+
+    // OpenOSC 33ca6f70: the stored calibration, read. No gain profile: every valid range is factor 1, not in use
+    EXPECT(":SYST:CAL:GAIN? 1,500mV", "1.00000000,0");
+    EXPECT(":SYST:CAL:GAIN? 2,0.5", "1.00000000,0");  // the same range as a number of volts
+    EXPECT(":SYST:CAL:GAIN? 2, 10 mV", "1.00000000,0");  // spaces around a field; the 10 mV range is this model's
+    EXPECT(":SYST:CAL:GAIN? 1,10", "1.00000000,0");
+    CHECK(last_error() == 0, "valid ranges queue nothing");
+    EXPECT(":SYST:CAL:GAIN? 3,0.5", "NAN");
+    CHECK(last_error() == -222, "channel 3");
+    EXPECT(":SYST:CAL:GAIN? 1,2.5", "NAN");
+    CHECK(last_error() == -222, "2.5 V/div is not a range here");
+    EXPECT(":SYST:CAL:GAIN? 1,0", "NAN");
+    CHECK(last_error() == -222, "0 V/div");
+    EXPECT(":SYST:CAL:GAIN? 1", "NAN");
+    CHECK(last_error() == SCPI_ERR_MISSING_PARAM, "a field short");
+    EXPECT(":SYST:CAL:GAIN?", "NAN");
+    CHECK(last_error() == SCPI_ERR_MISSING_PARAM, "no field");
+    EXPECT(":SYST:CAL:GAIN? 1,0.5,1", "NAN");
+    CHECK(last_error() == SCPI_ERR_PARAM_NOT_ALLOWED, "the reference belongs to a start, not to the query");
+    EXPECT(":SYST:CAL:GAIN? ,0.5", "NAN");
+    CHECK(last_error() == SCPI_ERR_MISSING_PARAM, "an empty field is missing, as OpenOSC");
+    EXPECT(":SYST:CAL:GAIN? 1,0.5004", "NAN");
+    CHECK(last_error() == -222, "no rounding to a range: a whole number of mV, as OpenOSC");
+    EXPECT(":SYST:CAL:GAIN? 1,half", "NAN");
+    CHECK(last_error() == SCPI_ERR_DATA_TYPE, "a field that is no number");
+    EXPECT(":SYST:CAL:ZERO?", "FACT");  // no zero trim in use
+    CHECK(last_error() == 0, "ZERO? queues nothing");
+    trims.r[7].zero[1] = 9;
+    EXPECT(":SYST:CAL:ZERO?", "HARD");  // a position DAC trim is a hardware zero
+    trims.r[7].zero[1] = 0;
+    trims.r[2].d5a = 5;  // the gain trim of the interleave is no zero
+    EXPECT(":SYST:CAL:ZERO?", "FACT");
+    trims.r[2].d5a = 0;
+    EXPECT(":SYST:CAL:ZERO? 1", "NAN");
+    CHECK(last_error() == SCPI_ERR_PARAM_NOT_ALLOWED, "ZERO? takes no parameter");
 
     run(":syst:cal:zero hard");  // short forms, any case
     CHECK(last_error() == 0 && selfcal_active(), "ZERO HARD starts");

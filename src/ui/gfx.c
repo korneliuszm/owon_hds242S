@@ -222,7 +222,7 @@ void gfx_hdots(int x, int y, int w, int step, uint8_t c) {
     int i = x < clip.x0 ? (clip.x0 - x + step - 1) / step * step : 0, end = x + w - 1 < clip.x1 ? w : clip.x1 - x + 1;
     if (i >= end) return;
     c &= 0x0F;
-    if (step == 2) {  // every other pixel is one nibble of each byte: four bytes a word (the strips' dotted panel)
+    if (step == 2) {  // every other pixel is one nibble of each byte: four bytes a word
         int px = x + i, last = px + ((end - 1 - i) & ~1);  // the last dot, not the last column (review 2026-12-04)
         bool hi = !(px & 1);  // pixel 2j is byte j's high nibble
         uint32_t keep = hi ? 0x0F0F0F0FU : 0xF0F0F0F0U, v = (hi ? (uint32_t)c << 4 : c) * 0x01010101U;

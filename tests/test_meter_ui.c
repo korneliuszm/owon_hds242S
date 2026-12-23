@@ -1,0 +1,381 @@
+// meter_ui.c, included by the test, over the real toolkit, formats and beeper with a fake meter that takes frames: what
+// the screen's view, the statistics, the trend and the beeper get. "test_meter_ui <folder>" also writes the screens as PPM.
+#include <math.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "../src/meter_ui.c"
+#include "beep.h"
+#include "fpga.h"
+
+static int fails, checks;
+#define CHECK(c)                                                \
+    do {                                                        \
+        checks++;                                               \
+        if (!(c)) {                                             \
+            printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); \
+            fails++;                                            \
+        }                                                       \
+    } while (0)
+
+// --- fakes -------------------------------------------------------------------------------------------------------
+static uint32_t now = 1000;
+static int buzzer, sounds;  // the register, and how often it went on
+void fpga_write(uint8_t r, uint16_t v) {
+    if (r != FPGA_BUZZER) return;
+    if (v && !buzzer) sounds++;
+    buzzer = v;
+}
+uint16_t fpga_read(uint8_t r) { return (void)r, 0; }
+uint32_t board_millis(void) { return now; }
+int battery_percent(void) { return 72; }
+bool battery_charging(void) { return false; }
+bool powermgr_battery_low(void) { return false; }
+bool usb_configured(void) { return true; }
+bool uart_scpi_host_recent(uint32_t t) { return (void)t, false; }
+void ui_time_begin(int s) { (void)s; }
+void ui_time_end(int s) { (void)s; }
+void log_printf(const char *fmt, ...) { (void)fmt; }
+void modes_send_palette(uint16_t cd) { (void)cd; }
+static enum app_mode mode = MODE_METER;
+enum app_mode modes_current(void) { return mode; }
+void frame_send(frame_paint_t p) { p(); }
+bool logs_app_meter_log(void) { return false; }
+bool logs_app_set_meter_log(bool on, uint32_t t) { return (void)on, (void)t, true; }
+unsigned logs_app_interval(void) { return 0; }
+void logs_app_set_interval(unsigned i) { (void)i; }
+bool sysmenu_get(uint16_t id, int32_t *v) { return (void)id, (void)v, false; }
+bool sysmenu_set(uint16_t id, int32_t v) { return (void)id, (void)v, false; }
+bool sysmenu_action(uint16_t id) { return (void)id, false; }
+bool sysmenu_msg_shown(void) { return false; }
+bool sysmenu_msg_tick(void) { return false; }
+int sysmenu_msg_key(int key) { return (void)key, SYSMENU_KEY_FREE; }
+void sysmenu_msg_draw(void) {}
+
+static struct meter_session ses;
+static struct meter_decoded newest;
+static uint32_t seq;
+static enum meter_func target;
+static enum meter_link link = METER_LINK_OK;
+static int current_selects;  // selections of a current function: none here may come by itself
+bool meter_latest(struct meter_reading *r) {
+    memset(r, 0, sizeof *r);
+    r->seq = seq;
+    r->d = newest;
+    return seq != 0;
+}
+uint32_t meter_fed(struct meter_decoded *d) { return *d = newest, seq; }
+void meter_session(struct meter_session *s) { *s = ses; }
+void meter_stats(struct meter_stats *s) { memset(s, 0, sizeof *s); }
+enum meter_link meter_link(void) { return link; }
+enum meter_func meter_target(void) { return target; }
+bool meter_is_current(enum meter_func f) { return meterfmt_is_current(f); }
+bool meter_freq_enabled(void) { return true; }
+const char *meter_func_name(enum meter_func f) { return meterfmt_func_name(f); }
+bool meter_select(enum meter_func f, bool allow) {
+    if (meterfmt_is_current(f)) current_selects++;
+    (void)allow;
+    target = f;
+    meterfmt_session_restart(&ses, ses.func);
+    return true;
+}
+bool meter_range_step(void) { return true; }
+bool meter_autorange(void) { return true; }
+void meter_hold(bool on) { meterfmt_session_hold(&ses, on); }
+bool meter_rel(bool on) { return meterfmt_session_rel(&ses, on); }
+void meter_clear_stats(void) { meterfmt_session_clear_stats(&ses); }
+void meter_autohold(bool on) { meterfmt_session_autohold(&ses, on); }
+void meter_autohold_release(void) { meterfmt_session_autohold_release(&ses); }
+void meter_set_diode_beep(bool on) { (void)on; }
+bool meter_diode_beep(void) { return false; }
+
+// --- helpers -----------------------------------------------------------------------------------------------------
+static struct meter_trend trend_store;
+
+static void pass(uint32_t ms) {  // the main loop for MS
+    for (uint32_t i = 0; i < ms; i++) {
+        now++;
+        beep_poll(now);
+        meter_ui_tick(now);
+        meter_ui_poll(now);
+    }
+}
+
+// A reading of F: COUNT with DECIMALS in UNIT, or OL
+static void feed_as(enum meter_func f, const char *unit, double scale, int count, int decimals, bool ol) {
+    if (target != f) meter_select(f, true), current_selects = 0;
+    memset(&newest, 0, sizeof newest);
+    newest.valid = true;
+    newest.func = f;
+    newest.ac = f == METER_ACV || f == METER_ACMV || f == METER_ACA || f == METER_ACMA;
+    newest.unit = unit;
+    newest.scale = scale;
+    newest.decimals = (uint8_t)decimals;
+    newest.ol = ol;
+    newest.value = ol ? 0 : count * scale / pow(10, decimals);
+    newest.range_label = "20V";
+    if (ol) strcpy(newest.text, "OL");
+    else meterfmt_fixed(newest.text, sizeof newest.text, newest.value / scale, decimals);
+    seq++;
+    meterfmt_session_feed(&ses, &newest);
+    pass(100);
+}
+static void volts(int count) { feed_as(METER_DCV, "V", 1, count, 3, false); }  // thousandths
+static void mv(int count) { feed_as(METER_DCMV, "mV", 1e-3, count, 2, false); }
+
+static const char *folder;
+static uint8_t frame[GFX_FRAME_BYTES];
+static void shot(const char *name) {
+    if (!folder) return;
+    char path[512];
+    snprintf(path, sizeof path, "%s/%s.ppm", folder, name);
+    FILE *f = fopen(path, "wb");
+    if (!f) return;
+    fprintf(f, "P6 640 480 255\n");
+    for (int y = 0; y < 480; y++) {
+        for (int x = 0; x < 640; x++) {
+            uint16_t c = gfx_rgb565(gfx_get(x / 2, y / 2));
+            const uint8_t rgb[3] = {(uint8_t)(c >> 11 << 3), (uint8_t)(c >> 5 << 2), (uint8_t)(c << 3)};
+            fwrite(rgb, 1, 3, f);
+        }
+    }
+    fclose(f);
+}
+
+static float trend_last(void) { return trend_store.n ? trend_store.hi[(trend_store.first + trend_store.n - 1U) % METER_TREND_N] : NAN; }
+
+// --- the clamp ---------------------------------------------------------------------------------------------------
+static void clamp(void) {
+    meter_ui_set_trend_span(METER_SPAN_10S);
+    meter_ui_show_trend(true);
+    mv(12345);
+    CHECK(!strcmp(view.reading, "123.45") && !strcmp(view.unit, "mV") && !strcmp(view.func, "DC mV") && !view.clamp[0]);
+    CHECK(fabsf(trend_last() - 0.12345f) < 1e-6f);
+
+    meter_ui_set_setting(UI_METER_CLAMP, 1);  // 10 mV/A
+    pass(100);
+    CHECK(!strcmp(view.reading, "12.345") && !strcmp(view.unit, "A") && !strcmp(view.func, "CLAMP DC") && !strcmp(view.clamp, "10mV/A"));
+    CHECK(!view.current && !view.jack && target == METER_DCMV);  // never as if the current jack were in use
+    CHECK(!strcmp(view.min, "12.345") && !strcmp(view.max, "12.345") && !strcmp(view.avg, "12.345"));
+    CHECK(trend_store.n <= 3 && fabsf(trend_last() - 12.345f) < 1e-4f && !strcmp(view.trend.unit, "A"));  // started again, in amperes
+    mv(10000);
+    CHECK(!strcmp(view.min, "10.000") && !strcmp(view.max, "12.345"));
+    shot("clamp-trend");
+    meter_ui_show_trend(false);
+
+    meter_ui_set_setting(UI_METER_CLAMP_PRESET, 3);  // another factor: the statistics follow, the trend starts again
+    pass(100);
+    CHECK(!strcmp(view.reading, "1.0000") && !strcmp(view.max, "1.2345") && !strcmp(view.clamp, "100mV/A"));
+    CHECK(trend_store.n <= 3 && fabsf(trend_last() - 1.0f) < 1e-5f);
+    meter_ui_set_setting(UI_METER_CLAMP_PRESET, 0);  // Custom keeps the factor
+    CHECK(meter_ui_clamp_factor() == 10000);
+    meter_ui_set_setting(UI_METER_CLAMP_FACTOR, 5);  // out of range
+    CHECK(meter_ui_clamp_factor() == 10000);
+
+    // Relative and hold work on it
+    meter_rel(true);
+    mv(10100);
+    CHECK(!strcmp(view.reading, "0.0100") && view.rel && !strcmp(view.rel_ref, "1.000A"));
+    meter_rel(false);
+
+    // dBm would be of the clamp's own voltage: left out. The voltage warning still goes by the volts
+    meter_ui_set_dbm_ref(1);
+    feed_as(METER_ACV, "V", 1, 10000, 2, false);
+    CHECK(!strcmp(view.func, "CLAMP AC") && !strcmp(view.reading, "1000.0") && !view.dbm[0] && view.hv);
+    shot("clamp-hv");
+    feed_as(METER_ACV, "V", 1, 1000, 2, false);
+    CHECK(!view.hv && !strcmp(view.reading, "100.0"));
+    meter_ui_set_clamp(false);
+    pass(100);
+    CHECK(view.dbm[0] && !strcmp(view.func, "AC V") && !strcmp(view.reading, "10.00"));
+    meter_ui_set_dbm_ref(0);
+    meter_ui_set_clamp(true);
+
+    // No other function is touched, a current one least of all
+    feed_as(METER_OHM, UI_OHM, 1, 1000, 1, false);
+    CHECK(!strcmp(view.reading, "100.0") && !strcmp(view.func, "RES") && !view.clamp[0] && meter_ui_clamp_in(METER_OHM) == 0);
+    feed_as(METER_DCMA, "mA", 1e-3, 1234, 2, false);
+    CHECK(!strcmp(view.reading, "12.34") && !strcmp(view.func, "DC mA") && !view.clamp[0] && view.current && view.jack);
+    feed_as(METER_DCMV, "mV", 1e-3, 0, 2, true);
+    CHECK(view.ol && !strcmp(view.reading, "OL") && !strcmp(view.unit, "A"));
+    CHECK(meter_ui_clamp_in(METER_DCMV) == 10000 && meter_ui_clamp_in(METER_DCA) == 0 && meter_ui_clamp_in(METER_FREQ) == 0);
+    meter_ui_set_clamp_factor(0);  // as settings.c gives one it can't take
+    CHECK(meter_ui_clamp_factor() == METERCLAMP_DEFAULT);
+    meter_ui_set_clamp(false);
+    CHECK(current_selects == 0);
+}
+
+// --- the limit alarm ---------------------------------------------------------------------------------------------
+static void set_alarm(int mode, int unit, int32_t high, int32_t low) {
+    meter_ui_set_alarm_settings(&(struct meteralarm){high, low, (uint8_t)mode, (uint8_t)unit});
+}
+
+// Beep patterns' starts in MS: each is three sounds
+static int beeps_in(uint32_t ms) {
+    sounds = 0;
+    pass(ms);
+    return sounds;
+}
+
+static void alarm(void) {
+    meter_ui_set_hv_volts(false, 60);
+    set_alarm(METERALARM_OFF, 0, 5000, 0);
+    volts(12345);
+    CHECK(view.alarm == METERALARM_IDLE && beeps_in(5000) == 0);
+    CHECK(!meter_ui_alarm_watching());  // Auto off waits only while it watches
+    set_alarm(METERALARM_ABOVE, 0, 5000, 0);
+    volts(4900);
+    CHECK(view.alarm == METERALARM_WATCH && beeps_in(5000) == 0);
+    CHECK(meter_ui_alarm_watching());
+    mode = MODE_SCOPE;
+    CHECK(!meter_ui_alarm_watching());  // off the meter screen nothing does
+    mode = MODE_METER;
+    shot("alarm-watch");
+    sounds = 0;
+    volts(5100);
+    CHECK(view.alarm == METERALARM_HIGH && sounds > 0 && meter_ui_alarm_watching());  // at once
+    pass(300);
+    CHECK(sounds == 3 && !buzzer && beeps_in(2500) == 0 && beeps_in(1000) == 3 && !buzzer);  // no held tone; again after 3 s
+    CHECK(beeps_in(30000) == 30);
+    shot("alarm-high");
+    volts(4996);
+    CHECK(view.alarm == METERALARM_HIGH);  // within the hysteresis
+    volts(4900);
+    CHECK(view.alarm == METERALARM_WATCH && beeps_in(5000) == 0);
+
+    // Another sound plays: the alarm waits for its end
+    static const uint16_t tone[] = {1200};
+    beep_play(tone, 1, now);
+    volts(5100);
+    pass(1000);
+    CHECK(view.alarm == METERALARM_HIGH && buzzer);
+    sounds = 0;
+    pass(500);
+    CHECK(sounds == 3 && !buzzer);
+
+    // Held, by hand or by auto hold: paused; a lost link, no reading: no alarm
+    meter_hold(true);
+    CHECK(beeps_in(5000) == 0 && view.alarm == METERALARM_PAUSED && !meter_ui_alarm_watching());
+    meter_hold(false);
+    ses.held = true;
+    CHECK(beeps_in(5000) == 0 && view.alarm == METERALARM_PAUSED);
+    ses.held = false;
+    CHECK(beeps_in(500) == 3 && view.alarm == METERALARM_HIGH);
+    link = METER_LINK_DOWN;
+    CHECK(beeps_in(5000) == 0 && view.alarm == METERALARM_WATCH);
+    link = METER_LINK_OK;
+    feed_as(METER_DCV, "V", 1, 0, 3, true);  // past the range is past the limit
+    CHECK(view.alarm == METERALARM_HIGH && beeps_in(5000) > 0 && !view.toast[0]);
+    link = METER_LINK_DOWN;
+    CHECK(beeps_in(5000) == 0 && view.alarm == METERALARM_WATCH);
+    link = METER_LINK_OK;
+    volts(4900);
+    CHECK(view.alarm == METERALARM_WATCH && beeps_in(5000) == 0 && !view.toast[0]);
+
+    // Another quantity: paused, said once; back in volts, mV too, it goes on
+    feed_as(METER_OHM, "k" UI_OHM, 1e3, 99999, 1, false);
+    CHECK(view.alarm == METERALARM_PAUSED && !strcmp(view.toast, "Alarm paused: set in V"));
+    shot("alarm-paused");
+    CHECK(beeps_in(5000) == 0 && !view.toast[0]);
+    feed_as(METER_CONT, UI_OHM, 1, 99999, 1, false);
+    CHECK(view.alarm == METERALARM_PAUSED && !view.toast[0]);
+    set_alarm(METERALARM_ABOVE, 1, 100000, 0);  // 100 mV
+    feed_as(METER_DIODE, "V", 1, 5832, 4, false);  // volts, but with beeps of its own
+    CHECK(beeps_in(2000) == 0 && view.alarm == METERALARM_PAUSED);
+    mv(12345);
+    CHECK(view.alarm == METERALARM_HIGH);
+    volts(90);
+    CHECK(view.alarm == METERALARM_WATCH);
+
+    // Relative: on the difference shown
+    volts(5000);
+    CHECK(view.alarm == METERALARM_HIGH);
+    meter_rel(true);
+    volts(5050);
+    CHECK(view.alarm == METERALARM_WATCH && !strcmp(view.reading, "0.050"));
+    volts(5200);
+    CHECK(view.alarm == METERALARM_HIGH && !strcmp(view.reading, "0.200"));
+    meter_rel(false);
+
+    // The clamp: volts' limits pause, amperes' judge what it shows
+    meter_ui_set_clamp_factor(10000);
+    meter_ui_set_clamp(true);
+    volts(1500);  // 15.00 A
+    CHECK(view.alarm == METERALARM_PAUSED && !strcmp(view.reading, "15.00"));
+    set_alarm(METERALARM_ABOVE, 2, 10000, 0);
+    volts(1500);
+    CHECK(view.alarm == METERALARM_HIGH && !view.current);
+    volts(950);
+    CHECK(view.alarm == METERALARM_WATCH);
+    meter_ui_set_clamp(false);
+    meter_ui_set_clamp_factor(0);
+
+    // The loop: its scaled value when that is in the digits, else the current
+    struct meterloop lp = METERLOOP_DEFAULT;
+    lp.flags = METERLOOP_F_SCALED;
+    meter_ui_set_loop_settings(&lp);
+    set_alarm(METERALARM_OUTSIDE, 11, 80000, 20000);  // 20 to 80 %
+    feed_as(METER_DCMA, "mA", 1e-3, 1200, 2, false);
+    meter_ui_set_loop(true);
+    pass(100);
+    CHECK(view.alarm == METERALARM_WATCH && !strcmp(view.reading, "50.0"));
+    feed_as(METER_DCMA, "mA", 1e-3, 1800, 2, false);
+    CHECK(view.alarm == METERALARM_HIGH && !strcmp(view.reading, "87.5") && view.current);
+    shot("alarm-loop");
+    feed_as(METER_DCMA, "mA", 1e-3, 500, 2, false);
+    CHECK(view.alarm == METERALARM_LOW);
+    lp.flags = 0;
+    meter_ui_set_loop_settings(&lp);
+    pass(100);
+    CHECK(view.alarm == METERALARM_PAUSED);
+    set_alarm(METERALARM_BELOW, 3, 0, 6000);  // 6 mA
+    pass(100);
+    CHECK(view.alarm == METERALARM_LOW);
+
+    // The voltage warning keeps the reading's colour; both marks show
+    set_alarm(METERALARM_ABOVE, 0, 50000, 0);
+    volts(70000);
+    pass(100);
+    CHECK(view.alarm == METERALARM_HIGH && view.hv && view.hv_colour == UI_RED);
+    shot("alarm-hv");
+    meter_ui_set_hv_on(false);
+    pass(100);
+    CHECK(!view.hv && view.alarm == METERALARM_HIGH);
+    meter_ui_set_hv_on(true);
+
+    // The menu's rows; a value it can't take leaves the alarm as it is, an invalid setting turns it off
+    meter_ui_set_setting(UI_METER_ALARM, METERALARM_OUTSIDE);
+    meter_ui_set_setting(UI_METER_ALARM_UNIT, 5);
+    meter_ui_set_setting(UI_METER_ALARM_HIGH, -7);
+    meter_ui_set_setting(UI_METER_ALARM_LOW, METERALARM_MAX);
+    CHECK(meter_ui_setting(UI_METER_ALARM) == METERALARM_OUTSIDE && meter_ui_setting(UI_METER_ALARM_UNIT) == 5 &&
+          meter_ui_setting(UI_METER_ALARM_HIGH) == -7 && meter_ui_setting(UI_METER_ALARM_LOW) == METERALARM_MAX);
+    meter_ui_set_setting(UI_METER_ALARM_LOW, METERALARM_MAX + 1);
+    CHECK(meter_ui_setting(UI_METER_ALARM_LOW) == METERALARM_MAX);
+    set_alarm(METERALARM_ABOVE, METERALARM_UNITS, 1, 1);
+    CHECK(meter_ui_setting(UI_METER_ALARM) == METERALARM_OFF && meter_ui_setting(UI_METER_ALARM_HIGH) == 0);
+    pass(100);
+    CHECK(view.alarm == METERALARM_IDLE && beeps_in(5000) == 0 && current_selects == 0);
+}
+
+int main(int argc, char **argv) {
+    folder = argc > 1 ? argv[1] : NULL;
+    gfx_init(frame);
+    meterfmt_session_reset(&ses, METER_FUNC_COUNT);
+    meter_ui_enter(now);
+    meter_ui_show_trend(true);  // its place not free yet: the screen is drawn, the trend empty, its keys harmless
+    pass(100);
+    meter_ui_key(KEY_LEFT, now), meter_ui_key(KEY_RIGHT, now), meter_ui_key(KEY_BACK, now);
+    pass(100);
+    CHECK(view.trend.n == 0 && !view.trend.lo && view.trend.slots == METER_TREND_N);
+    meter_ui_lend(&trend_store);
+    pass(100);
+    CHECK(view.trend.lo == trend_store.lo);
+    meter_ui_show_trend(false);
+    clamp();
+    alarm();
+    printf("meter_ui: %d checks, %d failures\n", checks, fails);
+    return fails ? 1 : 0;
+}

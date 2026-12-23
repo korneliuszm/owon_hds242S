@@ -37,6 +37,9 @@ typedef struct {
     bool error;      // framing, parity or a missing ACK: drawn red
 } ui_dec_label_t;
 
+// The first readout column right of the strip's TAG; may be negative with an empty one
+int ui_scope_dec_first(const char *tag);
+
 #define UI_DEC_ROWS 14  // table view: frames shown at once
 #define UI_DEC_DATA_X 124  // its Data column, from the grid's left; UART's Char column at UI_DEC_CHAR_X (test_dec_table_fit)
 #define UI_DEC_CHAR_X 172
@@ -99,8 +102,11 @@ typedef struct {
     const char *key_title[4];  // soft keys F1-F4 while no menu is open: OpenOSC's cards
     char key_value[4][16];
     uint8_t key_colour[4];     // the colour of what a card acts on: its value, its fill when selected
-    bool trig_falling;         // the status bar's trigger summary: edge, source (trig_ch) and level
+    uint8_t trig_edge;         // scope.h's enum scope_edge; the status bar's trigger summary: edge (or kind), source (trig_ch) and level
     char trig_level[10];
+    uint8_t trig_kind;         // scope.h's enum scope_trig_kind: its glyph in the top bar (0 Edge, stock's only)
+    bool trig_two;             // a second level (runt, window, slope): its marker too, hollow
+    int16_t trig_y2;           // that level, as trig_y
     uint8_t key_sel;           // 1-4: F1-F4 owns the arrows (drawn selected); 0 none
     bool cards;                // the two-line cards over the grid's foot (after a key); else values under the grid
     int32_t gen_hz, gen_mvpp, gen_offset_mv;  // not drawn here: an open generator menu shows them
@@ -114,6 +120,8 @@ typedef struct {
     bool dec_from_start;  // times from the record's first sample (roll mode: no trigger), not the trigger
     uint8_t dec_nrows;
     ui_dec_row_t dec_rows[UI_DEC_ROWS];
+    bool trig_gen;        // the generator's cycle is the source: no level, its own colour
+    char seg[48];         // segments: which one, of how many, and its times; "" none
     char toast[40];
     const char *msg_title, *msg_text;  // message box over everything when MSG_TITLE is set
     char prog_title[24];     // a procedure runs (Auto Setup, Self calibration): the progress box with this title, PROGRESS permille
@@ -128,7 +136,7 @@ typedef struct {
     int16_t cur_x[2];        // time cursors, 0-UI_CURSOR_COLS: grid line to grid line, 150 the centre
     int16_t cur_y[2];        // voltage cursors, counts above the centre, -100..100
     float cur_s_per_col;     // seconds per column: timebase / 25
-    float cur_v_per_count;   // volts per count of CUR_CH at the probe tip
+    float cur_v_per_count;   // volts per row of CUR_CH at the probe tip
     uint8_t refs;            // bit n: reference Rn+1 drawn (its points from the reader set by ui_scope_ref_reader)
     float ref_gain[4];       // a reference's counts c are drawn at ref_to + (c - ref_from) * ref_gain (Follow scale)
     int16_t ref_from[4], ref_to[4];
@@ -136,6 +144,8 @@ typedef struct {
 #ifdef BOARD_HDS242S_V12
     ui_fft_t fft;
 #endif
+    uint8_t ref_below;       // bit n: Rn+1's line is drawn below the frame (our gateware's slots): only its tag here,
+    int16_t ref_tag_y[4];    // at this row (the middle of its last column; UI_REF_NO_TAG none)
 } ui_scope_view_t;
 
 #define UI_CURSOR_COLS 300  // time cursors' last column (x = UI_GRID_X + column), 25 per division
@@ -145,9 +155,18 @@ typedef struct {
 #define UI_REF_POINTS 600  // a reference: 300 columns of (max, min) counts above the centre, as the FPGA's readout
 // Where the drawing reads a reference's points (refs.h refs_read): N 0-3, points OFF..; false stops that one
 void ui_scope_ref_reader(bool (*read)(unsigned n, unsigned off, int8_t *buf, unsigned len));
+// Reference N's line as the screen draws it: COL(user, c, y0, y1) for each column c drawn, at x UI_TRACE_X0 + c, rows
+// y0-y1 not clipped; *MID the middle row of column 299 when drawn (its tag's), else UI_REF_NO_TAG. False if its
+// points could not all be read.
+#define UI_REF_NO_TAG INT16_MIN
+bool ui_scope_ref_line(const ui_scope_view_t *v, unsigned n, void (*col)(void *user, int c, int y0, int y1), void *user,
+                       int *mid);
+
+// The top bar's trigger level, microvolts at the probe tip ("-1.592kV"); fits trig_level (tests/test_ui.c)
+char *ui_scope_level_text(char *out, int64_t uv);
 
 // The timebase without stock's ".0" ("5.0ns": "5ns"); F1's value: the selected channel's V/div and it ("1V 5ns"),
-// "0.5V" for "500mV" and then "0.5s" for "500ms" where the pair is too wide for a key
+// to two digits where the pair is too wide for a key, the V/div first: "0.5V" for "500mV", "89mV 8.9ms" for 88.8 and 8.88
 // F2's: "CH2 DC 10X", without "CH2" when too wide
 void ui_scope_time_value(char *out, size_t n, const char *time);
 void ui_scope_scale_value(char *out, size_t n, const char *vdiv, const char *time);

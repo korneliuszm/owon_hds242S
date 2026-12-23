@@ -1,16 +1,21 @@
 // scope_ui.c on scope.c and scope_keys.c with a fake FPGA (as test_scope_keys); Auto Setup, Self calibration, decode,
-// references, generator and menus stubbed. Its ui_scope_draw is spy_scope_draw here: the test sees each view drawn.
+// generator and menus stubbed, refs_app.c real on references in RAM. Its ui_scope_draw is spy_scope_draw here: the test
+// sees each view drawn, every band of a frame alike. Span Record read again after a pan; under our backend (the fake's
+// IDs) the references in the gateware's slots, and all on the frame with its trace layer off.
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 
 #include "autoset.h"
 #include "battery.h"
+#include "timebase.h"
 #include "decode_scpi.h"
 #include "autouart_app.h"
 #include "deepread.h"
+#include "gateware_ui.h"
 #include "gen.h"
 #include "gen_ui.h"
+#include "gwinstall.h"
 #include "keys.h"
 #include "lcd.h"
 #include "modes.h"
@@ -19,16 +24,19 @@
 #include "refs_app.h"
 #include "res.h"
 #include "scope.h"
+#include "scope_keys.h"
 #include "scope_ui.h"
 #include "selfcal.h"
 #include "selfcal_ui.h"
 #include "settings.h"
 #include "sysmenu.h"
+#include "trigout.h"
 #include "uart_scpi.h"
 #include "ui/menu_scope.h"
 #include "ui/scope_screen.h"
 #include "ui_time.h"
 #include "usb.h"
+#include "vdiv.h"
 #include "wav_calc.h"
 
 static int failures, checks;
@@ -47,22 +55,46 @@ static int failures, checks;
 // The fake FPGA and board (test_scope_keys.c's)
 uint8_t rec_image[0x674];
 static uint16_t regs[256];
-void fpga_write(uint8_t index, uint16_t value) { regs[index] = value; }
+static bool ours;          // our gateware's IDs and map: scope_init picks its backend
+static unsigned ref_data;  // REF_DATA (DB) writes
+static uint16_t acq_status;  // ours: ACQ_STATUS (1A); 0 never ready
+// Ours with segments: a ring of 26 slots, `seg_total` taken, one every 1234567 clocks of 8 ns
+static bool seg_core;
+static unsigned seg_held;
+static uint32_t seg_total;
+static uint16_t seg_entry(uint16_t at) {  // the raw entry of a slot: word 0 first, 1 to 3 the stamp, 4 and 5 SUB, 6 FRAC
+    unsigned slot = ~(at >> 3) & 0xFFU, w = at & 7U, newest = (seg_total - 1U) % 26U;
+    uint64_t stamp = (uint64_t)(seg_total - (newest + 26U - slot) % 26U) * 1234567U;
+    return w >= 1 && w <= 3 ? (uint16_t)(stamp >> (16 * (w - 1U))) : w == 5 ? 0x8000 : 0;
+}
+void fpga_write(uint8_t index, uint16_t value) {
+    regs[index] = value;
+    ref_data += index == 0xDB;
+}
 uint16_t fpga_read(uint8_t index) {
-    return index == 0x3B || index == 0x4E ? 1 : index == 0x62 || index == 0x63 ? regs[index] : 0;
+    if (ours && (index == 0x00 || index == 0x04 || index == 0x49 || index == 0x05))
+        return index == 0x00 ? 0x4648 : index == 0x04 ? 0x4453 : 1;
+    if (ours && index == 0x1A) return acq_status;
+    if (ours && seg_core && index == 0x0F) return 511;
+    if (ours && seg_core && index == 0x24) return (uint16_t)((seg_total - 1U) % 26U << 8 | seg_held);
+    if (ours && seg_core && index == 0x2A) return (uint16_t)seg_total;
+    if (ours && seg_core && index == 0x2B) return (uint16_t)(seg_total >> 16);
+    if (ours && seg_core && index == 0x71) return seg_entry(regs[0x70]++);
+    return index == 0x3B || index == 0x4E ? 1 : index == 0x62 || index == 0x63 || index == 0x03 ? regs[index] : 0;
 }
-uint32_t board_millis(void) {
-    static uint32_t t;
-    return t++;
-}
+static uint32_t clock_ms;  // a millisecond a call; a test may jump it
+uint32_t board_millis(void) { return clock_ms++; }
 void board_watchdog_feed(void) {}
 void log_printf(const char *fmt, ...) { (void)fmt; }
 
-// What the screen drew last
+// What the screen drew last; a band whose view differs from its frame's first (paint must be pure)
 static ui_scope_view_t drawn;
-static unsigned draws;
+static const ui_menu_t *drawn_menu;
+static unsigned draws, band, bands_differ;
 void spy_scope_draw(const ui_scope_view_t *v, const ui_menu_t *menu) {
+    if (band++ && memcmp(&drawn, v, sizeof drawn)) bands_differ++;
     drawn = *v;
+    drawn_menu = menu;
     draws++;
     ui_scope_draw(v, menu);
 }
@@ -95,11 +127,25 @@ bool selfcal_ui_start(enum selfcal_step step, uint32_t now, bool from_menu) {
 }
 void selfcal_ui_finished(uint32_t now) { (void)now; }
 void selfcal_ui_cancelled(void) {}
+static bool fpga_on, fpga_box;  // the FPGA image's install, its box
+static int fpga_keys;
+bool gateware_ui_writing(void) { return fpga_on; }
+void gwi_status(struct gwi_status *st) { *st = (struct gwi_status){.state = GWI_BUSY, .target = GWI_FREEHDS, .permille = 500, .msg = ""}; }
+void gateware_ui_ask(void) {}
+bool gateware_ui_shown(void) { return fpga_box; }
+void gateware_ui_key(int key, uint32_t now) { (void)key, (void)now, fpga_keys++; }
+void gateware_ui_poll(void) {}
 
 static uint32_t stat_baud;  // the last decode's rate, for the tag
+static bool stat_inv;       // and that CAN read the other way round
+static unsigned nlabels;    // and its frames in view, 10 columns each from 0
 enum decode_proto decode_proto(void) { return proto; }
 void decode_set_proto(enum decode_proto p) { proto = p; }
-int decode_capture(void) { return 0; }
+static unsigned decodes;  // decode_capture calls
+int decode_capture(void) {
+    decodes++;
+    return 0;
+}
 static bool log_on;
 bool dlog_app_on(void) { return log_on; }
 bool dlog_app_set(bool on, uint32_t now) {
@@ -148,15 +194,22 @@ void decode_status(struct decode_status *s) {
     memset(s, 0, sizeof *s);
     s->proto = proto;
     s->baud = stat_baud;
+    s->inverted = stat_inv;
+    if (nlabels) s->state = DECODE_OK;
 }
 unsigned decode_items(const struct dec_item **items) { return *items = 0, 0; }
 void decode_item_text(char *out, size_t cap, const struct dec_item *it, enum decode_proto p) {
     (void)cap, (void)it, (void)p, out[0] = 0;
 }
 void decode_label_text(char *out, size_t cap, const struct dec_label *l, enum decode_proto p) {
-    (void)cap, (void)l, (void)p, out[0] = 0;
+    (void)cap;
+    strcpy(out, p != DECODE_CAN ? "4F" : l->value % 4 == 0 ? "ID123" : l->value % 4 == 3 ? "CK62E2" : "48");
 }
-unsigned decode_labels(struct dec_label *out, unsigned max) { return (void)out, (void)max, 0; }
+unsigned decode_labels(struct dec_label *out, unsigned max) {
+    unsigned n = nlabels < max ? nlabels : max;
+    for (unsigned i = 0; i < n; i++) out[i] = (struct dec_label){.x0 = (uint16_t)(i * 12), .x1 = (uint16_t)(i * 12 + 9), .value = i};
+    return n;
+}
 uint32_t decode_baud(void) { return 0; }
 void decode_set_baud(uint32_t baud) { (void)baud; }
 int decode_source(void) { return 1; }
@@ -165,29 +218,48 @@ bool decode_rx(void) { return false; }
 void decode_set_rx(bool rx) { (void)rx; }
 enum decode_radix decode_radix(void) { return DECODE_HEX; }
 void decode_set_radix(enum decode_radix r) { (void)r; }
-static int8_t deep[16];
+static int8_t deep[DEEP_BUF_LEN];
+static bool may_read;  // the record buffer free
+static unsigned deep_reads;
+static uint32_t read_end;  // where the last Span Record read ended
 int8_t *deep_buffer(void) { return deep; }
-int deep_read(int ch, int8_t *dst, unsigned n) { return (void)ch, (void)dst, (void)n, -1; }
-bool res_record_may_read(void) { return false; }
-void wav_measure(const int8_t *rec, uint32_t first, uint32_t end, float rate, float vdiv, int pos, struct wav_meas *m) {
-    (void)rec, (void)first, (void)end, (void)rate, (void)vdiv, (void)pos;
+bool deep_measure(int ch, uint32_t first, uint32_t end, float rate, float vdiv, int pos, struct wav_meas *m) {
+    (void)ch, (void)first, (void)rate, (void)vdiv, (void)pos;
+    deep_reads++;
+    read_end = end;
     memset(m, 0, sizeof *m);
+    return true;
 }
-
-enum ref_result refs_app_save(unsigned n, int ch) { return (void)n, (void)ch, REF_OK; }
-enum ref_result refs_app_clear(unsigned n) { return (void)n, REF_OK; }
-void refs_app_text(char *buf, unsigned n, enum ref_result r, bool saved) { (void)n, (void)r, (void)saved, buf[0] = 0; }
-int refs_app_source(void) { return 1; }
-void refs_app_set_source(int ch) { (void)ch; }
-bool refs_app_shown(unsigned n) { return (void)n, false; }
-void refs_app_show(unsigned n, bool on) { (void)n, (void)on; }
-uint8_t refs_app_mask(void) { return 0; }
-bool refs_app_follows(unsigned n) { return (void)n, false; }
-void refs_app_set_follow(unsigned n, bool on) { (void)n, (void)on; }
-void refs_app_scale(unsigned n, float *gain, int16_t *from, int16_t *to) { (void)n, *gain = 1, *from = 0, *to = 0; }
-bool refs_valid(unsigned n) { return (void)n, false; }
-bool refs_read(unsigned n, unsigned off, int8_t *buf, unsigned len) { return (void)n, (void)off, (void)buf, (void)len, false; }
-uint32_t refs_signature(void) { return 0; }
+bool res_record_may_read(void) { return may_read; }
+// refs.h over RAM (test_refs.c covers the flash)
+static int8_t ref_pts[REF_SLOTS][REF_POINTS];
+static struct ref_info ref_inf[REF_SLOTS];
+static bool ref_held[REF_SLOTS];
+static uint32_t ref_sig = 1;
+bool refs_valid(unsigned n) { return n < REF_SLOTS && ref_held[n]; }
+bool refs_info(unsigned n, struct ref_info *i) {
+    if (!refs_valid(n)) return false;
+    *i = ref_inf[n];
+    return true;
+}
+enum ref_result refs_save(unsigned n, const struct ref_info *i, const int8_t *pts) {
+    memcpy(ref_pts[n], pts, REF_POINTS);
+    ref_inf[n] = *i;
+    ref_held[n] = true;
+    ref_sig++;
+    return REF_OK;
+}
+enum ref_result refs_clear(unsigned n) {
+    ref_held[n] = false;
+    ref_sig++;
+    return REF_OK;
+}
+bool refs_read(unsigned n, unsigned off, int8_t *buf, unsigned len) {
+    if (!refs_valid(n) || off + len > REF_POINTS) return false;
+    memcpy(buf, ref_pts[n] + off, len);
+    return true;
+}
+uint32_t refs_signature(void) { return ref_sig; }
 
 enum gen_shape gen_shape_now(void) { return GEN_SINE; }
 bool gen_set_arb(int w) { return (void)w, true; }
@@ -198,7 +270,14 @@ double gen_out_freq(void) { return 1000; }
 bool gen_set_load(unsigned ohm) { return (void)ohm, true; }
 unsigned gen_load_ohm(void) { return 0; }
 void gen_output(bool on) { (void)on; }
-bool gen_is_on(void) { return false; }
+static bool gen_on;
+static int lent;
+bool gen_is_on(void) { return gen_on; }
+bool gen_can_lend(void) { return true; }
+bool gen_ramping(void) { return false; }
+void gen_wait(void) {}
+int gen_lent(void) { return lent; }
+bool gen_lend(int mv) { return mv && gen_on ? false : (lent = mv, true); }
 bool gen_present(void) { return true; }
 bool gen_levels_fixed(void) { return false; }
 double gen_freq(void) { return 1000; }
@@ -217,9 +296,9 @@ enum app_mode modes_current(void) { return MODE_SCOPE; }
 void modes_send_palette(uint16_t cd) { (void)cd; }
 void ui_time_begin(int screen) { (void)screen; }
 void ui_time_end(int screen) { (void)screen; }
-void lcd_frame_begin(void) {}
+void lcd_frame_begin(void) { band = 0; }
 void lcd_frame_rows(const uint8_t *rows, unsigned bytes) { (void)rows, (void)bytes; }
-void lcd_frame_end(void) {}
+void lcd_frame_end(void) { band = 0; }  // V12 paints once more to count, before the next begin
 void settings_defaults(void) {}
 const char sysmenu_defaults_text[] = "Restore defaults?";
 void sysmenu_init(const char *version) { (void)version; }
@@ -298,14 +377,45 @@ static void test_tag(void) {
         enum decode_proto p;
         uint32_t baud;
         const char *tag;
-    } t[] = {{DECODE_UART, 115200, "UART 115200"}, {DECODE_CAN, 500000, "CAN 500k"}, {DECODE_CAN, 83333, "CAN 83.333k"},
-             {DECODE_CAN, 1000000, "CAN 1M"}, {DECODE_CAN, 1250000, "CAN 1.25M"}, {DECODE_CAN, 0, "CAN"}};
+        bool inv;
+    } t[] = {{DECODE_UART, 115200, "UART 115200", false}, {DECODE_CAN, 500000, "CAN 500k", false},
+             {DECODE_CAN, 83333, "CAN 83.333k", false}, {DECODE_CAN, 1000000, "CAN 1M", false},
+             {DECODE_CAN, 1250000, "CAN 1.25M", false}, {DECODE_CAN, 0, "CAN", false},
+             {DECODE_CAN, 500000, "CAN 500k inv", true}, {DECODE_CAN, 123456, "CAN 123.456k inv", true}};
     for (unsigned i = 0; i < sizeof t / sizeof t[0]; i++) {
-        proto = t[i].p, stat_baud = t[i].baud;
+        proto = t[i].p, stat_baud = t[i].baud, stat_inv = t[i].inv;
         frame();
         CHECK(!strcmp(drawn.decode, t[i].tag), "tag \"%s\", want \"%s\"", drawn.decode, t[i].tag);
     }
-    proto = DECODE_OFF, stat_baud = 0;
+    proto = DECODE_OFF, stat_baud = 0, stat_inv = false;
+}
+
+// Running, the frames are listed from column 80, or from the end of a longer tag: the first one never lies under it
+static void test_list(void) {
+    static const struct {
+        enum decode_proto p;
+        uint32_t baud;
+    } t[] = {{DECODE_IR, 0}, {DECODE_UART, 9600}, {DECODE_RS232, 921600}, {DECODE_MODBUS, 115200}, {DECODE_CAN, 83333}};
+    struct scope_info si;
+    scope_info(&si);
+    CHECK(si.running, "running");
+    nlabels = 20;
+    unsigned longer = 0;
+    for (unsigned i = 0; i < sizeof t / sizeof t[0]; i++) {
+        proto = t[i].p, stat_baud = t[i].baud;
+        frame();
+        int first = ui_scope_dec_first(drawn.decode), want = first > 80 ? first : 80, n = drawn.nlabels;
+        longer += first > 80;
+        CHECK(n >= (proto == DECODE_CAN ? 5 : 8) && n < 20 && drawn.labels[0].x0 == want, "%s: %d frames from %d", drawn.decode, n, drawn.labels[0].x0);
+        CHECK(drawn.labels[n - 1].x1 <= 299 && drawn.labels[n - 1].x1 + (proto == DECODE_CAN ? 45 : 23) > 299, "%s: to %d", drawn.decode, drawn.labels[n - 1].x1);
+        for (int k = 0; k < n; k++) {  // every text fits its box, and no box runs into the next
+            const ui_dec_label_t *l = &drawn.labels[k];
+            CHECK(gfx_text_width(l->text, &font_small) + 2 <= l->x1 - l->x0 + 1, "%s: %s in %d-%d", drawn.decode, l->text, l->x0, l->x1);
+            CHECK(!k || l->x0 == l[-1].x1 + 3, "%s: box %d at %d", drawn.decode, k, l->x0);
+        }
+    }
+    CHECK(longer > 0, "a tag past column 80");
+    proto = DECODE_OFF, stat_baud = 0, nlabels = 0;
 }
 
 // The cards: 4 s after an F-key or arrow, on whatever the clock reads, never after 2^31 ms without a key
@@ -343,6 +453,27 @@ static void test_cards_timer(void) {
     frame();
     CHECK(!drawn.cards, "gone 4 s after the key across the wrap");
     now = 10000;
+}
+
+// An FPGA image being written: its box, and no key does anything, Back included
+static void test_fpga_install(void) {
+    fpga_on = true;
+    bool running = drawn.running;
+    key(KEY_BACK);
+    key(KEY_PLAY);
+    key(KEY_SYSTEM);
+    frame();
+    CHECK(!strcmp(drawn.prog_title, "Writing the FPGA image") && drawn.progress == 500 && !drawn.cards, "the progress box");
+    CHECK(drawn.running == running && scope_ui_state() == 0 && scope_ui_busy() && fpga_on, "the keys do nothing");
+    fpga_on = false;
+    fpga_box = true;
+    scope_ui_msg("FPGA image", "done", NULL);
+    key(KEY_F1);
+    CHECK(fpga_keys == 1, "its box has the keys");
+    fpga_box = false;
+    scope_ui_msg_close();
+    frame();
+    CHECK(!drawn.prog_title[0], "gone");
 }
 
 // No cards under a message or progress box: the trim results' table reaches into their rows (UI_KEYS_Y)
@@ -473,12 +604,399 @@ static void test_auto_uart_f1(void) {
     scope_ui_set_setting(UI_DEC_PROTO, 0);
 }
 
+// Span Record: the stopped record read whole, once a stop, a pan or not
+static void test_span_record(void) {
+    scope_run(false);
+    scope_ui_set_span_record(true);
+    may_read = true;
+    deep_reads = 0;
+    for (int k = 0; k < 3; k++, now += 500) frame();
+    CHECK(deep_reads == 1 && read_end == 8000 && drawn.meas_record, "the record read once: %u reads", deep_reads);
+    scope_set_hoff(100);
+    for (int k = 0; k < 3; k++, now += 500) frame();
+    CHECK(deep_reads == 1, "panned: %u reads", deep_reads);
+    scope_set_hoff(0);
+    scope_ui_set_span_record(false);
+    may_read = false;
+    scope_run(true);
+}
+
+// Under our backend: scope_ui.c's fill through refs_app_layer puts R1 and R2 in the slots (600 REF_DATA writes,
+// REF_SHOW 3) and R3 on the frame; a Single armed turns the trace layer off: all three on the frame, REF_SHOW 0,
+// nothing loaded; back on, the slots again without a load
+static void test_refs_ours(void) {
+    ours = true;
+    scope_init();
+    scope_ui_init("test");
+    for (unsigned n = 0; n < 3; n++) {
+        int8_t pts[REF_POINTS];
+        memset(pts, (int)(20 * n) - 20, sizeof pts);
+        struct ref_info i = {0, 1, 4, 0, 9, 0, 0, 0, 0};
+        CHECK(refs_save(n, &i, pts) == REF_OK, "R%u saved", n + 1);
+        refs_app_show(n, true);
+    }
+    ref_data = 0;
+    frame();
+    CHECK(drawn.refs == 7 && drawn.ref_below == 3 && regs[0xD9] == 3 && ref_data == 600,
+          "R1-R3: below %02X, REF_SHOW %u, %u REF_DATA writes", drawn.ref_below, regs[0xD9], ref_data);
+    scope_set_sweep(SCOPE_SWEEP_SINGLE);
+    frame();
+    CHECK(regs[0x03] == 1 && drawn.ref_below == 0 && regs[0xD9] == 0 && ref_data == 600,
+          "the layer off: below %02X, REF_SHOW %u", drawn.ref_below, regs[0xD9]);
+    scope_set_sweep(SCOPE_SWEEP_AUTO);
+    frame();
+    CHECK(regs[0x03] == 3 && drawn.ref_below == 3 && regs[0xD9] == 3 && ref_data == 600,
+          "the layer on: below %02X, REF_SHOW %u, %u writes", drawn.ref_below, regs[0xD9], ref_data);
+    for (unsigned n = 0; n < 3; n++) refs_app_show(n, false);
+    ours = false;
+}
+
+// Review of 316c12f7: the decoder's tick reads no record while a capture over the shown one runs (ours, 64K) or a Stop
+// waits for it; the fake's ACQ_STATUS never says ready, so it does run once the scope is stopped
+static void test_decode_busy(void) {
+    clock_ms = now;  // V12 decodes only from 4 s after power-on (board_millis)
+    ours = true;
+    scope_init();
+    scope_settled();
+    scope_ui_init("test");
+    proto = DECODE_UART;
+    scope_set_sweep(SCOPE_SWEEP_SINGLE);  // 64K
+    for (int k = 0; k < 2000 && !scope_busy_ms(); k++) scope_poll();  // the attenuators settle (a ms a clock read)
+    decodes = 0;
+    for (int k = 0; k < 6; k++, now += 500) frame();
+    CHECK(scope_busy_ms() && decodes == 0, "running: %u decodes during the capture", decodes);
+    scope_run(false);
+    struct scope_info si;
+    scope_info(&si);
+    for (int k = 0; k < 4; k++, now += 500) frame();
+    CHECK(si.stopping && decodes == 0, "a Stop waiting: %u decodes", decodes);
+    scope_run(false);
+    for (int k = 0; k < 2; k++, now += 500) frame();
+    CHECK(decodes > 0, "stopped: %u decodes", decodes);
+    proto = DECODE_OFF;
+    scope_set_sweep(SCOPE_SWEEP_AUTO);
+    ours = false;
+}
+
+// Review of c322ef60: a Stop that waits says so, armed with no trigger (Normal past its time) or finishing a capture
+static void test_stop_toast(void) {
+    ours = true;
+    scope_init();
+    scope_settled();
+    scope_ui_init("test");
+    scope_set_sweep(SCOPE_SWEEP_NORMAL);
+    acq_status = 3;  // armed, no trigger
+    for (int k = 0; k < 2000 && !scope_busy_ms(); k++) scope_poll();
+    clock_ms += scope_fresh_ms() + 100;
+    CHECK(scope_busy_ms() == UINT32_MAX, "armed past its time: %u ms", (unsigned)scope_busy_ms());
+    scope_run(false);
+    frame();
+    CHECK(!strcmp(drawn.toast, "Waiting for trigger: Stop again to end"), "toast '%s'", drawn.toast);
+    scope_run(false);
+    frame();
+    scope_set_sweep(SCOPE_SWEEP_AUTO);  // runs: the capture's own time, so the Stop says it is finishing
+    for (int k = 0; k < 2000 && !scope_busy_ms(); k++) scope_poll();
+    now += 2000;  // the last toast gone
+    frame();
+    scope_run(false);
+    frame();
+    CHECK(!strcmp(drawn.toast, "Waiting for capture: Stop again to end"), "toast '%s'", drawn.toast);
+    scope_run(false);
+    acq_status = 0;
+    ours = false;
+}
+
+// Segments: their line while they run and stopped, Up and Down through them in Trigger mode, each decoded anew
+// The top bar's rate: whole from 10 up unless an exact half, one decimal below (owner, 2026-12-20)
+// A progress notice gives way to another toast while it is up, and replaces its own (FPGA install, owner 2026-12-21)
+static void test_toast_free(void) {
+    scope_ui_toast("Battery low", 100000);
+    CHECK(!scope_ui_toast_free(100500) && scope_ui_toast_free(101600), "another toast up, then gone");
+    scope_ui_toast("FPGA update 10 %: leave it on", 102000);
+    CHECK(scope_ui_toast_free(102100), "its own notice may be replaced");
+}
+
+static void test_rate_shown(void) {
+    ours = true;
+    scope_init();
+    scope_settled();
+    scope_ui_init("test");
+    static const struct { double s; const char *want; } t[] = {
+        {1e-6, "250MS/s"}, {20e-6, "62.5MS/s"}, {50e-6, "31MS/s"}, {100e-6, "18MS/s"}, {200e-6, "9.6MS/s"}, {1e-3, "2MS/s"}};
+    for (unsigned k = 0; k < sizeof t / sizeof t[0]; k++) {
+        scope_set_timebase(timebase_find(t[k].s));
+        for (int n = 0; n < 50; n++) scope_poll();
+        frame();
+        CHECK(!strcmp(drawn.rate, t[k].want), "%g s/div: '%s', not '%s'", t[k].s, drawn.rate, t[k].want);
+    }
+    ours = false;
+}
+
+static void test_segments(void) {
+    ours = seg_core = true;
+    scope_init();
+    scope_settled();
+    scope_ui_init("test");
+    CHECK(scope_can_segments() && scope_set_segments_n(3) && scope_set_segments(true), "25 segments");
+    scope_set_sweep(SCOPE_SWEEP_NORMAL);
+    acq_status = 3;
+    for (int k = 0; k < 2000; k++) scope_poll();
+    seg_held = 12, seg_total = 12;
+    frame();
+    CHECK(!strcmp(drawn.seg, "12/25"), "running: '%s'", drawn.seg);
+    seg_held = 25, seg_total = 4120;
+    frame();
+    CHECK(!strcmp(drawn.seg, "25 of 4120"), "a ring that went round: '%s'", drawn.seg);
+    proto = DECODE_UART;
+    scope_run(false);
+    frame();
+    CHECK(!strcmp(drawn.seg, "25/25  237.0369ms  +9.8765ms"), "stopped: '%s'", drawn.seg);
+    if (sk_focus() != SK_TRIG) key(KEY_F3);
+    unsigned before = decodes;
+    key(KEY_UP);  // the newest already
+    frame();
+    CHECK(decodes == before && !strncmp(drawn.seg, "25/25", 5), "past the last: '%s', %u decodes", drawn.seg, decodes - before);
+    key(KEY_DOWN);
+    frame();
+    CHECK(!strncmp(drawn.seg, "24/25  227.1603ms  +", 20) && decodes == before + 1, "Down: '%s', %u decodes", drawn.seg,
+          decodes - before);
+    CHECK(scope_segment_show(1, true), "all");
+    frame();
+    CHECK(!strcmp(drawn.seg, "1/25  0.000" UI_MICRO "s") && scope_ui_setting(UI_ACQ_SEG_SHOW) == 1, "the oldest: '%s'", drawn.seg);
+    scope_ui_set_setting(UI_ACQ_SEG_SHOW, 0);
+    CHECK(scope_ui_setting(UI_ACQ_SEG_SHOW) == 0 && scope_ui_setting(UI_ACQ_SEGS) == 4, "Show One, Segments 25");
+    scope_ui_set_setting(UI_ACQ_SEGS, 7);
+    CHECK(scope_segments_value(scope_segments()) == 200 && scope_segments_on(), "Segments 200");
+    scope_ui_set_setting(UI_ACQ_SEGS, 0);
+    CHECK(!scope_segments_on() && scope_ui_setting(UI_ACQ_SEGS) == 0, "Segments Off");
+    scope_set_segments_n(SCOPE_SEGS_DEFAULT);
+    proto = DECODE_OFF;
+    acq_status = 0;
+    ours = seg_core = false;
+}
+
+// The generator as the trigger's source and Trigger out: the rows' steps past what isn't there, what is refused and why
+static void test_trigger_out(void) {
+    clock_ms = now;  // the menu's toasts are timed by board_millis
+    ours = seg_core = true;
+    scope_init();
+    scope_settled();
+    scope_ui_init("test");
+    frame();
+    const ui_page_t *p = &ui_trigger_menu;
+    CHECK(!strcmp(p->items[p->count - 1].name, "Trigger out"), "the page's last row: %s", p->items[p->count - 1].name);
+    scope_ui_set_setting(UI_TRIG_SOURCE, 1);  // Next from CH1, CH2 off
+    struct scope_trigger t;
+    scope_trigger(&t);
+    frame();
+    CHECK(t.gen && scope_ui_setting(UI_TRIG_SOURCE) == 2 && !scope_ui_setting_enabled(UI_TRIG_LEVEL), "Gen");
+    CHECK(drawn.trig_gen && !strcmp(drawn.trig_level, "Gen") && !strncmp(drawn.key_value[2], "Gen ", 4), "shown as '%s', '%s'",
+          drawn.trig_level, drawn.key_value[2]);
+    if (sk_focus() != SK_TRIG) key(KEY_F3);
+    key(KEY_UP);
+    frame();
+    CHECK(!strcmp(drawn.toast, "Trigger source Gen: no level"), "toast '%s'", drawn.toast);
+    scope_ui_set_setting(UI_TRIG_KIND, SCOPE_TK_PULSE);
+    CHECK(scope_ui_setting(UI_TRIG_KIND) == SCOPE_TK_NTH, "Next from Edge: Nth edge");
+    scope_ui_set_setting(UI_TRIG_KIND, SCOPE_TK_TIMEOUT);
+    CHECK(scope_ui_setting(UI_TRIG_KIND) == SCOPE_TK_EDGE, "Previous from it: Edge");
+    scope_ui_set_setting(UI_TRGOUT, TRIGOUT_COMP);
+    CHECK(trigout() == TRIGOUT_COMP && (regs[0x3C] & 3) == 1 && regs[0x3D] == 625, "Comp: %04X", regs[0x3C]);
+    scope_ui_set_setting(UI_TRGOUT, TRIGOUT_GEN);
+    frame();
+    CHECK(trigout() == TRIGOUT_COMP && !strcmp(drawn.toast, "Source Gen or Gen Out, not both"), "toast '%s'", drawn.toast);
+    scope_ui_set_setting(UI_TRIG_SOURCE, 1);  // Previous from Gen, CH2 off
+    CHECK(scope_ui_setting(UI_TRIG_SOURCE) == 0, "back to CH1");
+    gen_on = true;
+    scope_ui_set_setting(UI_TRGOUT, TRIGOUT_GEN);
+    frame();
+    CHECK(trigout() == TRIGOUT_COMP && !strcmp(drawn.toast, "Switch Gen Out off first"), "toast '%s'", drawn.toast);
+    gen_on = false;
+    scope_ui_set_setting(UI_TRGOUT, TRIGOUT_GEN);
+    CHECK(trigout() == TRIGOUT_GEN && lent == 3300, "lent %d", lent);
+    scope_ui_set_setting(UI_TRIG_SOURCE, 1);  // Gen refused: round to CH1, not stuck
+    CHECK(scope_ui_setting(UI_TRIG_SOURCE) == 0, "CH1 still");
+    trigout_end();
+    CHECK(!lent && (regs[0x3C] & 3) == 0, "ended");
+    ours = seg_core = false;
+    scope_init();
+    scope_ui_init("test");
+    frame();
+    CHECK(p->count == 8 && strcmp(p->items[p->count - 1].name, "Trigger out"), "stock's gateware: without");
+}
+
+// Review of c322ef60: a kind other than Edge at 100 ms/div takes triggered 8K records, which a read's restore (a full
+// setup) restarts; the decoder's tick waits as the lease does, for a record begun after the last setup
+static void test_decode_fresh(void) {
+    clock_ms = now;
+    ours = true;
+    scope_init();
+    scope_settled();
+    scope_ui_init("test");
+    struct scope_info si;
+    scope_info(&si);
+    unsigned tb = 0, tb0 = si.timebase;
+    while (tb < scope_timebase_count() && strcmp(scope_timebase_name_of(tb), "100ms") != 0) tb++;
+    CHECK(scope_set_trig_kind(SCOPE_TK_PULSE) && scope_set_timebase(tb), "Pulse at 100 ms/div");
+    scope_set_sweep(SCOPE_SWEEP_AUTO);
+    acq_status = 0x1D;  // done, ready, triggered
+    for (int k = 0; k < 2000 && !scope_has_record(); k++) scope_poll();
+    acq_status = 3;  // the next capture under way, not over the record (8K)
+    scope_run(true);  // a full setup
+    uint32_t fresh = scope_fresh_ms();
+    CHECK(scope_has_record() && scope_busy_ms() == 0 && fresh > 2000, "a record, nothing busy, fresh %u ms",
+          (unsigned)fresh);
+    proto = DECODE_UART;
+    decodes = 0;
+    for (uint32_t t = 0; t + 1000 < fresh; t += 500, now += 500, clock_ms += 500) frame();
+    CHECK(decodes == 0, "%u decodes before a record could be in", decodes);
+    for (int k = 0; k < 4; k++, now += 500, clock_ms += 500) frame();
+    CHECK(decodes > 0, "then %u decodes", decodes);
+    proto = DECODE_OFF;
+    acq_status = 0;
+    CHECK(scope_set_trig_kind(SCOPE_TK_EDGE) && scope_set_timebase(tb0), "Edge again");
+    ours = false;
+}
+
+// Review of 3b7d0776, under our backend: a host changing the trigger kind while Lower's number editor is open left it
+// on another row of the new kind's page. The rows follow once the editor closes, on the same setting where it stays.
+static void test_trig_rows_editing(void) {
+    ours = true;
+    scope_init();
+    scope_ui_init("test");
+    CHECK(scope_set_trig_kind(SCOPE_TK_PULSE), "Pulse");
+    frame();
+    key(KEY_SYSTEM);
+    key(KEY_DOWN);
+    key(KEY_DOWN);
+    key(KEY_RIGHT);  // Trigger: Type, Source, Polarity, Level, When, Lower
+    for (int k = 0; k < 5; k++) key(KEY_DOWN);
+    key(KEY_RIGHT);
+    frame();
+    const ui_item_t *it = ui_menu_item(drawn_menu);
+    CHECK(drawn_menu->editing && it && it->id == UI_TRIG_TLOW, "Lower's editor open: row %s", it ? it->name : "-");
+    CHECK(scope_set_trig_kind(SCOPE_TK_TIMEOUT), "a host's Timeout");
+    frame();
+    it = ui_menu_item(drawn_menu);
+    CHECK(drawn_menu->editing && it && it->id == UI_TRIG_TLOW && !strcmp(it->name, "Lower"),
+          "still Lower's editor under it: row %s", it ? it->name : "-");
+    key(KEY_UP);
+    key(KEY_F1);  // done: the lower time a step up
+    frame();
+    it = ui_menu_item(drawn_menu);
+    CHECK(!drawn_menu->editing && it && it->id == UI_TRIG_TLOW && !strcmp(it->name, "Time"),
+          "then Timeout's rows, on Time: row %s", it ? it->name : "-");
+    key(KEY_BACK);
+    key(KEY_BACK);
+    CHECK(scope_set_trig_kind(SCOPE_TK_EDGE) && scope_set_trig_time(false, SCOPE_TRIG_LOW_NS), "back to Edge");
+    frame();
+    ours = false;
+}
+
+// The Trig key: rising, falling and, under our backend with a type that has it, either
+static void test_trig_key(void) {
+    static const enum scope_edge both[4] = {SCOPE_EDGE_FALL, SCOPE_EDGE_EITHER, SCOPE_EDGE_RISE, SCOPE_EDGE_FALL};
+    static const enum scope_edge two[4] = {SCOPE_EDGE_FALL, SCOPE_EDGE_RISE, SCOPE_EDGE_FALL, SCOPE_EDGE_RISE};
+    for (int k = 0; k < 4; k++) {  // stock's; our Edge, Runt, Pulse
+        ours = k > 0;
+        scope_init();
+        scope_ui_init("test");
+        static const enum scope_trig_kind kinds[4] = {SCOPE_TK_EDGE, SCOPE_TK_EDGE, SCOPE_TK_RUNT, SCOPE_TK_PULSE};
+        CHECK(scope_set_trig_kind(kinds[k]) && scope_set_edge(SCOPE_EDGE_RISE), "kind %d", (int)kinds[k]);
+        const enum scope_edge *want = k == 1 || k == 2 ? both : two;
+        for (int i = 0; i < 4; i++) {
+            struct scope_trigger t;
+            key(KEY_TRIG);
+            frame();
+            scope_trigger(&t);
+            CHECK(t.edge == want[i] && drawn.trig_edge == want[i], "case %d, press %d: edge %d", k, i + 1, (int)t.edge);
+        }
+        scope_set_edge(SCOPE_EDGE_RISE);
+        scope_set_trig_kind(SCOPE_TK_EDGE);
+    }
+    ours = false;
+}
+
+static uint32_t uv1(void) {
+    struct scope_channel c;
+    scope_channel(1, &c);
+    return c.uv;
+}
+
+// Channel > Fine: muted under stock's; under ours the V/div row steps and names it, F1 and the cursors follow, the level's
+// marker sits where the trace is drawn, a host's CHAN1:CONT SCALE names a step, and a fixed reference is as it was seen
+static void test_fine_vdiv(void) {
+    ours = false;
+    scope_init();
+    CHECK(!scope_ui_setting_enabled(UI_CH1_FINE) && !scope_ui_setting_enabled(UI_CH2_FINE), "stock's: muted");
+    ours = true;
+    scope_init();
+    scope_ui_init("test");
+    scope_set_probe(1, 1);
+    scope_set_range_ch(1, 6);
+    CHECK(scope_ui_setting_enabled(UI_CH1_FINE), "ours has it");
+    scope_ui_set_setting(UI_CH1_FINE, 1);
+    CHECK(scope_ui_setting(UI_CH1_FINE) == 1 && scope_ui_setting(UI_CH2_FINE) == 0, "CH1's switch");
+    key(KEY_SYSTEM), key(KEY_F1);  // Settings, Channel 1: its first row is V/div
+    key(KEY_RIGHT), key(KEY_RIGHT);
+    CHECK(uv1() == 1200000 && scope_ui_setting(UI_CH1_VDIV) == 6, "the row steps: %u uV", (unsigned)uv1());
+    key(KEY_LEFT), key(KEY_LEFT), key(KEY_LEFT);
+    CHECK(uv1() == 990000, "and back: %u uV", (unsigned)uv1());
+    scope_set_vdiv_uv(1, 10500);
+    key(KEY_LEFT), key(KEY_LEFT);  // the list's first name: Left there is its last
+    CHECK(uv1() == 10000, "10.5 mV, Left twice: %u uV", (unsigned)uv1());
+    key(KEY_BACK), key(KEY_BACK);
+    scope_ui_set_setting(UI_CH1_VDIV, 7);  // the neighbour of the name shown, all the same a step
+    CHECK(uv1() == 2000000, "a host's step: %u uV", (unsigned)uv1());
+
+    CHECK(scope_set_vdiv_uv(1, 2100000) && scope_set_pos(1, 10), "2.1 V/div");
+    scope_set_trigger_uv(4200000);  // 2 div over 0 V
+    key(KEY_F1);
+    frame();
+    CHECK(strstr(drawn.key_value[0], "2.1V") && drawn.trig_y == 60 && drawn.ch[0].pos == 10, "F1 %s, the level's marker at %d",
+          drawn.key_value[0], drawn.trig_y);
+    sk_cursors_set(true);
+    frame();
+    CHECK(drawn.cursors && drawn.cur_v_per_count > 0.0839f && drawn.cur_v_per_count < 0.0841f, "a row is %g V", (double)drawn.cur_v_per_count);
+    sk_cursors_set(false);
+
+    // R1 taken at 2.1 V/div from the 5 V range at +10: fixed, magnified about its 0 V; following, by the volts
+    struct ref_info i = {0, 1, 8, 0, 9, 10, 0, 0, (uint16_t)vdiv_code(true, 2100000)};
+    int8_t pts[REF_POINTS] = {0};
+    CHECK(refs_save(0, &i, pts) == REF_OK, "R1");
+    float gain;
+    int16_t from, to;
+    refs_app_set_follow(0, false);
+    refs_app_scale(0, &gain, &from, &to);
+    CHECK(gain > 2.380f && gain < 2.382f && from == 10 && to == 10, "fixed: %g, %d to %d", (double)gain, from, to);
+    refs_app_set_follow(0, true);
+    scope_set_vdiv_uv(1, 4000000), scope_set_pos(1, -5);
+    refs_app_scale(0, &gain, &from, &to);
+    CHECK(gain == 1.25f && from == 10 && to == -5, "following at 4 V/div: %g, %d to %d", (double)gain, from, to);
+    char text[32];
+    refs_app_text(text, 0, REF_OK, true);
+    CHECK(!strncmp(text, "Saved R1: CH1 2.1V ", 19), "%s", text);
+    i.v_fine = (uint16_t)vdiv_code(true, 1100000);  // not of its range: as an older build's
+    refs_save(0, &i, pts);
+    refs_app_set_follow(0, false);
+    refs_app_scale(0, &gain, &from, &to);
+    CHECK(gain == 1 && from == 0 && to == 0, "another range's value isn't used");
+    refs_app_show(0, false);
+    scope_ui_set_setting(UI_CH1_FINE, 0);
+    CHECK(uv1() == 5000000, "off at 4 V: %u uV", (unsigned)uv1());
+    scope_set_pos(1, 0);
+    scope_set_trigger_uv(0);
+    scope_set_range_ch(1, 6);
+    ours = false;
+}
+
 int main(void) {
     scope_init();
     scope_ui_init("test");
     frame();
     test_back_table();
     test_tag();
+    test_list();
     test_cards_timer();
     test_cards_boxes();
     test_auto_uart();
@@ -498,6 +1016,20 @@ int main(void) {
     key(KEY_BACK);
     CHECK(!mb_visible && !scope_ui_state(), "Back leaves Diagnostics and the menu");
 #endif
+    test_fpga_install();
+    test_span_record();
+    test_refs_ours();
+    test_decode_busy();
+    test_decode_fresh();
+    test_stop_toast();
+    test_rate_shown();
+    test_toast_free();
+    test_segments();
+    test_trigger_out();
+    test_trig_rows_editing();
+    test_trig_key();
+    test_fine_vdiv();
+    CHECK(bands_differ == 0, "%u bands drew another view than their frame's first", bands_differ);
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

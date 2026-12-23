@@ -17,6 +17,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import mcuflash  # noqa: E402  (its guard: the watchdog held, a core found halted started again)
 
 
 def scope_lib():
@@ -35,14 +36,14 @@ FUNCS = ["DCV", "ACV", "DCA", "ACA", "RESistance", "DIODe", "CONTinuity", "CAPac
 
 
 class Ocd:
-    """OpenOCD with its Tcl RPC port; the target is never halted."""
+    """OpenOCD with its Tcl RPC port; the target is not halted here, and one found halted runs again."""
 
     def __init__(self, interface: str, port: int = 6666):
         self.proc = subprocess.Popen(
             ["openocd", "-f", interface, "-c", "transport select swd", "-c", "adapter speed 500",
              "-c", "swd newdap chip cpu -enable", "-c", "dap create chip.dap -chain-position chip.cpu",
              "-c", "target create chip.cpu cortex_m -dap chip.dap", "-c", "gdb_port disabled",
-             "-c", "telnet_port disabled", "-c", f"tcl_port {port}", "-c", "init"],
+             "-c", "telnet_port disabled", "-c", f"tcl_port {port}", "-c", mcuflash.GUARD, "-c", "init", "-c", "contact", "-c", "let_go"],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         atexit.register(self.proc.kill)  # a crash before close() must not leave openocd holding the probe
         for _ in range(50):
@@ -122,7 +123,6 @@ def boot_tx(args) -> int:
     ocd = Ocd(args.interface)
     o = ocd.cmd
     o("halt")
-    o("mww 0xE0042004 [expr {[lindex [read_memory 0xE0042004 32 1] 0] | 0x100}]")  # FWDGT_HOLD
     o(f"bp {SEND:#x} 2 hw")
     o(f"wp {STATUS:#x} 1 w")
     if args.press or args.no_reset or args.scpi:
@@ -244,8 +244,7 @@ def main() -> int:
     out.mkdir(parents=True, exist_ok=True)
     log = out / f"{time.strftime('%Y%m%d-%H%M%S')}.jsonl"
     ocd = Ocd(args.interface)
-    if args.tx:  # freeze the watchdog while halted (FWDGT_HOLD), then break on every byte sent to U15
-        ocd.cmd("mww 0xE0042004 [expr {[lindex [read_memory 0xE0042004 32 1] 0] | 0x100}]")
+    if args.tx:  # break on every byte sent to U15 (the watchdog is held while halted: mcuflash's guard)
         ocd.cmd(f"bp {SEND:#x} 2 hw")
     with scope_lib().HDS25S() as scope, log.open("w") as f:
         start = scope.dmm_function()

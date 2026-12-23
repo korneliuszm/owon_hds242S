@@ -9,8 +9,8 @@
   spi1: the FPGA's configuration flash, CS PB12; read only. The stock app sets PB12-15 to floating inputs to
         leave the bus to the FPGA; this tool sets them up and restores them.
 
-Halts the MCU, freezes the watchdog, runs tools/re/spi_xfer.S from RAM and ends with a core-only reset with PA1
-(power hold) driven high: RAM is overwritten, so the stock firmware can't resume (the scope reboots).
+Freezes the watchdog, halts the MCU, runs tools/re/spi_xfer.S from RAM and ends, a failure too, with a core-only reset
+with PA1 (power hold) driven high: RAM is overwritten, so the stock firmware can't resume (the scope reboots).
 """
 import argparse
 import hashlib
@@ -20,6 +20,9 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import mcuflash  # noqa: E402
+
 OUT = HERE.parents[1] / "out" / "firmware"
 CODE, TXBUF, RXBUF, CHUNK = 0x20000000, 0x20000200, 0x20000400, 0x8000
 SECTOR, PAGE = 0x1000, 0x100
@@ -37,28 +40,11 @@ mww 0x40010C04 [expr {($ctl1 & 0x0000FFFF) | 0xB4B30000}]
     ),
 }
 
-PREAMBLE = """transport select swd
-adapter speed {speed}
-swd newdap chip cpu -enable
-dap create chip.dap -chain-position chip.cpu
-target create chip.cpu cortex_m -dap chip.dap
-cortex_m reset_config vectreset
-gdb_port disabled
-tcl_port disabled
-telnet_port disabled
-init
-halt
-proc rd32 {{a}} {{ return [lindex [read_memory $a 32 1] 0] }}
-# FWDGT_HOLD: freeze the watchdog while halted
-mww 0xE0042004 [expr {{[rd32 0xE0042004] | 0x100}}]
-proc hold_power {{}} {{
-  mww 0x40021018 [expr {{[rd32 0x40021018] | 0x4}}]
-  mww 0x40010800 [expr {{([rd32 0x40010800] & ~0xF0) | 0x30}}]
-  mww 0x40010810 0x2
-}}
+PREAMBLE = """halt
 hold_power
 {setup}load_image {{{binf}}} {code:#x} bin
 proc xfer {{tx rxlen}} {{
+  feed
   write_memory {txbuf:#x} 8 $tx
   reg r0 {txbuf:#x}; reg r1 [llength $tx]; reg r2 {rxbuf:#x}; reg r3 $rxlen; reg primask 1
   resume {code:#x}; wait_halt 5000
@@ -78,7 +64,23 @@ set size [expr {{$ok ? (1 << $n) : 0}}]
 echo "SIZE $size"
 if {{!$ok}} {{ error "no believable flash ID" }}
 """
-EPILOGUE = "{restore}hold_power\nreset run\nshutdown\n"
+
+
+def script(bus: dict, speed: int, body: str) -> str:
+    """BODY between the set-up and the reset; a failure gives the bus back and resets the core as well."""
+    pre = PREAMBLE.format(setup=bus["setup"], binf=assemble(bus), code=CODE, txbuf=TXBUF, rxbuf=RXBUF)
+    return (mcuflash.connect(speed, more="cortex_m reset_config vectreset\n") + mcuflash.HOLD_POWER + f"""if {{[catch {{
+{pre}{body}}} why]}} {{
+  catch {{ {bus["restore"].strip()} }}
+  if {{[catch {{ hold_power; reset run }}] && [catch {{ hold_power; reset run }} e]}} {{
+    echo "THE CORE MAY STILL BE HALTED ($e): switch the scope off and on"
+  }}
+  error $why
+}}
+{bus["restore"]}hold_power
+reset run
+shutdown
+""")
 
 
 def assemble(bus: dict) -> Path:
@@ -89,15 +91,11 @@ def assemble(bus: dict) -> Path:
     return binf
 
 
-def preamble(bus: dict, speed: int) -> str:
-    return PREAMBLE.format(speed=speed, setup=bus["setup"], binf=assemble(bus), code=CODE, txbuf=TXBUF,
-                           rxbuf=RXBUF)
-
-
 def run(interface: str, script: str) -> subprocess.CompletedProcess:
     proc = subprocess.run(["openocd", "-f", interface, "-c", script],
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     print(proc.stdout)
+    mcuflash.not_wrong_chip(proc.stdout)
     return proc
 
 
@@ -111,7 +109,7 @@ def dump(args, bus: dict) -> int:
         body += (f"for {{set a 0}} {{$a < $size}} {{incr a {CHUNK:#x}}} {{\n"
                  f"  xfer [concat 3 [addr3 $a]] {CHUNK:#x}\n"
                  f"  dump_image [format {{{d}/c_%06x.bin}} $a] {RXBUF:#x} {CHUNK:#x}\n}}\n")
-    proc = run(args.interface, preamble(bus, args.speed) + body + EPILOGUE.format(restore=bus["restore"]))
+    proc = run(args.interface, script(bus, args.speed, body))
     s = re.search(r"SIZE (\d+)", proc.stdout)
     size = int(s.group(1)) if s else 0
     if proc.returncode or not size:
@@ -150,7 +148,7 @@ wait_idle
 if {{![all_ff [xfer [concat 3 [addr3 {sec:#x}]] {SECTOR}]]}} {{ error "sector not blank after erase" }}
 echo "sector erased, blank again: SELFTEST PASS"
 """
-    proc = run(args.interface, preamble(bus, args.speed) + body + EPILOGUE.format(restore=bus["restore"]))
+    proc = run(args.interface, script(bus, args.speed, body))
     ok = proc.returncode == 0 and "SELFTEST PASS" in proc.stdout
     print("PASS" if ok else "FAIL")
     return 0 if ok else 1

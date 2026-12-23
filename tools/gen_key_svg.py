@@ -196,7 +196,8 @@ EDIT = dict(
 PROMPT = dict(
     title="Prompts and running jobs (scope screen)",
     notes=["Prompts: Self calibration steps, Restore defaults, Reset trims, About, Trim results and refusals. "
-           "While Auto Setup or Self calibration runs, every other key is ignored (Save works)."],
+           "While Auto Setup or Self calibration runs, every other key is ignored (Save works); "
+           "while the FPGA image is written, Back too."],
     keys={
         "f1": (["prompt: yes (start the step, restore defaults, reset trims)"], []),
         "f2": (["Self calibration prompt: skip the step"], []),

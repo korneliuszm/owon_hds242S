@@ -162,11 +162,65 @@ static void test_ch2(void) {
     scope_set_hoff(0);
 }
 
+// Timebase > Trig point: the place on the screen stays through every timebase, with one channel and two; a position
+// set on top of it stays a time, counted from that place
+static void test_tref(void) {
+    static const struct { enum scope_tref r; int col; } at[] = {{SCOPE_TREF_LEFT, 120}, {SCOPE_TREF_RIGHT, -120}, {SCOPE_TREF_CENTER, 0}};
+    CHECK(scope_tref() == SCOPE_TREF_CENTER, "the default is the centre");
+    for (unsigned i = 0; i < 3; i++) {
+        scope_set_hoff(30);
+        scope_set_tref(at[i].r);
+        CHECK(scope_tref() == at[i].r && scope_hoff() == at[i].col && scope_hoff_shown() == at[i].col, "%u: moved to %d", i, (int)scope_hoff());
+        CHECK(r32(0x15) == (uint32_t)(4031 - 20 * at[i].col) && r32(0x17) == (uint32_t)(4033 + 20 * at[i].col), "%u: 15/17 %u/%u", i,
+              (unsigned)r32(0x15), (unsigned)r32(0x17));
+        scope_set_roll(SCOPE_ROLL_OFF);  // the slow timebases trigger too
+        for (int two = 0; two < 2; two++) {
+            scope_set_display(2, two);
+            for (unsigned t = 0; t < scope_timebase_count(); t++) {
+                scope_set_timebase(t);
+                CHECK(scope_hoff() == at[i].col && scope_hoff_shown() == at[i].col, "%u, %d channels, timebase %u: %d", i, two + 1, t, (int)scope_hoff());
+            }
+        }
+        scope_set_display(2, false);
+        scope_set_roll(SCOPE_ROLL_AUTO);
+        scope_set_timebase(TB_1MS);
+
+        scope_set_hoff(at[i].col + 25);  // 1 ms later: 50 columns at 500 us, from the place
+        scope_set_timebase(TB_500US);
+        CHECK(scope_hoff() == at[i].col + 50, "%u: 500 us %d", i, (int)scope_hoff());
+        scope_set_timebase(TB_1MS);
+        CHECK(scope_hoff() == at[i].col + 25, "%u: back %d", i, (int)scope_hoff());
+        scope_hoff_restore(at[i].col + 25);  // the stored setting, as at boot
+        scope_set_timebase(TB_500US);
+        CHECK(scope_hoff() == at[i].col + 50, "%u: restored, 500 us %d", i, (int)scope_hoff());
+        scope_hoff_home();
+        CHECK(scope_hoff() == at[i].col, "%u: home %d", i, (int)scope_hoff());
+        scope_set_timebase(TB_1MS);
+        CHECK(scope_hoff() == at[i].col, "%u: home stays %d", i, (int)scope_hoff());
+    }
+
+    // Rolling: nothing moves until the roll ends. Stopped: the stored record pans
+    scope_set_timebase(TB_100MS);
+    regs[0x15] = 0x1234;
+    scope_set_tref(SCOPE_TREF_LEFT);
+    CHECK(regs[0x15] == 0x1234 && scope_hoff() == 50 && scope_tref() == SCOPE_TREF_LEFT, "rolling: 15 %X, %d", regs[0x15], (int)scope_hoff());
+    scope_set_timebase(TB_1MS);
+    CHECK(scope_hoff() == 120 && r32(0x15) == 4031 - 2400, "after the roll: %d", (int)scope_hoff());
+    scope_set_tref(SCOPE_TREF_CENTER);
+    scope_run(false);
+    scope_set_tref(SCOPE_TREF_RIGHT);
+    CHECK(scope_hoff_shown() == -120 && !scope_hoff_pending() && r32(0x15) == 4031, "stopped: panned to %d", (int)scope_hoff_shown());
+    scope_run(true);
+    CHECK(r32(0x15) == 4031 + 2400, "Run: taken there, 15 %u", (unsigned)r32(0x15));
+    scope_set_tref(SCOPE_TREF_CENTER);
+}
+
 int main(void) {
     test_running();
     test_roll();
     test_pan();
     test_ch2();
+    test_tref();
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

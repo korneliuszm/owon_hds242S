@@ -101,15 +101,56 @@ static void test_wait(void) {
   replywait_sent(&w, 1, 40000 + REPLYWAIT_MS + 5);  // the first ran out unseen: not carried on
   CHECK(w.pending == 1 && w.expired == 2);
 
+  // the newest line has its 10 s, however old the ones before it are
+  struct replywait u = {0};
+  for (uint32_t t = 0; t <= 27000; t += 9000) replywait_sent(&u, 1, t);
+  CHECK(u.pending == 4 && replywait_left(&u, 27000) == REPLYWAIT_MS && u.expired == 0);
+  replywait_replied(&u, 4, 36000);
+  CHECK(u.pending == 0 && u.expired == 0);
+
+  // two slow replies behind each other, each within its 10 s: both waited for
+  struct replywait s = {0};
+  replywait_sent(&s, 1, 0);
+  replywait_sent(&s, 1, 8000);
+  replywait_replied(&s, 1, 9500);
+  CHECK(replywait_left(&s, 18900) == 600);
+  replywait_replied(&s, 1, 18900);
+  CHECK(s.pending == 0 && replywait_left(&s, 18900) == 0 && s.expired == 0);
+
   // the ms clock wraps (49 days)
   struct replywait v = {0};
   replywait_sent(&v, 1, 0xFFFFFF00U);
   CHECK(replywait_left(&v, 0x100U) == REPLYWAIT_MS - 0x200U);
 }
 
+// A host that polls every EVERY ms, each reply TOOK ms after its line but the first line's, which never comes: how long
+// after that one the bridge is last awake for a reply it doesn't owe
+static uint32_t lost_line(uint32_t every, uint32_t took, uint32_t t0) {
+  struct replywait w = {0};
+  uint32_t last = 0;
+  replywait_sent(&w, 1, t0);
+  for (uint32_t t = every; t < 120000; t += every) {
+    replywait_sent(&w, 1, t0 + t);
+    CHECK(replywait_left(&w, t0 + t + took) == REPLYWAIT_MS - took);  // each poll's own reply is waited for in full
+    replywait_replied(&w, 1, t0 + t + took);
+    if (replywait_left(&w, t0 + t + took)) last = t + took;
+  }
+  CHECK(w.pending == 0 && w.expired == 1);
+  return last;
+}
+
+static void test_lost_line(void) {
+  static const uint32_t every[] = {100, 250, 1000, 3000, 9000};
+  for (size_t i = 0; i < sizeof every / sizeof every[0]; i++) {
+    CHECK(lost_line(every[i], 5, 1000) < REPLYWAIT_ALL_MS);
+    CHECK(lost_line(every[i], 60, 0xFFFFF000U) < REPLYWAIT_ALL_MS);  // over the clock's wrap
+  }
+}
+
 int main(void) {
   test_lines();
   test_wait();
+  test_lost_line();
   printf("%s\n", fails ? "bridge replywait: FAILED" : "bridge replywait: OK");
   return fails != 0;
 }

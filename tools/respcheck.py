@@ -61,40 +61,43 @@ def main() -> int:
     args = ap.parse_args()
     with hds25s.HDS25S() as h:
         print(h.idn())
-        mode = h.query("SYST:MODE?")
-        h.write("SYST:MODE " + {"scope": "SCOP", "meter": "DMM", "gen": "GEN"}[args.screen])
-        time.sleep(0.5)
-        was = heavy(h, args.heavy) if args.heavy else {}
-        try:
-            run(h, args)
-        finally:
-            for cmd in was.values():
-                h.write(cmd)
-            h.write("SYST:MODE " + mode)
+        with h.kept("TRIG:EDGE:LEV"):  # and the screen
+            h.write("SYST:MODE " + {"scope": "SCOP", "meter": "DMM", "gen": "GEN"}[args.screen])
+            time.sleep(0.5)
+            was = heavy_was(h) if args.heavy else []
+            try:
+                if args.heavy:
+                    heavy(h, args.heavy)
+                run(h, args)
+            finally:
+                for cmd in was:
+                    h.write(cmd)
     return 0
 
 
 HEAVY_ITEMS = "FREQuency,VPP,VMAX,VMIN,VAVG,VRMS,RTIMe,PDUTy"  # eight: the strips' widest rows
 
 
-def heavy(h, which: str) -> dict:
-    """The heaviest strips: eight items (Both: the first four a channel) and the cursors; returns the commands that
-    put each setting back."""
+def heavy_was(h) -> list[str]:
+    """The commands that put back what heavy() sets."""
     shown = h.query("MEAS:SHOW?").strip()
-    was = {
-        "show": "MEAS:SHOW " + (shown if shown and shown.upper() != "NONE" else "NONE"),
-        "src": "MEAS:SOUR " + h.query("MEAS:SOUR?").strip(),
-        "disp": "MEAS:DISP " + h.query("MEAS:DISP?").strip(),
-        "cur": "DISP:CONT TIMECURSORS," + h.query("DISP:CONT? TIMECURSORS").split(",")[0].strip(),
-        "ch2": "CHAN2:DISP " + h.query("CHAN2:DISP?").strip(),
-    }
+    return [
+        "MEAS:SHOW " + (shown if shown and shown.upper() != "NONE" else "NONE"),
+        "MEAS:SOUR " + h.query("MEAS:SOUR?").strip(),
+        "MEAS:DISP " + h.query("MEAS:DISP?").strip(),
+        "DISP:CONT TIMECURSORS," + h.query("DISP:CONT? TIMECURSORS").split(",")[0].strip(),
+        "CHAN2:DISP " + h.query("CHAN2:DISP?").strip(),
+    ]
+
+
+def heavy(h, which: str):
+    """The heaviest strips: eight items (Both: the first four a channel) and the cursors."""
     for c in (f"MEAS:SHOW {HEAVY_ITEMS}", "MEAS:DISP ON", "DISP:CONT TIMECURSORS,1",
               "MEAS:SOUR " + ("BOTH" if which == "both" else "CHANnel1"), "CHAN2:DISP ON"):
         h.write(c)
     err = h.query("SYST:ERR?")
     print(f"heavy {which}: {HEAVY_ITEMS}, cursors on ({err.strip()})")
     time.sleep(1.0)  # the measurements' first values
-    return was
 
 
 def run(h, args):

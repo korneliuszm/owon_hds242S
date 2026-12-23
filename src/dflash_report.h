@@ -8,7 +8,7 @@
 
 #include "settings_log.h"
 
-#define REPORT_MIN 512U  // BUF: the text (at most about 330 bytes); a record (up to SLOG_MAX) is read into it first
+#define REPORT_MIN 512U  // BUF: the text, at most about 330 bytes
 
 // STORE: where settings come from now (no commas in it). Returns the length.
 size_t dflash_report(char *buf, size_t cap, const char *store, uint32_t sck_hz);

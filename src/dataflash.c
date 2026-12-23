@@ -4,6 +4,7 @@
 
 #include "crc32.h"
 #include "dataflash_policy.h"
+#include "hot.h"
 
 #define CMD_RDSR1 0x05U
 #define CMD_RDSR2 0x35U
@@ -275,7 +276,7 @@ static enum df_state open_super(void) {
     return df_program(DF_SUPER_BASE, b, sizeof b) ? DF_READY : DF_READ_ONLY;
 }
 
-enum df_state df_open(void) {
+SLOW enum df_state df_open(void) {
     const struct df_bus *bus = D.bus;
     df_init(bus);
     // An erase of the last boot may still run (the chip answers only status reads meanwhile). 0xFF is an empty bus.

@@ -91,6 +91,27 @@ def FakeMeter(func: str, meas: str, rang: str = "3", ranges: str = "5,0.2,2,20,2
 
 
 class Tests(unittest.TestCase):
+    def test_kept_gives_an_unset_stop_back_whole(self):
+        """A WAV:STOP never set answers the 32K record's length; given back as that, it cut a later 64K Single (session 4)."""
+        class Scope(hds25s.HDS25S):
+            def __init__(self, stop=None):
+                self.stop, self.sent = stop, []
+            def query(self, cmd):
+                return {"WAV:STOP?": self.stop or "32768", "ACQ:MDEP?": "32768", "SYST:MODE?": "SCOP", "TRIG:STAT?": "RUN"}.get(cmd, "0")
+            def write(self, cmd):
+                self.sent.append(cmd)
+                if cmd.startswith("WAV:STOP "):
+                    self.stop = cmd.split()[1]
+        s = Scope()
+        with s.kept("CHAN1:SCAL"):  # no WAV:STOP among the keys: nothing about it (a KeyError once)
+            pass
+        self.assertEqual(s.stop, None)
+        for set_, end in ((None, "65536"), ("1000", "1000")):
+            s = Scope(set_)
+            with s.kept("WAV:STOP"):
+                pass
+            self.assertEqual(s.stop, end)
+
     def test_dmm(self):
         self.assertEqual(FakeMeter('"RES"', "1E+9").dmm_read(), float("inf"))  # overload
         self.assertAlmostEqual(FakeMeter('"VOLT"', "1.200000e-04").dmm_read(), 1.2e-4)  # SI, mV ranges too
@@ -101,6 +122,29 @@ class Tests(unittest.TestCase):
         self.assertEqual(FakeMeter('"VOLT"', "0", rang="1").dmm_range(), "200mV")
         self.assertEqual(FakeMeter('"RES"', "0", rang="2", ranges="7,200,2000,2e4,2e5,2e6,2e7,1e8").dmm_range(), "2kΩ")
         self.assertEqual(FakeMeter('"DIOD"', "0", rang="NAN", ranges="0").dmm_range(), "")
+        self.assertEqual(FakeMeter('"CURR"', "0", rang="1", ranges="1,10").dmm_range(), "10A")
+
+    def test_dmm_set_range(self):
+        """A label as RANG's index in the volts table, also from mV, which lists only its own range; current is never left
+        or entered by a range."""
+        class Meter(hds25s.HDS25S):
+            def __init__(self, func, ranges):
+                self.func, self.ranges, self.sent = func, ranges, []
+            def query(self, cmd):
+                return {"FUNC?": self.func, "FUNC2?": '"NONe"', "SYST:DMM:RANG:LIST?": self.ranges}[cmd]
+            def write(self, cmd):
+                self.sent.append(cmd)
+                if cmd == "CONF:VOLT:DC":
+                    self.ranges = "5,0.2,2,20,200,1000"
+        for start, rng, sent in (("5,0.2,2,20,200,1000", "20V", ["RANG 3"]), ("1,0.2", "200mV", ["RANG 1"]),
+                                 ("1,0.2", "20V", ["CONF:VOLT:DC", "RANG 3"])):
+            m = Meter('"VOLT"', start)
+            m.dmm_set_range(rng)
+            self.assertEqual(m.sent, sent)
+        m = Meter('"CURR"', "1,10")
+        with self.assertRaises(hds25s.HDS25SError):
+            m.dmm_set_range("200mA")
+        self.assertEqual(m.sent, [])
 
     def test_parse_si(self):
         for text, want in [("200mV", 0.2), ("20us", 20e-6), ("25MSa/s", 25e6), ("1.40V", 1.4),
@@ -406,6 +450,10 @@ class Tests(unittest.TestCase):
             self.assertIs(hds25s._find(None), ours)           # ours only by its product string
         with mock.patch.object(hds25s.usb.core, "find", finder(None, [other])):
             self.assertIsNone(hds25s._find(None))             # a test device sharing the IDs is not taken
+        for name in ("FreeHDS", "FreeHDS HDS25S"):               # 0.21.1's name for every model, and the one before
+            new = Dev(product=name)
+            with mock.patch.object(hds25s.usb.core, "find", finder(None, [other, new])):
+                self.assertIs(hds25s._find(None), new)
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-# HDS25S: installing the open firmware without a probe, and returning to stock
+# Installing the open firmware without a probe, and returning to stock
 
 Status: sections 1 (the stock bootloader) and 3 (return to stock, **not built yet**) are current. Sections 2 and 4
 (the recovery design with drive `1:`, `.osm` files and the `0x0800D000` range) are **superseded** by section 6, which
@@ -363,7 +363,7 @@ the host tests (`test_loader_update.c`), and the old loader always stays bootabl
    `python tools/re/mcuflash.py write-app build/install.bin`.
    `write-app` first checks the image (stage 0 vectors, both slot headers and CRCs, the main image and its commit
    record) and refuses anything else, including an old-layout `install.bin` or a bare loader or main image. Then it
-   does what it always did: halts the core, freezes the watchdog, drives PA1 high, resets the core only, **erases
+   does what it always did: freezes the watchdog, halts the core, drives PA1 high, resets the core only, **erases
    `0800C800`-`0807CFFF` in 16-page groups (225 pages, the watchdog fed between them)**, programs the image in
    32 KB chunks, reads the range back and compares it, resets the core. About a minute. It erases the old loader,
    the old main image and the internal settings pages (`0807B800`-`0807C7FF`): since C1 those are only a frozen copy, the settings live in the SPI0 data flash and survive; a unit that never ran C1 starts at defaults. Nothing
@@ -461,7 +461,7 @@ What a power cut (or a flash fault) does at each point:
 | Step 5 before the window (the slot writes) | The first erase invalidates V2's B'; A' lasts until slot A's image reaches its header. The V2 stage 0 starts A' (which starts M3) or, with no V2 slot left, M3 directly: a working scope, without a loader meanwhile | Steps 4-5 again: M3 finishes the slots and goes on |
 | Step 5, a slot write fails without a cut | Toast "Layout update failed", `last=loader slot write failed: run it again`; no window | Step 5 again |
 | Step 5, the window fails without a cut | Three tries, then the V2 page is written back the same way (`last=stage 0 write failed, the V2 stage 0 is back`): M3 runs on through the V2 stage 0 | Step 5 again |
-| Step 5, **cut inside the window** | The bootloader refuses the page (the board switches off) or junk runs: dead until the probe | Probe on the MCU header: `python tools/re/mcuflash.py write-stage0 build/stage0.bin` (the same order as the window). Stage 0 V3 then starts the V3 loader A, which holds the valid slots; then step 6 |
+| Step 5, **cut inside the window** | The bootloader refuses the page (the board switches off) or junk runs: dead until the probe | Probe on the MCU header: `python tools/re/mcuflash.py write-stage0 build/stage0.bin` (the same order as the window). It refuses, with nothing written, a scope without a loader slot this stage 0 can start (slot writes come before the window, so here both are valid). Stage 0 V3 then starts the V3 loader A; then step 6 |
 | Step 5, the window and the V2 restore both fail | `last=FAILED: stage 0 needs SWD`; M3 halts with the power held and the watchdog fed | Leave it on, attach the probe, `write-stage0` as above |
 | After the window, before step 6 | The V3 stage 0 starts loader A, which starts M3 (still committed; M3 under a V3 stage 0 is a normal main image) | Step 6 |
 | Step 6 | The V3 loader stays in charge | Step 6 again |

@@ -53,7 +53,9 @@ USB-C. Not yet confirmed with a USB meter (no current on C-to-C) or by finding t
 Test points labelled 4.27V, 3V3 and −0.5V are printed near these parts.
 
 The probe compensation terminal gives a 3.3 V, 1 kHz square (3.36 Vpp measured) from power-on, whatever the generator
-does: no MCU timer or GPIO makes it in stock, so *likely* an FPGA pin; firmware needs nothing for it (2026-12-02).
+does: no MCU timer or GPIO makes it in stock, so *likely* an FPGA pin; firmware needs nothing for it (2026-12-02). It is ball E4, inverted on the
+way (bench, 2026-12-20, HDS242S, 1X probe): E4 low gives 3.3 V, E4 high 0 V. The terminal falls within some 30 ns but rises only about 1.35 us after
+E4 falls, then with a 1.5 us time constant: *likely* a saturating transistor with a pull-up.
 
 ## Connecting to the MCU (SWD)
 
@@ -64,15 +66,15 @@ The GD32F303 answers on **SWD only**; JTAG on the same header reads all zeroes. 
 [`photos/swd-wiring.jpg`](photos/swd-wiring.jpg), drawn on the teardown photo by `tools/swd_wiring_image.py` (the browser
 flasher's first install shows the same picture, `flasher/`). The board prints TMS as `JMS`.
 
-| Header pad (top to bottom) | Raspberry Pi Debug Probe (D port) | RP2040-Zero debugprobe | J-Link 20-pin | Needed |
+| Header pad (top to bottom) | Raspberry Pi Debug Probe (D port) | RP2040-Zero, yapicoprobe (older debugprobe build) | J-Link 20-pin | Needed |
 |---|---|---|---|---|
 | 3V3 (square) | | | 1 (VTref) | do not connect (the probe has its own supply; J-Link: VTref, fixed 3.3 V mod) |
 | TRST, TDI | | | 3, 5 | do not connect (JTAG only) |
-| JMS (TMS) | SD (yellow) | GP12 | 7 (SWDIO) | yes |
-| CLK | SC (orange) | GP11 | 9 (SWCLK) | yes |
+| JMS (TMS) | SD (yellow) | GP13 (GP12) | 7 (SWDIO) | yes |
+| CLK | SC (orange) | GP12 (GP11) | 9 (SWCLK) | yes |
 | TDO | | | 13 | do not connect (JTAG only) |
 | NRST | | | 15 | **do not connect**: low switches the scope off |
-| unlabeled (bottom) | GND (black) | a GND pin (not GP10/GP14: see below) | 4–20 even | yes; GND (continuity checked by the owner, 2026-12-07) |
+| unlabeled (bottom) | GND (black) | a GND pin (not GP10/GP14: see below; yapicoprobe's GP11 and GP14 stay unconnected) | 4–20 even | yes; GND (continuity checked by the owner, 2026-12-07) |
 
 The J-Link table of the teardown, for reference:
 
@@ -92,7 +94,19 @@ Diagram of the full wiring: <https://claude.ai/artifact/PuBsoz5ym6ds6SSbxFFy7G> 
   reads; 500 kHz dumped all 512 KB in 15 s (34 KiB/s). With the RP2040-Zero on a real GND pin (2026-12-07), the
   browser flasher's backup (then in the panel; 512 KB read twice, from Node) passed twice each at 1, 2, 4 and 8 MHz, matching OpenOCD's dump:
   18.5 s, 11.0 s, 7.3 s, 7.1 s. With its ground on GP10 (an I/O pin driven low), every long read broke, at any clock.
-- Memory reads go through the debug port without halting the CPU: the scope keeps running.
+- Memory reads go through the debug port and need no halt, and the scope kept running through them on the HDS25S. Don't
+  count on it: see the next point.
+- **The watchdog switches the scope off about 19 s after the core stops** (2026-12-19, HDS242S on stock V8.6.4, probe held
+  by hand). Owon's bootloader starts FWDGT and only the firmware's main loop feeds it; its reset releases PA1, the power
+  hold. OpenOCD sessions that never sent `halt` found the core halted (DHCSR `0xE000EDF0` = `0x00030003`), and the scope had gone off about 19 s after contact. With the watchdog fed it stayed on. So in any session, read-only
+  ones too: set FWDGT_HOLD (`DBG_CTL0` `0xE0042004` bit 8; it holds the watchdog only while the core is halted) before any
+  halt, write `0xAAAA` to `0x40003000` between long reads, and resume or core-reset the MCU at the end. All our tools do
+  (`tools/re/swd_guard.tcl` for OpenOCD, `contact` in `flasher/src/swd/gd32.ts`; since 2026-12-19, *not yet run on the
+  scope*), and so do the commands below. They leave a core halted only in an unfinished write, where running it would
+  switch the scope off. `tools/re/mcuflash.py resume` starts a core some other session left halted. A scope that switches off
+  while probed is therefore not always a wire on NRST. *Likely* cause (read in the source, not yet tested): yapicoprobe's
+  RTT task, on by default, halts each newly detected target, then "runs" it only by pulsing nRESET, which we leave
+  unconnected, so every fresh contact stops the core; its setting `rtt` = 0 turns that off.
 - **Holding NRST low switches the scope off** (2026-11-29, connect-under-reset through the debugprobe). *Likely*
   the MCU holds its own power on through a GPIO latch, released in reset. Afterwards NRST reads 0 and SWD gets no
   reply until the power button is pressed. To reset while debugging, hold the power button through the reset, or
@@ -115,17 +129,19 @@ Debug probes that work on this header (both SWD, 500 kHz):
 | Probe | OpenOCD interface | Reset |
 |---|---|---|
 | J-Link EDU V11 (fixed 3.3 V VTref mod) | `-f interface/jlink.cfg` | pin 15 |
-| RP2040-Zero, owner's debugprobe build `27b4d0e` (`waveshare_rp2040_zero`) | `-f interface/cmsis-dap.cfg` | GP13; SWCLK GP11, SWDIO GP12, GND a real GND pin: GP10/GP14 driven low garbled long reads (2026-12-07) |
+| RP2040-Zero, yapicoprobe (owner's probes since 2026-12-09) | `-f interface/cmsis-dap.cfg` | GP14, not connected; SWCLK GP12, SWDIO GP13 |
+| RP2040-Zero, owner's older debugprobe build `27b4d0e` (`waveshare_rp2040_zero`) | `-f interface/cmsis-dap.cfg` | GP13; SWCLK GP11, SWDIO GP12, GND a real GND pin: GP10/GP14 driven low garbled long reads (2026-12-07) |
 
 OpenOCD 0.12.0 (Homebrew `open-ocd`), run from the repo root:
 
     openocd -f interface/jlink.cfg -c "transport select swd" -c "adapter speed 500" \
       -c "swd newdap chip cpu -enable" -c "dap create chip.dap -chain-position chip.cpu" \
       -c "target create chip.cpu cortex_m -dap chip.dap" -c "gdb_port disabled" \
-      -c "tcl_port disabled" -c "telnet_port disabled" -c init \
-      -c "dump_image out/firmware/gd32f303-flash.bin 0x08000000 0x80000" -c shutdown
+      -c "tcl_port disabled" -c "telnet_port disabled" -f tools/re/swd_guard.tcl -c init -c contact \
+      -c "reading {dump_image out/firmware/gd32f303-flash.bin 0x08000000 0x80000}" -c let_go -c shutdown
 
-Swap the `dump_image` line for `-c "mdw <addr> [count]"` to read single words.
+`contact` holds the watchdog, `reading` lets the core run on if the read fails, `let_go` does so at the end. Swap the
+`dump_image` for `mdw <addr> [count]` to read single words.
 
 ## FPGA JTAG (CO6), 2026-11-29
 
@@ -156,13 +172,15 @@ In `out/firmware/` (git-ignored: Owon's firmware stays out of git). Firmware rep
 
 | `fpgaflash.bin` (two passes, identical) | SPI1 FPGA configuration flash, 2 MB | `1dc9e1ecdb9c3d46814ec2c7bfb5fd6d077f6924db2ef7db631b8184500695b6` |
 
-- Both SPI flashes are read by `tools/re/spiflash.py dump spi0|spi1` (debugprobe, 500 kHz SWD). It halts the MCU,
-  freezes the watchdog (`FWDGT_HOLD`), drives PA1 (power hold) high, runs `tools/re/spi_xfer.S` from RAM in 32 KB
-  chunks, reads the chip twice (size from the JEDEC ID), then resets the core: the scope reboots. About 26 KB/s.
+- A new unit: `tools/re/backup.py` makes all of these files in one go, into `out/backup/<unique ID>/`; the browser flasher's
+  **Back up** saves the same files as a `.zip` ([web-flasher.md](../web-flasher.md)).
+- Both SPI flashes are read by `tools/re/spiflash.py dump spi0|spi1` (debugprobe, 500 kHz SWD). It freezes the
+  watchdog (`FWDGT_HOLD`), halts the MCU, drives PA1 (power hold) high, runs `tools/re/spi_xfer.S` from RAM in 32 KB
+  chunks, reads the chip twice (size from the JEDEC ID), then (after a failure too) resets the core: the scope reboots. About 26 KB/s.
   (The backups above were made by its read-only predecessor, `spiflash_dump.py`.)
 - **Data-flash write-back proven** (2026-11-29): `tools/re/spiflash.py selftest` checked sector `0x7FF000` blank in
   the backup and on the chip, programmed a 256-byte page, read it back, erased the sector and checked it blank.
-  Commands used: WREN `06`, page program `02`, sector erase `20`, status `05`. The FPGA flash is read only.
+  Commands used: WREN `06`, page program `02`, sector erase `20`, status `05`. That tool only reads the FPGA flash; the main image writes it ([gateware.md](../gateware.md)).
 - Data flash (SPI0, CS PA4): JEDEC `C8 40 17`, GigaDevice 64 Mbit (the firmware analysis expected Macronix
   `C2 20 17`). 1743 of 2048 4 KB blocks blank; FAT entries include `TABLE.BIN` (*likely* calibration) and
   `WPSETT~1.DAT`.
@@ -196,8 +214,9 @@ In `out/firmware/` (git-ignored: Owon's firmware stays out of git). Firmware rep
 | FMC_OBSTAT `0x4002201C` | `0x03FFFFFC` | SPC bit clear: **no read protection** |
 | Flash `0x08000000` | `2000FA68 08000145 …` | vector table readable: initial SP, reset handler |
 
-Read-only command used:
+Read-only command used (the guard, `contact` and `let_go` added since, for the watchdog):
 
     openocd -f interface/jlink.cfg -c "transport select swd" -c "adapter speed 1000" \
       -c "swd newdap chip cpu -enable" -c "dap create chip.dap -chain-position chip.cpu" \
-      -c "target create chip.cpu cortex_m -dap chip.dap" -c init -c "dap info" -c "mdw 0xE0042000" -c shutdown
+      -c "target create chip.cpu cortex_m -dap chip.dap" -f tools/re/swd_guard.tcl -c init -c contact \
+      -c "reading {dap info}" -c "reading {mdw 0xE0042000}" -c let_go -c shutdown

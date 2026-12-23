@@ -29,8 +29,8 @@ enum mlog_end { MLOG_END_NONE, MLOG_END_STOPPED, MLOG_END_FULL, MLOG_END_FAILED 
 struct mlog_sample {
     bool have;  // a reading is shown (else the row holds LOGCSV_NONE)
     bool ol;    // over range (LOGCSV_OL)
-    enum meter_func func;
-    float value;  // base units, the meter's own reading (no relative or hold)
+    uint8_t func;  // enum meter_func, or METER_LOG_CLAMP_*
+    float value;  // base units, the meter's own reading (no relative or hold; in amperes with a clamp)
 };
 
 void mlog_init(void);  // after df_open: finds the stored logs (reads every sector's tag); no ready chip: never starts

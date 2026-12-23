@@ -5,6 +5,7 @@
 #include "clock.h"
 #include "crc32.h"
 #include "dataflash.h"
+#include "hot.h"
 #include "scrpng.h"
 
 #define SLOTS DF_SHOT_SLOTS
@@ -284,7 +285,7 @@ void shots_poll(uint32_t now_ms) {
     if (us > S.max_poll_us) S.max_poll_us = us;
 }
 
-void shots_init(const struct scrpng_hw *hw, uint8_t *buf, const uint16_t *pal13, uint16_t (*pal_cd)(void)) {
+SLOW void shots_init(const struct scrpng_hw *hw, uint8_t *buf, const uint16_t *pal13, uint16_t (*pal_cd)(void)) {
     memset(&S, 0, sizeof S);
     S.hw = hw;
     S.buf = buf;

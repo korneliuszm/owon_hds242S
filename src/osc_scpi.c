@@ -14,22 +14,24 @@
 #include "scope.h"
 #include "scpi.h"
 
-// Trigger coupling as the menu (stock's 0801C530: DC, AC, then levels and 0x2F)
-static const char *const coupling_names[] = {"DC", "AC", NULL};
+#define ERR_HARDWARE -241  // the gateware has none
+
+// Trigger coupling as the menu (stock's 0801C530: DC, AC, then levels and 0x2F); LFReject is Keysight's word, our
+// gateware only. enum scope_trig_coupling's order
+static const char *const coupling_names[] = {"DC", "AC", "LFReject", NULL};
 
 static int q_trig_coupling(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
     struct scope_trigger t;
     scope_trigger(&t);
-    scpi_out_str(out, coupling_names[t.ac]);
+    scpi_out_str(out, t.coupling == SCOPE_TC_LFREJ ? "LFR" : coupling_names[t.coupling]);
     return SCPI_OK;
 }
 
 static int s_trig_coupling(const scpi_req_t *req) {
     int c = scpi_param_choice(req->params, coupling_names);
     if (c < 0) return req->params[0] ? SCPI_ERR_ILLEGAL_VALUE : SCPI_ERR_MISSING_PARAM;
-    scope_set_coupling(c == 1);
-    return SCPI_OK;
+    return scope_set_coupling((enum scope_trig_coupling)c) ? SCPI_OK : ERR_HARDWARE;
 }
 
 // The FPGA's measurement registers, scaled in oscfmt.c (formats: docs/scpi.md "Scope")

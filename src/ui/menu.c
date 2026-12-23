@@ -48,6 +48,8 @@ const char *ui_menu_value(const ui_menu_t *m, const ui_item_t *it, char *buf) {
     int32_t v = it->kind == UI_ITEM_MENU || it->kind == UI_ITEM_ACTION ? 0 : m->ops->get(it->id);
     switch (it->kind) {
     case UI_ITEM_CHOICE: {
+        const char *t = m->ops->text ? m->ops->text(it->id) : 0;
+        if (t) return t;
         int n = choice_count(it);
         if (v == UI_CHOICE_CUSTOM) return "Custom";
         return ((const char *const *)it->ref)[v >= 0 && v < n ? v : 0];

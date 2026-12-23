@@ -42,6 +42,8 @@ static void encode(uint8_t *h, uint8_t kind, const struct ref_info *i, uint32_t 
     h[9] = i->ch, h[10] = i->range, h[11] = i->probe, h[12] = i->timebase;
     h[14] = (uint8_t)i->pos, h[15] = (uint8_t)((uint16_t)i->pos >> 8);
     put32(h + 16, (uint32_t)i->hoff);
+    h[24] = (uint8_t)i->tb_fine, h[25] = (uint8_t)(i->tb_fine >> 8);
+    h[26] = (uint8_t)i->v_fine, h[27] = (uint8_t)(i->v_fine >> 8);
     put32(h + 20, data_crc);
     put32(h + 28, crc32(0, h, 28));
 }
@@ -63,7 +65,8 @@ static bool decode(uint32_t base, uint8_t *kind, struct ref_info *i) {
     df_read(base, h, sizeof h);
     if (get32(h) != MAGIC || get32(h + 28) != crc32(0, h, 28) || h[8] > KIND_TRACE) return false;
     *kind = h[8];
-    *i = (struct ref_info){get32(h + 4), h[9], h[10], h[11], h[12], (int16_t)(h[14] | h[15] << 8), (int32_t)get32(h + 16)};
+    *i = (struct ref_info){get32(h + 4), h[9], h[10], h[11], h[12], (int16_t)(h[14] | h[15] << 8), (int32_t)get32(h + 16),
+                           (uint16_t)(h[24] | h[25] << 8), (uint16_t)(h[26] | h[27] << 8)};
     if (*kind == KIND_TRACE && (i->ch < 1 || i->ch > 2 || data_crc(base) != get32(h + 20))) return false;
     return true;
 }

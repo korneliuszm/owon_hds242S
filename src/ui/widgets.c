@@ -159,10 +159,20 @@ int ui_softkey_value_w(const char *title) {
 
 int ui_readout_y(int y) { return gfx_text_top(y + 1, 17, &font_small); }  // as the pills beside: rows 1-17
 
-int ui_edge_icon(int x, int y, bool falling, uint8_t c) {
+int ui_edge_icon(int x, int y, unsigned edge, uint8_t c) {
+    bool falling = edge == 1;
     int lo = y + 10, hi = y, step = x + 4, m = y + 5, tip = falling ? 1 : -1;
-    gfx_hline(x, falling ? hi : lo, 5, c);  // before the edge
     gfx_vline(step, hi, 11, c);
+    if (edge == 2) {
+        gfx_hline(x, hi, 9, c);
+        gfx_hline(x, lo, 9, c);
+        for (int i = 1; i <= 2; i++) {
+            gfx_hline(step - i, hi + 1 + i, 2 * i + 1, c);
+            gfx_hline(step - i, lo - 1 - i, 2 * i + 1, c);
+        }
+        return x + 9;
+    }
+    gfx_hline(x, falling ? hi : lo, 5, c);  // before the edge
     gfx_hline(step, falling ? lo : hi, 5, c);  // after it
     for (int i = 1; i <= 2; i++) gfx_hline(step - i, m - tip * i, 2 * i + 1, c);  // the arrowhead on the edge
     return x + 9;
@@ -198,16 +208,37 @@ int ui_meter_digits(int x, int y, int w, int h, const char *value, uint8_t colou
 
 static bool is_finite(float v) { return v == v && v < 3e38f && v > -3e38f; }
 
-// HDS242S V12: no steep lines between columns (a line costs about two runs a row it crosses), only each column's bar
-// and point. That board's FPGA holds a frame of at most 8192 runs of one colour (hds242s/docs/), and a noisy trend's
-// lines alone took about 3000.
-#ifdef BOARD_HDS242S_V12
-#define TREND_JOIN(dy) ((dy) <= 8 && (dy) >= -8)
-#else
-#define TREND_JOIN(dy) true
-#endif
+// A trend's bars: each covers G readings from their lowest to their highest and reaches the one before. Returns how many
+// rows the bars newly cross, two colour runs each; DRAW false only counts. K scales a value to rows above BASE, from LO.
+static int trend_bars(const ui_trend_t *t, int g, int ox, int ow, int base, float lo, float k, bool draw) {
+    int crossed = 0, was0 = 0, was1 = -1, d = t->slots > 1 ? t->slots - 1 : 1;
+    for (int i = -(t->first % g); i < t->n; i += g) {  // a bar keeps its readings as the ring moves on
+        int top = 0, bot = -1, from = i > 0 ? i : 0, to = i + g < t->n ? i + g : t->n;
+        for (int j = from; j < to; j++) {
+            int c = (t->first + j) % t->cap;
+            if (!is_finite(t->lo[c]) || !is_finite(t->hi[c])) continue;
+            int y0 = base - (int)((t->hi[c] - lo) * k + 0.5f), y1 = base - (int)((t->lo[c] - lo) * k + 0.5f);
+            if (bot < top || y0 < top) top = y0;
+            if (y1 > bot) bot = y1;
+        }
+        if (bot >= top) {
+            if (was1 >= was0) {
+                if (top > was1) top = was1;
+                if (bot < was0) bot = was0;
+            }
+            int a = top > was0 ? top : was0, b = bot < was1 ? bot : was1;  // the rows shared with the bar before
+            crossed += bot - top + 1 - (b >= a ? b - a + 1 : 0);
+            int x0 = ox + ow - 1 - (t->n - 1 - from) * (ow - 1) / d;
+            int x1 = to < t->n ? ox + ow - 2 - (t->n - 1 - to) * (ow - 1) / d : ox + ow - 1;
+            if (draw) gfx_fill(x0, top, x1 - x0 + 1, bot - top + 1, t->colour);
+        }
+        was0 = top, was1 = bot;
+    }
+    return crossed;
+}
 
-void ui_trend(int x, int y, int w, int h, const ui_trend_t *t) {
+void ui_trend(int x, int y, int w, int h, const ui_trend_t *t, int most) {
+    if (!gfx_rows_visible(y, h)) return;  // counted several times when noisy: only in its bands
     const int lw = 54, fh = font_small.height;  // scale labels at the right: "-183.3mV" is 54 px in Helvetica 12
     int gw = w - lw - 4, ox = x + 1, ow = gw - 2, oy = y + 2, oh = h - 4;
     gfx_fill(x, y, w, h, UI_BG);
@@ -240,29 +271,13 @@ void ui_trend(int x, int y, int w, int h, const ui_trend_t *t) {
     if (lo < 0 && hi > 0) {
         gfx_hdots(ox, oy + oh - 1 - (int)(-lo * k + 0.5f), ow, 3, UI_MUTED);  // zero
     }
-    int px = 0, py = 0;
-    bool prev = false;
+    int g = 1, base = oy + oh - 1;
+    while (g < 32 && trend_bars(t, g, ox, ow, base, lo, k, false) > most) g *= 2;  // noisy: wider bars
+    trend_bars(t, g, ox, ow, base, lo, k, true);
     for (int i = 0; i < t->n; i++) {
         int c = (t->first + i) % t->cap;
-        float v = (t->lo[c] + t->hi[c]) / 2;  // the line follows the middle of a column, a bar spans it
-        int cx = ox + ow - 1 - (t->n - 1 - i) * (ow - 1) / (t->slots > 1 ? t->slots - 1 : 1);
-        if (is_finite(t->lo[c]) && is_finite(t->hi[c])) {
-            int cy = oy + oh - 1 - (int)((v - lo) * k + 0.5f);
-            int y0 = oy + oh - 1 - (int)((t->hi[c] - lo) * k + 0.5f), y1 = oy + oh - 1 - (int)((t->lo[c] - lo) * k + 0.5f);
-            if (y1 > y0) gfx_vline(cx, y0, y1 - y0 + 1, t->colour);
-            if (prev && TREND_JOIN(cy - py)) {
-                gfx_line(px, py, cx, cy, t->colour);
-            } else {
-                gfx_pixel(cx, cy, t->colour);
-            }
-            px = cx;
-            py = cy;
-            prev = true;
-        } else {
-            if (t->hi[c] > 0) {
-                gfx_vline(cx, y + 1, 3, UI_ACCENT);  // OL at the top edge
-            }
-            prev = false;
+        if (!(is_finite(t->lo[c]) && is_finite(t->hi[c])) && t->hi[c] > 0) {  // OL at the top edge
+            gfx_vline(ox + ow - 1 - (t->n - 1 - i) * (ow - 1) / (t->slots > 1 ? t->slots - 1 : 1), y + 1, 3, UI_ACCENT);
         }
     }
     char lh[24], ll[24];
@@ -292,8 +307,8 @@ static void msg_line(int x, int y, int w, int h, char *line) {
         while (*e && *e != '\t') e++;
         char end = *e;
         *e = 0;
-        if (i == 0) gfx_text_box(x, y, first, h, s, &font_medium, UI_TEXT, GFX_LEFT);
-        else gfx_text_box(x + first + (i - 1) * colw, y, colw, h, s, &font_medium, UI_TEXT, GFX_RIGHT);
+        if (i == 0) gfx_text_box(x, y, first, h, s, &font_small, UI_TEXT, GFX_LEFT);
+        else gfx_text_box(x + first + (i - 1) * colw, y, colw, h, s, &font_small, UI_TEXT, GFX_RIGHT);
         if (!end) break;
         s = e + 1;
     }
@@ -308,7 +323,7 @@ void ui_msgbox(const char *title, const char *text, uint8_t accent) {
 #ifndef FLASH_FOR_LOADER
     bool table = false;
     for (const char *p = text; *p; p++) table |= *p == '\t';
-    const int w = table ? 300 : 240, lh = font_medium.height;  // a table: wider, its columns at 14 px
+    const int w = table ? 300 : 240, lh = table ? font_small.height : font_medium.height;  // a table: wider, at 12 px (its runs at 14: 8,992)
 #else
     const int w = 240, lh = 14;
 #endif
@@ -483,7 +498,7 @@ void ui_numedit_begin(ui_numedit_t *e, int32_t value, int32_t min, int32_t max, 
     e->min = min;
     e->max = max;
     e->decimals = decimals;
-    e->digits = digits > 9 ? 9 : digits < 1 ? 1 : digits;
+    e->digits = digits > 10 ? 10 : digits < 1 ? 1 : digits;  // pow10[]'s
     e->unit = unit;
     e->grid = false;
     e->quantum = 0;

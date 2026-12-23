@@ -1,4 +1,4 @@
-// The flasher's one page: the two ways FreeHDS gets onto an HDS25S, each opening its dialog (docs/web-flasher.md).
+// The flasher's one page: the two ways FreeHDS gets onto a scope, each opening its dialog (docs/web-flasher.md).
 import { Cable, Cpu } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { usbAvailable } from './fw/webusb';
@@ -21,7 +21,9 @@ export function App() {
       <header>
         <h1 className="text-lg font-semibold">FreeHDS flasher</h1>
         <p className="mt-1 text-sm text-muted">
-          Puts FreeHDS, open-source firmware for the Owon HDS25S, onto the scope from the browser. No drivers, no Python.
+          Puts FreeHDS, open-source firmware for Owon's HDS25, HDS242 and HDS272 handheld oscilloscopes (with or
+          without the generator, S), onto the scope from the browser. No drivers, no Python. Tested on the HDS25S and
+          HDS242S (its FPGA image on the HDS242S only); the 100 and 200 MHz models (HDS2102, HDS2202) are refused.
         </p>
       </header>
       {!usbAvailable() && (
@@ -31,12 +33,13 @@ export function App() {
       )}
       <div className="grid gap-4 sm:grid-cols-2">
         <Action icon={<Cpu size={16} className="text-accent" />} title="Update over USB" onClick={openFwUpdate}>
-          For a scope already on FreeHDS: plug it in over USB and pick <b className="text-fg">app.bin</b>. The scope's
-          loader takes the image, checks it and starts it.
+          For a scope already on FreeHDS: plug it in over USB and update it to the latest release, which comes with this
+          page. The scope's loader takes the firmware, checks it and starts it; the firmware keeps the FPGA image and
+          installs it by itself. Your own build's files can be picked instead.
         </Action>
         <Action icon={<Cable size={16} className="text-accent" />} title="First install with a debug probe" onClick={openSwdInstall}>
           For a scope on Owon's firmware: a CMSIS-DAP probe (such as the Raspberry Pi Debug Probe) on its SWD pads backs
-          up the whole flash, then installs <b className="text-fg">install.bin</b>. Also the way back to stock.
+          up the whole flash, then installs the latest release's <b className="text-fg">install.bin</b>. Also the way back to stock.
         </Action>
       </div>
       <footer className="mt-auto text-xs text-muted">

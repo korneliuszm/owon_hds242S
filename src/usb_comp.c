@@ -57,7 +57,7 @@ enum { ST_DISABLED = 0, ST_STALL = 1, ST_NAK = 2, ST_VALID = 3 };
 #define ATTACH_DELAY_MS 20U
 #define CDC_TX_STUCK_MS 1000U  // a serial port nobody reads must not hold the one reply buffer for ever
 
-static const char *const strings[] = {"FreeHDS", "FreeHDS HDS25S"};
+static const char *const strings[] = {"FreeHDS", "FreeHDS"};  // one name for every model (owner, 2026-12-21)
 static char serial[25];
 
 // --- state -----------------------------------------------------------------------------------------------------

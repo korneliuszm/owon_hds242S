@@ -10,7 +10,7 @@
 
 #define DIM_DUTY PM_DIM_DUTY
 
-static const uint32_t dim_ms[PM_DIM_CHOICES] = {0, 30000U, 60000U, 300000U};
+static const uint32_t dim_ms[PM_DIM_CHOICES] = {0, 30000U, 60000U, 300000U, 600000U, 1800000U};
 static const uint32_t off_ms[PM_OFF_CHOICES] = {0, 600000U, 1800000U, 3600000U};
 
 static int level = 5;  // lcd_init's duty 300 is about 5
@@ -36,10 +36,12 @@ static void backlight(uint16_t d) {
     if (shown) lcd_backlight(d);
 }
 
+void powermgr_light_again(void) { backlight(blanked ? 0 : dimmed ? DIM_DUTY : bright()); }
+
 void powermgr_frame_shown(void) {
     if (shown) return;
     shown = true;
-    lcd_backlight(blanked ? 0 : dimmed ? DIM_DUTY : bright());
+    powermgr_light_again();
 }
 
 void powermgr_init(uint32_t now) {

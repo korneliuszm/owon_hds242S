@@ -1,13 +1,13 @@
-// Host test of src/deepread.c on a fake FPGA and fake scope.c: stock's register sequence (08023F00), the
-// two reads discarded at the start (not per block), timeouts, and the stop/restart around a two-channel read.
+// Host test of src/deepread.c through scope.c and the stock backend on a fake FPGA: stock's sequence (08023F00), the
+// two reads discarded at the start (not per block), timeouts, and the pause and restart around a two-channel read.
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 
 #include "deepread.h"
-#include "fpga.h"
 #include "scope.h"
 
+uint8_t rec_image[0x674];  // zeroed: scope.c's fallbacks
 static int failures, checks;
 
 #define CHECK(cond)                                                         \
@@ -38,21 +38,7 @@ void log_printf(const char *fmt, ...) {
     printf("  (log)\n");
 }
 
-static bool running = true, paused, waiting, never_4e, never_3b;
-static unsigned restores, runs, stops;
-void scope_info(struct scope_info *s) { memset(s, 0, sizeof *s); }  // stopped: deep_set_fresh is off here anyway
-void scope_window(struct scope_window *w) { *w = (struct scope_window){852, 20, 300, 500000, 8000, false, -147, 3967, 4031, 4033, 0}; }
-bool scope_redraw_needed(void) { return !running || paused || waiting; }
-void scope_deep_restore(void) { restores++; }
-void scope_relay_poll(void) {}
-bool scope_pause(bool on) {  // scope.c's: the run state stays
-    if (on == paused || (on && !running)) return false;
-    paused = on;
-    if (on) stops++;
-    else runs++;
-    return true;
-}
-
+static bool never_4e, never_3b;
 static uint16_t regs[256];
 static uint32_t writes[2048], nwrites;
 static unsigned pokes;  // 11 = 1 written in deep-read mode
@@ -60,7 +46,7 @@ static uint32_t stream[2];  // next value index of 0x4B, 0x4C
 
 void fpga_write(uint8_t r, uint16_t v) {
     regs[r] = v;
-    if (nwrites < 2048) writes[nwrites++] = (uint32_t)r << 16 | v;
+    if (nwrites < sizeof writes / sizeof writes[0]) writes[nwrites++] = (uint32_t)r << 16 | v;
     if (r == 0x11 && v == 1 && regs[0x39] == 1) pokes++;
     if (r == 0x3A) stream[0] = stream[1] = 0;  // a readout starts the streams at the record's start
 }
@@ -69,7 +55,7 @@ uint16_t fpga_read(uint8_t r) {
     switch (r) {
     case 0x4E: return !never_4e && regs[0x39] == 1 && (!V12 || pokes >= 3);  // V12: the first pokes are ignored
     case 0x3B: return !never_3b && regs[0x3A] == 1;
-    case 0x3E: return !running || paused;
+    case 0x3E: return regs[0x2D] == 1;  // stopped once 2D = 1
     case 0x4B:
     case 0x4C: {  // as measured: two reads that aren't samples (0, stale), then sample 0, 1, ... in order
         uint32_t k = stream[r - 0x4B]++;
@@ -83,11 +69,39 @@ uint16_t fpga_read(uint8_t r) {
 static int8_t value(int ch, uint32_t k) { return (int8_t)(uint8_t)(k * 7 + (ch == 2 ? 100 : 0)); }
 
 static void reset(void) {
-    memset(regs, 0, sizeof regs);
     nwrites = 0;
-    restores = runs = stops = 0;
-    never_4e = never_3b = waiting = false;
+    never_4e = never_3b = false;
     pokes = 0;
+}
+
+static bool running(void) {
+    struct scope_info i;
+    scope_info(&i);
+    return i.running;
+}
+
+static unsigned count(uint32_t w) {
+    unsigned n = 0;
+    for (uint32_t i = 0; i < nwrites; i++) n += writes[i] == w;
+    return n;
+}
+
+// The record read's own writes: from 39 = 1 to the 4D = 1 that ends it; *after: where the writes after it start
+static const uint32_t *record_writes(uint32_t *n, uint32_t *after) {
+    uint32_t i = 0, j;
+    while (i < nwrites && writes[i] != 0x390001) i++;
+    for (j = i; j < nwrites && writes[j] != 0x4D0001; j++) {}
+    *n = j < nwrites ? j + 1 - i : 0;
+    *after = j + 1;
+    return &writes[i];
+}
+
+// scope_deep_restore ran once after the read: paused or stopped, the window put back ends with 11 = 1 (a running
+// read's restart afterwards is a full setup, 10 = 1, and no restore)
+static bool restored_after(uint32_t from) {
+    unsigned n = 0;
+    for (uint32_t i = from; i < nwrites; i++) n += writes[i] == 0x110001;
+    return n == 1;
 }
 
 static int8_t out[DEEP_LEN];
@@ -95,9 +109,9 @@ static int8_t out[DEEP_LEN];
 
 static void test_sequence(void) {
     reset();
-    running = true;
+    CHECK(running() && !scope_paused());
     CHECK(deep_read(1, out, DEEP_LEN) == (int)DEEP_LEN);
-    // Running: stopped for the read (so 11 = 1 as when stopped), restarted after. 39 = 1, window 22-25,
+    // Running: paused for the read (2D = 1, so 11 = 1 as when stopped), restarted after. 39 = 1, window 22-25,
     // 11 = 1, 3A = 1; after the blocks 39 = 0, 4D = 1
     static const uint32_t want[] = {0x390001,
 #if V12
@@ -105,50 +119,64 @@ static void test_sequence(void) {
 #endif
                                     0x220000, 0x230000, 0x1C0000, 0x1D0000, 0x1E0001, 0x1F0000,
                                     0x201F40, 0x210000, 0x250001, 0x110001, 0x3A0001, 0x390000, 0x4D0001};
-    CHECK(nwrites == sizeof want / sizeof want[0] && memcmp(writes, want, sizeof want) == 0);
-    CHECK(restores == 1 && stops == 1 && runs == 1 && running && !paused);
+    uint32_t n, after;
+    const uint32_t *w = record_writes(&n, &after);
+    CHECK(n == sizeof want / sizeof want[0] && memcmp(w, want, sizeof want) == 0);
+    CHECK(writes[0] == 0x2D0001 && w == &writes[1]);  // the pause first
+    CHECK(restored_after(after) && count(0x2D0001) == 1 && count(0x2D0000) == 1 && running() && !scope_paused());
     // Two discarded reads at the start only: every sample in order, none lost between blocks of 600
     bool ok = true;
     for (uint32_t i = 0; i < DEEP_LEN; i++) ok = ok && out[i] == value(1, i);
     CHECK(ok);
 
-    // Stopped (or waiting): 11 = 1 after the window, before 3A
+    // Stopped: 11 = 1 after the window, before 3A
+    scope_run(false);
     reset();
-    running = false;
     CHECK(deep_read(2, out, 100) == 100);
-    CHECK(writes[9 + V12] == 0x250001 && writes[10 + V12] == 0x110001 && writes[11 + V12] == 0x3A0001);
+    w = record_writes(&n, &after);
+    CHECK(w == writes && n == 14 + V12 && w[9 + V12] == 0x250001 && w[10 + V12] == 0x110001 && w[11 + V12] == 0x3A0001);
     CHECK(out[0] == value(2, 0) && out[99] == value(2, 99));
+    CHECK(restored_after(after) && count(0x2D0000) == 0 && !running());
 }
 
 static void test_timeouts(void) {
     reset();
     never_4e = true;
     CHECK(deep_read(1, out, 10) == -1);
-    CHECK(writes[0] == 0x390001 && writes[nwrites - 2] == 0x390000 && writes[nwrites - 1] == 0x4D0001 && restores == 1);
-    CHECK(V12 ? nwrites > 100 && writes[1] == 0x110001 && writes[nwrites - 3] == 0x110001 : nwrites == 3);
+    uint32_t n, after;
+    const uint32_t *w = record_writes(&n, &after);
+    // V12 writes 11 = 1 every ms while it waits for 4E
+    CHECK(w[0] == 0x390001 && w[n - 2] == 0x390000 && w[n - 1] == 0x4D0001 && restored_after(after));
+    CHECK(V12 ? n > 100 && w[1] == 0x110001 && w[n - 3] == 0x110001 : n == 3);
     reset();
     never_3b = true;
-    CHECK(deep_read(1, out, 10) == -1 && writes[nwrites - 1] == 0x4D0001 && restores == 1);
+    CHECK(deep_read(1, out, 10) == -1);
+    w = record_writes(&n, &after);
+    CHECK(n == 14 + V12 && w[n - 1] == 0x4D0001 && restored_after(after));
 }
 
 static void test_hold(void) {
+    scope_run(true);
     reset();
-    running = true;
     bool held = deep_hold();
-    CHECK(held && stops == 1 && paused && running);  // paused, still running to the screen and the status
-    CHECK(!deep_hold() && stops == 1);  // nested (a read inside a lease): nothing more
-    CHECK(deep_read(1, out, 10) == 10 && stops == 1 && runs == 0 && paused);  // the paused record, left paused
+    CHECK(held && count(0x2D0001) == 1 && scope_paused() && running());  // paused, still running to the screen and the status
+    CHECK(!deep_hold() && count(0x2D0001) == 1);  // nested (a read inside a lease): nothing more
+    CHECK(deep_read(1, out, 10) == 10 && count(0x2D0001) == 1 && count(0x2D0000) == 0 && scope_paused());  // left paused
+    uint32_t n, after;
+    record_writes(&n, &after);
+    CHECK(n == 14 + V12 && restored_after(after));
     deep_resume(held);
-    CHECK(runs == 1 && running && !paused);
-    running = false;
+    CHECK(count(0x2D0000) == 1 && running() && !scope_paused());
+    scope_run(false);
     reset();
     held = deep_hold();
-    CHECK(!held && stops == 0);
+    CHECK(!held && count(0x2D0001) == 0);
     deep_resume(held);
-    CHECK(runs == 0 && !running);
+    CHECK(count(0x2D0000) == 0 && !running());
 }
 
 int main(void) {
+    scope_init();  // running in Auto
     test_sequence();
     test_timeouts();
     test_hold();

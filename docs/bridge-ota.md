@@ -147,14 +147,20 @@ reply (`bridge/main/replywait.h`):
   parts joined, exactly when one part's header (its first word) ends in `?`, unknown queries included (`error`). `;` inside
   quotes does not split; `?` as a parameter (`SYST:MODE ?`) is a setter; a line over 256 characters is dropped by the scope,
   unanswered, and owes nothing. `uart_task` pays one off for each `\n` the scope sends toward the host.
-- **Bound: 10 s** after the last query line out or reply line in (`REPLYWAIT_MS`). Auto Setup runs in the background (the AUTO
+- **Bound: 10 s** after the last query line out or reply line in (`REPLYWAIT_MS`), and, once a reply is in with lines still
+  owed, 20 s after the oldest of them (`REPLYWAIT_ALL_MS`; 2026-12-21, host tests only). A reply doesn't say which line it
+  answers, so a line never answered left one owed behind every later reply, and a host polling more often than every 10 s
+  kept the bridge awake for good. 20 s leaves two slow replies in turn their 10 s each; the newest line has its 10 s
+  whatever came before it. Only a host that keeps lines queued without a gap for 20 s, one of them never answered, loses the wait early, and with
+  it a slow reply due just then. Auto Setup runs in the background (the AUTO
   key), so no query waits out its 15 s; the slowest replies are the loader's `:LOADer:END?` (`oscupdate.py` gives it 10 s)
   and a screenshot (0.3-0.9 s). A wait that runs out is given up and counted (`STATS 8 wait_expired`); a connect or
   disconnect clears it. While anything is owed, every awake deadline (`awake_for`) is at least the wait's.
 - **Power.** Unchanged for setters, for replies that come within 2 s (all but a few) and between commands. A query that
-  never gets its reply (lost on the line, dropped as `-363`) costs 10 s awake instead of 2 s. A reply of several lines
+  never gets its reply (lost on the line, dropped as `-363`) costs 10 s awake instead of 2 s, at most 20 s under a host's
+  polling. A reply of several lines
   (`LOG?`) is paid off at its first line, then the old 30 ms rule holds.
-- **Tests.** `bridge/test/test_replywait.c` (ctest `bridge_replywait`: lines, splits, the bound, the ms clock's wrap) and
+- **Tests.** `bridge/test/test_replywait.c` (ctest `bridge_replywait`: lines, splits, the bounds, a lost line under polling, the ms clock's wrap) and
   `tests/test_zoyi_scpi.c` (the rule against `scpi_execute` on 20 lines).
 
 ## Scope UART rate: one fixed rate, 1.5 Mbaud since 2026-12-03

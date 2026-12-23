@@ -27,8 +27,7 @@ int onewire_decode(const struct dig *d, float spus, struct dec_result *r) {
         if (rise >= d->n) break;  // low at the record's end: not judged
         float low = (float)(rise - fall);
         if (low >= reset_min) {  // a reset: its item, then the devices' presence pulse in the next 300 us
-            reset_item = r->n < r->cap ? (int)r->n : -1;
-            dec_push(r, fall, rise - 1, 0, DEC_F_START);
+            reset_item = dec_push(r, fall, rise - 1, 0, DEC_F_START) ? r->n - 1 : -1;
             open = presence_window = true;
             cmd_seen = rom = false;
             bits = rom_bytes = bf = 0;

@@ -2,7 +2,7 @@
 <rect width="100%" height="100%" fill="#ffffff"/>
 <text x="40" y="28" font-size="17" font-weight="bold" fill="#222">Prompts and running jobs (scope screen)</text>
 <text x="40" y="49" font-size="11" fill="#555">Prompts: Self calibration steps, Restore defaults, Reset trims, About, Trim results and refusals. While Auto Setup or Self</text>
-<text x="40" y="64" font-size="11" fill="#555">calibration runs, every other key is ignored (Save works).</text>
+<text x="40" y="64" font-size="11" fill="#555">calibration runs, every other key is ignored (Save works); while the FPGA image is written, Back too.</text>
 <rect x="40" y="78" width="147.5" height="55" rx="4" fill="#dbe9f7" stroke="#c8c8c8"/>
 <text x="48" y="94" font-size="12" font-weight="bold" fill="#222">F1</text>
 <text x="48" y="109" font-size="10" fill="#333">prompt: yes (start the step,</text>

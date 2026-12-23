@@ -1,6 +1,7 @@
 // Host test of src/decode_scpi.c with scpi.c and the decoders, on a fake deepread.c, scope.c and usb.c:
 // command names, reply formats, settings and the screen labels.
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "decode_scpi.h"
@@ -25,20 +26,24 @@ static int failures, checks;
 
 // --- fakes ---------------------------------------------------------------------------------------------
 
-static int8_t rec[2][DEEP_LEN], buf[DEEP_LEN];
 static bool logging;
 bool dlog_app_on(void) { return logging; }
 bool scope_relay_pulsing(void) { return false; }
+#define LONG_LEN 65536U
+static int8_t rec[2][LONG_LEN], buf[DEEP_LEN];
+static uint32_t win_len = DEEP_LEN;
+static struct scope_info info = {.running = true};
 static bool fail_read, tx_busy, was_held;
 static unsigned holds, resumes, reads;
 
 int8_t *deep_buffer(void) { return buf; }
-int deep_read(int ch, int8_t *dst, unsigned n) {
+int deep_read_at(int ch, int8_t *dst, uint32_t first, unsigned n) {
     reads++;
-    if (fail_read) return -1;
-    memcpy(dst, rec[ch - 1], n);
+    if (fail_read || first + n > win_len || n > DEEP_LEN) return -1;
+    memcpy(dst, rec[ch - 1] + first, n);
     return (int)n;
 }
+int deep_read(int ch, int8_t *dst, unsigned n) { return deep_read_at(ch, dst, 0, n); }
 bool deep_hold(void) {
     holds++;
     return true;
@@ -55,13 +60,25 @@ uint32_t scope_range_mv(int r) {
     static const uint32_t mv[] = {10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000};
     return mv[r];
 }
-void scope_window(struct scope_window *w) { *w = (struct scope_window){852, 20, 300, rate, 8000, false, -147, 3967, 4031, 4033, 0}; }
-bool usb_tx_busy(void) { return tx_busy; }
-static bool acq_running = true;
-void scope_info(struct scope_info *si) {
-    memset(si, 0, sizeof *si);
-    si->running = acq_running;
+static unsigned link_polls;
+void uart_link_poll(void) { link_polls++; }
+static bool interp;
+void scope_window(struct scope_window *w) {
+    *w = (struct scope_window){.start = 852, .step = 20, .columns = 300, .rate_hz = rate, .len = win_len, .shift = -147,
+                               .trig = 3967, .pre = 4031, .post = 4033};
+    if (interp) {  // stock's at 20 ns/div: 5 columns a sample, the trigger's 3954.75 at column 148
+        w->step = 1, w->rate_hz = 250000000, w->trig = 3954.75;
+        w->col16 = 65536 / 5;
+        w->start16 = (int64_t)(3954.75 * 65536) - 148 * (int64_t)w->col16;
+    }
+    if (win_len > DEEP_LEN) {  // ours: 80 values a column
+        w->col16 = 5242880U;
+        w->start16 = (int64_t)4384 * 65536;
+        w->col_s = 80 / (double)rate;
+    }
 }
+void scope_info(struct scope_info *i) { *i = info; }
+bool usb_tx_busy(void) { return tx_busy; }
 static struct deep_info dinfo = {.start_us = 1000, .ready_us = 41000};
 const struct deep_info *deep_stats(void) { return &dinfo; }
 
@@ -175,6 +192,317 @@ static const char *dec(const char *proto) {
     return t ? dec_text : "NONE";
 }
 
+// --- CAN's polarity ------------------------------------------------------------------------------------
+
+static void flip(int ch) {
+    for (uint32_t i = 0; i < win_len; i++) rec[ch - 1][i] = (int8_t)(rec[ch - 1][i] == -128 ? 127 : -rec[ch - 1][i]);
+}
+static void lead(int ch, int part) {  // CH1's trace, dominant low, as CANH (+1) or CANL (-1) of a pair, half as large
+    for (uint32_t i = 0; i < win_len; i++) rec[ch - 1][i] = (int8_t)(-part * rec[0][i] / 2);
+}
+static bool inverted(void) {
+    struct decode_status s;
+    decode_status(&s);
+    const char *r = strrchr(q(":DECode:RESult?"), ',');
+    CHECK(r && !strcmp(r, s.inverted ? ",1" : ",0"));  // the reply's last field
+    return s.inverted;
+}
+static char can_items[sizeof dec_text + sizeof dec_rows];
+static const char *can(void) {  // both columns' text of a decode from scratch
+    const char *t = dec("CAN");
+    snprintf(can_items, sizeof can_items, "%s|%s", t, dec_rows);
+    return can_items;
+}
+
+// One record both ways round, from both inputs: the same items, and only the other way says so
+static void both_ways(const char *what, const char *want, bool diff) {
+    char normal[sizeof can_items], shown[sizeof can_items];
+    static int8_t keep[LONG_LEN];
+    memcpy(keep, rec[0], win_len);
+    set(":DECode:CAN:SOURce CHAN1");
+    strcpy(normal, can());
+    CHECK(!inverted() && strstr(normal, want));
+    if (!strstr(normal, want)) printf("  %s: %s\n", what, normal);
+    flip(1);
+    strcpy(shown, can());
+    CHECK(inverted() && !strcmp(shown, normal));
+    if (strcmp(shown, normal)) printf("  %s inverted: %s\n", what, shown);
+    if (diff) {
+        set(":DECode:CAN:SOURce DIFF");
+        for (int swapped = 0; swapped < 2; swapped++) {
+            memcpy(rec[0], keep, win_len);
+            lead(2, swapped ? 1 : -1);
+            lead(1, swapped ? -1 : 1);
+            strcpy(shown, can());
+            CHECK(inverted() == swapped && strstr(shown, want));
+            if (!strstr(shown, want)) printf("  %s, leads %d: %s\n", what, swapped, shown);
+        }
+        set(":DECode:CAN:SOURce CHAN1");
+    }
+    memcpy(rec[0], keep, win_len);
+}
+
+static struct synth yc;
+static void can_start(float edge) {
+    synth_init(&yc, rec[0], win_len, -60, 60, edge, 3);
+    synth_hold(&yc, 1, 200);
+}
+static void can_end(const char *what, const char *want, bool diff) {
+    synth_hold(&yc, 1, (float)win_len);
+    both_ways(what, want, diff);
+}
+
+static bool flips_after(unsigned captures) {  // running: does one of so many captures come out inverted?
+    bool any = false;
+    while (captures--) {
+        decode_capture();
+        any = inverted() || any;
+    }
+    return any;
+}
+
+static void can_polarity(void) {
+    static const uint8_t hi[] = {0x48, 0x69}, runs[] = {0x00, 0xFF, 0x00, 0xFF, 0x0F, 0xF0, 0x55, 0xAA};
+    static int8_t good[DEEP_LEN];
+    win_len = DEEP_LEN;
+    rate = 500000;
+    info.running = true;
+    for (int fixed = 0; fixed < 2; fixed++) {  // Auto finds one rate both ways
+        set(fixed ? ":DECode:CAN:BITRate 50000" : ":DECode:CAN:BITRate AUTO");
+        can_start(2);
+        for (int i = 0; i < 2; i++) synth_can(&yc, 10, 0x123, hi, 2, (struct synth_can_opt){0});
+        can_end("classic", "ID123 48 69 CK", true);
+        can_start(2);
+        synth_can(&yc, 10, 0x1ABCDEF0, runs, 8, (struct synth_can_opt){.ext = true});
+        synth_can(&yc, 10, 0x15555555, NULL, 0, (struct synth_can_opt){.ext = true, .rtr = true, .no_ack = true});
+        can_end("extended", "ID1ABCDEF0 00 FF 00 FF 0F F0 55 AA CK", true);
+        can_start(2);  // one good frame among the errors settles it
+        synth_can(&yc, 10, 0x100, runs, 2, (struct synth_can_opt){.no_stuff = true});
+        synth_hold(&yc, 1, 200);
+        synth_can(&yc, 10, 0x0F0, hi, 2, (struct synth_can_opt){.bad_crc = true});
+        synth_can(&yc, 10, 0x123, hi, 1, (struct synth_can_opt){0});
+        can_end("errors", "? ID123 48 CK", true);
+    }
+    set(":DECode:CAN:FD:BITRate 125000");
+    can_start(1);
+    synth_can_fd(&yc, 10, 4, 0x2A, hi, 2, (struct synth_fd_opt){.brs = true});
+    synth_can_fd(&yc, 10, 4, 0x1ABCDEF0, runs, 8, (struct synth_fd_opt){.ext = true});
+    can_end("FD", "FD02A 48 69 CK", true);
+    set(":DECode:CAN:FD:BITRate 2000000");
+    set(":DECode:CAN:BITRate AUTO");
+
+    // Our gateware's long record, in pieces: a frame over a piece's edge, one near the end
+    win_len = 65536;
+    for (int one = 0; one < 2; one++) {
+        can_start(4);
+        synth_hold(&yc, 1, 7700);
+        synth_can(&yc, 20, 0x123, hi, 2, (struct synth_can_opt){0});
+        synth_hold(&yc, 1, 50000);
+        synth_can(&yc, 20, 0x7F0, runs, 4, (struct synth_can_opt){0});
+        can_end("long", "|7903,8302,123,8224;", false);
+        if (one) set(":DECode:CAN:BITRate 25000");
+    }
+    set(":DECode:CAN:BITRate AUTO");
+    for (int swapped = 0; swapped < 2; swapped++) {  // CH1 - CH2, in pieces of half the size
+        win_len = 32768;
+        set(":DECode:CAN:SOURce DIFF");
+        can_start(4);
+        synth_hold(&yc, 1, 3800);
+        synth_can(&yc, 20, 0x123, hi, 2, (struct synth_can_opt){0});
+        synth_hold(&yc, 1, (float)win_len);
+        lead(2, swapped ? 1 : -1);
+        lead(1, swapped ? -1 : 1);
+        CHECK(!strncmp(can(), "ID123 48 69 CK", 14) && inverted() == swapped);
+    }
+    set(":DECode:CAN:SOURce CHAN1");
+    win_len = DEEP_LEN;
+
+    // No good frame: what the input's own way reads stays, wrong CRCs, a frame its record cuts and noise alike
+    can_start(2);
+    for (int i = 0; i < 3; i++) synth_can(&yc, 10, 0x0F0, hi, 2, (struct synth_can_opt){.bad_crc = true});
+    synth_hold(&yc, 1, DEEP_LEN);
+    CHECK(strstr(can(), "ID0F0 48 69 CK") && !inverted() && !flips_after(9));
+    flip(1);
+    dec("CAN");
+    CHECK(!inverted() && !flips_after(9));
+    uart_record(1, 26, "No CAN here, but 8N1 and long gaps.", 0);
+    char uart[sizeof can_items];
+    strcpy(uart, can());
+    for (int i = 0; i < 2; i++) {
+        CHECK(!inverted() && !flips_after(9));
+        flip(1);
+    }
+    CHECK(!strcmp(uart, can()));
+    for (unsigned i = 0; i < 400; i++) {  // random frames of UART, either way up: none is a CAN frame by chance
+        synth_init(&yc, rec[0], DEEP_LEN, -30, 30, 2, 3);
+        yc.seed = i;
+        synth_hold(&yc, 1, 300);
+        while (yc.t < DEEP_LEN) {
+            uint32_t b = synth_rand(&yc);
+            synth_uart(&yc, 10, b & 0xFFU, 8, 0, 1);
+            if (!(b >> 8 & 7U)) synth_hold(&yc, 1, 120);
+        }
+        if (i & 1U) flip(1);
+        dec("CAN");
+        CHECK(!inverted());
+    }
+
+    // Running: a line found the other way round stays so through records without a good frame, for 10 s
+    can_start(2);
+    synth_can(&yc, 10, 0x123, hi, 2, (struct synth_can_opt){0});
+    synth_hold(&yc, 1, DEEP_LEN);
+    flip(1);
+    memcpy(good, rec[0], sizeof good);
+    dec("CAN");
+    CHECK(inverted());
+    can_start(2);
+    synth_can(&yc, 10, 0x0F0, hi, 2, (struct synth_can_opt){.bad_crc = true});
+    synth_hold(&yc, 1, DEEP_LEN);
+    flip(1);
+    for (int i = 0; i < 20; i++) {
+        CHECK(decode_capture() == 4 && inverted());
+    }
+    decode_capture();
+    CHECK(!inverted());
+    // then the other way is looked at one capture in four: found in the fourth at the latest, and in any when stopped
+    unsigned waits = 0;
+    memcpy(rec[0], good, sizeof good);
+    while (decode_capture(), !inverted() && waits < 9) waits++;
+    CHECK(waits <= 3);
+    flip(1);  // the probe moved to the other wire: at once
+    CHECK(decode_capture() == 4 && !inverted());
+    uart_record(1, 26, "Something else", 0);
+    decode_capture();
+    decode_capture();
+    memcpy(rec[0], good, sizeof good);
+    decode_capture();
+    CHECK(!inverted());  // not its turn
+    info.running = false;
+    decode_capture();
+    CHECK(inverted());
+    uart_record(1, 26, "Stopped on it", 0);
+    CHECK(flips_after(30) && inverted());  // stopped, one record reads one way however long it is looked at
+    set(":DECode:CAN:SAMP 75");  // a setting starts afresh
+    dec("CAN");
+    CHECK(!inverted() && !flips_after(5));
+    info.running = true;
+}
+
+static void long_uart(int ch, uint32_t len, float spb, const char *text, float at) {
+    struct synth y;
+    synth_init(&y, rec[ch - 1], len, -30, 30, spb / 4, 3);
+    synth_hold(&y, 1, at);
+    for (const char *c = text; *c; c++) synth_uart(&y, spb, (uint8_t)*c, 8, 0, 1);
+    synth_hold(&y, 1, (float)len);
+}
+
+// Our gateware's records past the record buffer, thresholded whole in pieces: frames over the pieces' edges and at the
+// record's end, one channel's 65536 (a Single), CH1 - CH2 and I2C on 32768 a channel; at 1 ms/div 230400 baud, which
+// 500 kS/s can't give (4 samples a bit). Stopped, a record is decoded once.
+static void long_records(void) {
+    win_len = 65536;
+    rate = 4032258;
+    const float spb = 4032258.0f / 230400;
+    long_uart(1, win_len, spb, "ACROSS", 8000 - 3 * 10 * spb);
+    for (unsigned i = 10000; i < 40000; i++) rec[0][i] = 30;
+    long_uart(2, win_len, spb, "END", (float)(win_len - 200) - 3 * 10 * spb);
+    set(":DECode:UART:SOURce CHANnel1");
+    set(":DECode:UART:BAUD 230400");
+    CHECK_STR(dec("UART"), "41 43 52 4F 53 53");
+    set(":DECode:UART:SOURce CHANnel2");
+    CHECK_STR(dec("UART"), "45 4E 44");
+    CHECK(strstr(dec_rows, ",45,") && strtoul(dec_rows, NULL, 10) > 64000);
+    set(":DECode:UART:BAUD AUTO");
+    long_uart(2, win_len, spb, "Up to the end it goes", 20000);
+    dec("UART");
+    struct decode_status ds;
+    decode_status(&ds);
+    CHECK(ds.state == DECODE_OK && ds.baud == 230400 && ds.len == 65536);
+    struct dec_label l[4];  // 80 values a column from 4384: the first frame, of 175, at 20000
+    CHECK(decode_labels(l, 1) == 1 && l[0].x0 == (20000 - 4384) / 80 && l[0].x1 == (20175 - 4384) / 80);
+
+    char up[10] = "U";  // 2400 baud, 1680 values a bit: detected all the same (stock's record at this timebase: 210)
+    long_uart(2, win_len, 4032258.0f / 2400, up, 20000);
+    CHECK_STR(dec("UART"), "55");
+    decode_status(&ds);
+    CHECK(ds.baud == 2400);
+    char busy[410];  // a line never idle, 409 frames of 160: the list keeps the 200 from 8 divisions before the middle
+    memset(busy, 'a', sizeof busy - 1);
+    busy[sizeof busy - 1] = 0;
+    long_uart(2, win_len, 16, busy, 40);
+    const struct dec_item *it;
+    unsigned polls = link_polls;
+    set(":DECode:UART:BAUD 252016");
+    dec("UART");
+    CHECK(link_polls - polls >= 18);  // the bridge's link after each of the 18 pieces
+    CHECK(decode_items(&it) == 200 && it[0].end >= 32768 - 400 * 80 / 2 && it[0].start <= 32768 - 400 * 80 / 2);
+    set(":DECode:UART:BAUD AUTO");
+    long_uart(2, win_len, spb, "Up to the end it goes", 20000);
+
+    unsigned before = reads;  // running, it decodes again; stopped once, until a setting or another stop
+    decode_capture();
+    CHECK(reads == before + 18);  // 65536 in pieces of 8000, twice
+    info.running = false;
+    info.stops++;
+    decode_capture();
+    before = reads;
+    CHECK(decode_capture() == 21 && reads == before);
+    tx_busy = true;  // a reply going out doesn't take the result off (HDS242S, 2026-12-21: Busy until RUN)
+    decode_status(&ds);
+    CHECK(decode_capture() == 21 && ds.state == DECODE_OK);
+    decode_status(&ds);
+    CHECK(ds.state == DECODE_OK);
+    unsigned tb = info.timebase;  // zoomed meanwhile: busy, as it has to be decoded anew; zoomed back, the result stands again
+    info.timebase = (uint16_t)(tb + 1);
+    CHECK(decode_capture() < 0);
+    decode_status(&ds);
+    CHECK(ds.state == DECODE_BUSY);
+    info.timebase = (uint16_t)tb;
+    CHECK(decode_capture() == 21 && reads == before);
+    tx_busy = false;
+    CHECK(decode_capture() == 21 && reads == before);
+    decode_status(&ds);
+    CHECK(ds.state == DECODE_OK);
+    set(":DECode:UART:PARity EVEN");
+    decode_capture();
+    CHECK(reads > before);
+    before = reads;
+    info.stops++;
+    decode_capture();
+    CHECK(reads > before);
+    info.running = true;
+    set(":DECode:UART:PARity NONE");
+    set(":DECode:UART:SOURce CHANnel1");
+
+    win_len = 32768;
+    long_uart(1, win_len, 26.0f, "Hi", 29990);
+    for (unsigned i = 0; i < win_len; i++) rec[1][i] = (int8_t)-rec[0][i];
+    set(":DECode:UART:BAUD 155087");  // 4032258 / 26
+    CHECK_STR(dec("RS485"), "48 69");
+    set(":DECode:UART:BAUD AUTO");
+    synth_init(&ya, rec[0], win_len, -30, 30, 2, 3);  // SCL on CH1, SDA on CH2, the START's frame over 24000
+    synth_init(&yb, rec[1], win_len, -20, 35, 2, 3);
+    both(1, 1, 23900);
+    both(1, 0, 10);
+    static const uint8_t bytes[] = {0xA0, 0x12};
+    for (unsigned b = 0; b < 2; b++) {
+        for (int k = 8; k >= 0; k--) {
+            int v = k ? bytes[b] >> (k - 1) & 1 : 0;
+            both(0, v, 10);
+            both(1, v, 10);
+            both(0, v, 5);
+        }
+    }
+    both(0, 0, 5);
+    both(1, 0, 5);
+    both(1, 1, (float)win_len);
+    set(":DECode:I2C:SDA CHANnel2");
+    CHECK_STR(dec("I2C"), "S50W+ 12+P");
+    set(":DECode:I2C:SDA CHANnel1");
+    win_len = DEEP_LEN;
+    rate = 500000;
+}
+
 // The decode table's Data cell (scope_ui.c fills it with decode_item_text): each protocol's longest text whole, and
 // no value and flags of any protocol longer than the cell (an overflow empties it)
 static void test_table_cell(void) {
@@ -248,7 +576,15 @@ int main(void) {
     CHECK_STR(dec_rows, "110,629,48,0;630,1149,69,0;1151,1670,21,0;1671,2190,0A,0");
     CHECK_Q(":DECode:PROTocol?", "UART");
     CHECK_Q(":DECode:STATe?", "1");
-    CHECK_Q(":DECode:RESult?", "OK,UART,4,500000,9600,-33,33,0,0,0");
+    CHECK_Q(":DECode:RESult?", "OK,UART,4,500000,9600,-33,33,0,0,0,0");
+    CHECK_Q(":DECode:UART:FORMat?", "HEX");  // the strip's characters: the result and its text stay
+    set(":DEC:UART:FORM ASC");
+    CHECK_Q(":DECode:UART:FORMat?", "ASC");
+    CHECK_Q(":DECode:RESult?", "OK,UART,4,500000,9600,-33,33,0,0,0,0");
+    CHECK_STR(dec("UART"), "H i ! LF");  // here FORMat is Show as's HEX and ASCii
+    q(":DECode:UART:FORMat 8N1");
+    CHECK(scpi_error_pop() == SCPI_ERR_ILLEGAL_VALUE);
+    set(":DEC:UART:FORM HEX");
     // Shown as ASCII (CR, LF, SP and NUL by name, a comma in hex: the reply is CSV) or decimal; the value column stays hex
     CHECK_Q(":DECode:UART:RADix?", "HEX");
     set(":DECode:UART:RADix ASCii");
@@ -282,7 +618,7 @@ int main(void) {
     CHECK_Q(":DECode:PROTocol?", "UART");
     CHECK_Q(":DECode:DATA?", "NAN");  // a setting changed: no result until the next decode
     CHECK(scpi_error_pop() == -230);
-    CHECK_Q(":DECode:RESult?", "NONE,UART,4,500000,9600,-33,33,0,0,0");
+    CHECK_Q(":DECode:RESult?", "NONE,UART,4,500000,9600,-33,33,0,0,0,0");
 
     // Set baud, 8E1 with a wrong-parity source (odd), on CH2
     uart_record(2, 500000.0f / 19200, "OK", 1);
@@ -305,7 +641,7 @@ int main(void) {
     // Too few samples per bit: NONE, status SLOW
     set(":DECode:UART:BAUD 200000");
     CHECK_STR(dec("UART"), "NONE");
-    CHECK_Q(":DECode:RESult?", "SLOW,UART,0,500000,200000,-33,33,0,0,0");
+    CHECK_Q(":DECode:RESult?", "SLOW,UART,0,500000,200000,-33,33,0,0,0,0");
     set(":DECode:UART:BAUD AUTO");
 
     // Inverted line on CH1
@@ -319,7 +655,7 @@ int main(void) {
     // RS-232: the same inverted line, whatever the UART polarity says; the UART settings and baud apply
     CHECK_STR(dec("RS232"), "5A");
     CHECK_Q(":DECode:PROTocol?", "RS232");
-    CHECK_Q(":DECode:RESult?", "OK,RS232,1,500000,19200,-33,33,0,0,0");
+    CHECK_Q(":DECode:RESult?", "OK,RS232,1,500000,19200,-33,33,0,0,0,0");
     set(":DECode:UART:POLarity INVerted");
     CHECK_STR(dec("RS232"), "5A");
     set(":DECode:UART:POLarity NORMal");
@@ -335,11 +671,11 @@ int main(void) {
     unsigned holds0 = holds;
     CHECK_STR(dec("RS485"), "48 69");
     CHECK(holds == holds0 + 1 && resumes == holds);  // both channels from one record
-    CHECK_Q(":DECode:RESult?", "OK,RS485,2,500000,19200,-33,33,0,0,0");
-    chans[1].rec_range = 7, chans[1].pos = 12;  // CH2 at 2 V/div, 12 counts up: half the counts, shifted
+    CHECK_Q(":DECode:RESult?", "OK,RS485,2,500000,19200,-33,33,0,0,0,0");
+    chans[1].rec_range = 7, chans[1].rec_pos = 12;  // CH2 at 2 V/div, 12 counts up: half the counts, shifted
     for (unsigned i = 0; i < DEEP_LEN; i++) rec[1][i] = (int8_t)(-rec[0][i] / 2 + 12);
     CHECK_STR(dec("RS485"), "48 69");
-    chans[1].rec_range = 6, chans[1].pos = 0;
+    chans[1].rec_range = 6, chans[1].rec_pos = 0;
     for (unsigned i = 0; i < DEEP_LEN; i++) rec[1][i] = (int8_t)-rec[0][i];
     set(":DECode:RS485:POLarity INVerted");  // the pair swapped: A - B idles low
     memcpy(rec[1], rec[0], DEEP_LEN);
@@ -375,7 +711,7 @@ int main(void) {
     set(":DECode:LIN:BAUD 19200");
     CHECK_Q(":DECode:UART:BAUD?", "19200");  // one setting
     CHECK_STR(dec("LIN"), "ID12 48 69 CKBB");
-    CHECK_Q(":DECode:RESult?", "OK,LIN,4,500000,19200,-33,33,0,0,0");
+    CHECK_Q(":DECode:RESult?", "OK,LIN,4,500000,19200,-33,33,0,0,0,0");
     CHECK_Q(":DECode:LIN:CHECksum?", "ENH");
     set(":DECode:LIN:CHECksum CLASsic");
     CHECK_STR(dec("LIN"), "ID12 48 69 CKBB?");
@@ -414,7 +750,7 @@ int main(void) {
         CHECK(!strncmp(t, "ID123 48 69 CK", 14) && strstr(t, "ID1ABCDEF0R CK") && !strchr(t, '?') && !strchr(t, '!'));
         CHECK(strchr(t, '-') && !strchr(strchr(t, '-') + 1, '-'));  // only the last frame went unacknowledged
     }
-    CHECK_Q(":DECode:RESult?", "OK,CAN,14,500000,50000,-33,33,0,0,0");
+    CHECK_Q(":DECode:RESult?", "OK,CAN,14,500000,50000,-33,33,0,0,0,0");
     set(":DECode:CAN:BITRate 50000");
     set(":DECode:CAN:SAMP 60");
     CHECK_Q(":DECode:CAN:SAMP?", "60.0");
@@ -462,6 +798,7 @@ int main(void) {
     }
     set(":DECode:CAN:FD:BITRate 2000000");
     set(":DECode:CAN:BITRate AUTO");
+    can_polarity();
 
     // Modbus RTU at 19200 8N1 from a receiver's RO on CH1 (RS-485's input): a read request, its CRC 0x8776
     {
@@ -477,7 +814,7 @@ int main(void) {
     set(":DECode:UART:BAUD 19200");
     set(":DECode:UART:PARity NONE");
     CHECK_STR(dec("MODBUS"), "A11 F03 00 6B 00 03 CK8776");
-    CHECK_Q(":DECode:RESult?", "OK,MODBUS,7,500000,19200,-33,33,0,0,0");
+    CHECK_Q(":DECode:RESult?", "OK,MODBUS,7,500000,19200,-33,33,0,0,0,0");
     CHECK(decode_rx());
     // the decode log's tap: one call a successful capture, with the frame's items and the stamps of the read
     decode_set_tap(on_tap);
@@ -485,10 +822,10 @@ int main(void) {
     CHECK(taps == 1 && last_tap.proto == DECODE_MODBUS && last_tap.n == 7 && last_tap.raw == 8 && last_tap.samples == 8000 &&
           last_tap.baud == 19200 && last_tap.ready_us == 41000 && last_tap.start_us == 1000 && last_tap.running &&
           last_tap.fmt.bits == 8 && last_tap.rate_hz == 500000.0 && (tap_items[6].flags & DEC_F_STOP));
-    acq_running = false;
+    info.running = false;
     CHECK_STR(dec("MODBUS"), "A11 F03 00 6B 00 03 CK8776");
     CHECK(taps == 2 && !last_tap.running);  // a stopped scope decodes the same record again: the tap is told
-    acq_running = true;
+    info.running = true;
     fail_read = true;
     decode_capture();
     fail_read = false;
@@ -509,7 +846,7 @@ int main(void) {
         synth_hold(&y, 1, DEEP_LEN);
     }
     CHECK_STR(dec("ONEWIRE"), "RST CCC 44 RST-");
-    CHECK_Q(":DECode:RESult?", "OK,ONEWIRE,4,500000,0,-33,33,0,0,0");
+    CHECK_Q(":DECode:RESult?", "OK,ONEWIRE,4,500000,0,-33,33,0,0,0,0");
 
     // IR on CH1 at 50 kSa/s: NEC, RC-5 with its toggle bit, RC-6 mode 0
     {
@@ -523,7 +860,7 @@ int main(void) {
     }
     rate = 50000;
     CHECK_STR(dec("IR"), "NEC 00.45 RC5T 05.35 RC6 00.0C");
-    CHECK_Q(":DECode:RESult?", "OK,IR,6,50000,0,-33,33,0,0,0");
+    CHECK_Q(":DECode:RESult?", "OK,IR,6,50000,0,-33,33,0,0,0,0");
 
     // WS2812 on CH1 at 20 MSa/s: a reset, two LEDs
     {
@@ -536,7 +873,7 @@ int main(void) {
     }
     rate = 20000000;
     CHECK_STR(dec("WS2812"), "1:FF8000 2:000010");
-    CHECK_Q(":DECode:RESult?", "OK,WS2812,2,20000000,0,-33,33,0,0,0");
+    CHECK_Q(":DECode:RESult?", "OK,WS2812,2,20000000,0,-33,33,0,0,0,0");
 
 #ifdef BOARD_HDS242S_V12
     // V12: a record over 350 ms (8000 samples at 10 kSa/s: 0.8 s, 50 ms/div) is too slow without a read, as the read
@@ -545,7 +882,7 @@ int main(void) {
     unsigned was = reads;
     CHECK_STR(dec("IR"), "NONE");
     CHECK(reads == was);
-    CHECK_Q(":DECode:RESult?", "SLOW,IR,0,10000,0,0,0,0,0,0");
+    CHECK_Q(":DECode:RESult?", "SLOW,IR,0,10000,0,0,0,0,0,0,0");
     rate = 25000;
     dec("IR");
     CHECK(reads > was);
@@ -567,12 +904,23 @@ int main(void) {
         lab = (struct dec_label){.value = 0x48, .flags = DEC_F_FRAMING};
         decode_label_text(t, sizeof t, &lab, DECODE_UART);
         CHECK(!strcmp(t, "48"));
+        decode_set_radix(DECODE_ASCII);  // UART's bytes as characters; none visible, or another protocol's: hex
+        static const struct { uint32_t v; enum decode_proto p; const char *want; } as[] = {
+            {0x48, DECODE_UART, "H"}, {0x21, DECODE_RS232, "!"}, {0x7E, DECODE_RS485, "~"}, {0x20, DECODE_UART, "SP"},
+            {0x0D, DECODE_UART, "CR"}, {0x7F, DECODE_UART, "7F"}, {0xC8, DECODE_UART, "C8"}, {0x48, DECODE_SPI, "48"},
+            {0x48, DECODE_LIN, "48"}, {0x48, DECODE_MODBUS, "48"}};
+        for (size_t i = 0; i < sizeof as / sizeof as[0]; i++) {
+            lab = (struct dec_label){.value = as[i].v};
+            decode_label_text(t, sizeof t, &lab, as[i].p);
+            CHECK_STR(t, as[i].want);
+        }
+        decode_set_radix(DECODE_HEX);
     }
 
     // No signal, read failure, busy
     memset(rec[0], 3, DEEP_LEN);
     CHECK_STR(dec("UART"), "NONE");
-    CHECK_Q(":DECode:RESult?", "NOSIGNAL,UART,0,500000,0,3,3,0,0,0");
+    CHECK_Q(":DECode:RESult?", "NOSIGNAL,UART,0,500000,0,3,3,0,0,0,0");
     fail_read = true;
     CHECK_STR(dec("UART"), "error");
     CHECK(scpi_error_pop() == -230);
@@ -617,7 +965,7 @@ int main(void) {
     both(1, 1, DEEP_LEN);
     set(":DECode:UART:SOURce CHANnel1");
     CHECK_STR(dec("MDIO"), "R0C.01 7849 W0C.00 1200 R03.02 FFFF-");
-    CHECK_Q(":DECode:RESult?", "OK,MDIO,6,500000,0,-42,42,-42,42,0");
+    CHECK_Q(":DECode:RESult?", "OK,MDIO,6,500000,0,-42,42,-42,42,0,0");
 
     // SPI mode 0 on CLK CH1, data CH2: A5 3C
     synth_init(&ya, rec[0], DEEP_LEN, -40, 40, 0, 0);
@@ -656,6 +1004,27 @@ int main(void) {
     // Frame 630-1149 starts before the window (852): cut, columns 0-14; back to back, the next shares column 14
     CHECK(nl == 4 && l[0].cut_left && l[0].x0 == 0 && l[0].x1 == 14 && l[1].x0 == 14 && l[1].x1 == 40);
 
+    // 20 ns/div under stock's gateware: a frame of 9.5 bits of 5 samples from the trigger's sample on, 5 columns each
+    interp = true;
+    struct synth y;
+    synth_init(&y, rec[0], DEEP_LEN, -30, 30, 1, 0);
+    synth_hold(&y, 1, 3955);
+    synth_uart(&y, 5, 0x55, 8, 0, 1);
+    synth_hold(&y, 1, DEEP_LEN);
+    set(":DECode:UART:BAUD AUTO");  // found: past what a set baud may be
+    CHECK(decode_capture() == 1 && decode_labels(l, 4) == 1);
+    CHECK(abs((int)l[0].x0 - 149) <= 5 && l[0].cut_right && l[0].x1 == 299);  // to column 149 + 237
+    synth_init(&y, rec[0], DEEP_LEN, -30, 30, 1, 0);
+    synth_hold(&y, 1, 3930);  // 25 samples earlier: whole on the screen
+    synth_uart(&y, 5, 0x55, 8, 0, 1);
+    synth_hold(&y, 1, DEEP_LEN);
+    CHECK(decode_capture() == 1 && decode_labels(l, 4) == 1 && !l[0].cut_left && !l[0].cut_right);
+    CHECK(abs((int)l[0].x0 - 24) <= 5 && abs((int)l[0].x1 - l[0].x0 - 238) <= 13);
+    printf("20 ns/div: columns %d-%d\n", l[0].x0, l[0].x1);
+    interp = false;
+
+    long_records();
+
     // Gate closed (the meter screen holds the buffer): no read, decode or list touches it
     decode_scpi_gate(gate_closed);
     unsigned before = reads;
@@ -666,8 +1035,9 @@ int main(void) {
     decode_scpi_gate(NULL);
     CHECK_Q(":DECode:PROTocol?", "UART");  // settings still answer
 
-    // OpenOSC's protocols we have not built (MAVLINK, SBUS, CRSF, DSHOT since OpenOSC b71adb15): -224, the protocol stays
-    static const char *const unbuilt[] = {"MAVLINK", "SBUS", "CRSF", "DSHOT", "DMX512"};
+    // OpenOSC's protocols we have not built (MAVLINK, SBUS, CRSF, DSHOT since OpenOSC b71adb15, CJTAG and I3C since
+    // OpenOSC f05af46a): -224, the protocol stays
+    static const char *const unbuilt[] = {"MAVLINK", "SBUS", "CRSF", "DSHOT", "DMX512", "CJTAG", "I3C"};
     for (unsigned i = 0; i < sizeof unbuilt / sizeof unbuilt[0]; i++) {
         char line[48];
         snprintf(line, sizeof line, ":DECode:PROTocol %s", unbuilt[i]);
@@ -675,9 +1045,11 @@ int main(void) {
         CHECK(scpi_error_pop() == -224);
         CHECK_Q(":DECode:PROTocol?", "UART");
     }
+    q(":DECode:CRSF:BAUD 420000");  // OpenOSC 003eec10's CRSF rate: no CRSF decoder here, so no node
+    CHECK(scpi_error_pop() == -113);
 
     rate = 192000;
-    acq_running = false;
+    info.running = false;
     uart_record(1, 20, "BOOT OK! Test 1234 abcXYZ", 0);
     set("DEC:UART:SOUR CHAN1");
     set("DEC:UART:BAUD AUTO");
@@ -722,14 +1094,14 @@ int main(void) {
     CHECK(au_status()->state == AU_ERROR && !au_active());
     fail_read = false;
     set("DEC:UART:SOUR CHAN1");
-    acq_running = true;
+    info.running = true;
     CHECK(au_start(true));
     for (unsigned i = 0; i < 500; i++) au_poll(i);
     CHECK(au_status()->state == AU_READY && au_status()->records == 3);
     dinfo.reads++;
     CHECK(!au_apply(4, 1) && au_status()->state == AU_ERROR);
 
-    acq_running = false;
+    info.running = false;
     uart_record(2, 20, "BOOT OK! Test 1234 abcXYZ", 2);
     for (unsigned i = 0; i < DEEP_LEN; i++) rec[1][i] = -rec[1][i];
     set("DEC:UART:SOUR CHAN2");

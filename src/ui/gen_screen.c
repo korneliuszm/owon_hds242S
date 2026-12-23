@@ -1,6 +1,9 @@
 #include "gen_screen.h"
 
+#include <string.h>
+
 #include "../genwave.h"
+#include "../hot.h"
 #include "menu_scope.h"
 
 // Preview panel under the status bar, settings rows below it, card keys at the bottom (the editor's need them)
@@ -43,8 +46,8 @@ float ui_gen_wave(uint8_t shape, float p, uint8_t duty, uint8_t symmetry, uint8_
     case UI_GEN_ARB: return 2 * genwave_value(arb, p) - 1;
     case UI_GEN_SQUARE: return p < 0.5f ? 1 : -1;
     case UI_GEN_PULSE: return p < duty / 100.0f ? 1 : -1;
-    case UI_GEN_RAMP: {
-        float r = symmetry / 100.0f;  // rising part of the period
+    case UI_GEN_TRI: case UI_GEN_RAMP: {
+        float r = shape == UI_GEN_TRI ? 0.5f : symmetry / 100.0f;  // rising part of the period
         if (p < r) return -1 + 2 * p / r;
         return 1 - 2 * (p - r) / (1 - r);
     }
@@ -125,7 +128,7 @@ static int code_y(const ui_gen_view_t *v, unsigned code, int32_t full) {  // 0 t
 
 // The host's table, two periods: each column a line over the codes it spans and from the column before, as a scope
 // draws a record, so a table of many points (one bounce a point) shows its envelope
-static void user_wave(const ui_gen_view_t *v, int32_t full, uint8_t c) {
+static __attribute__((noinline)) void user_wave(const ui_gen_view_t *v, int32_t full, uint8_t c) {
     uint32_t n = v->points, span = 2U * n;
     int last = 0;
     for (int i = 0; i < PLOT_W; i++) {
@@ -142,6 +145,18 @@ static void user_wave(const ui_gen_view_t *v, int32_t full, uint8_t c) {
     }
 }
 
+// Two periods of the shape; bands that miss it skip the maths
+static __attribute__((noinline)) void shape_wave(const ui_gen_view_t *v, int32_t full, uint8_t c) {
+    int py = 0;
+    for (int i = 0; i < PLOT_W && gfx_rows_visible(PREV_Y, PREV_H); i++) {
+        float p = (float)(2 * i % PLOT_W) / PLOT_W;
+        float w = ui_gen_wave(v->shape, p, v->duty, v->symmetry, v->arb);
+        int y = mv_y(v->offset_mv + (int32_t)(w * v->amp_mv / 2), full);
+        if (i) gfx_line(PLOT_X + i - 1, py, PLOT_X + i, y, c);
+        py = y;
+    }
+}
+
 static void preview(const ui_gen_view_t *v) {
     ui_panel(PREV_X, PREV_Y, PREV_W, PREV_H);
     int32_t full = plot_mv(v);  // scaled to the signal, so 1 Vpp is not a flat line
@@ -155,15 +170,10 @@ static void preview(const ui_gen_view_t *v) {
         gfx_text(PLOT_X - 4 - w, y - font_small.height / 2, label, &font_small, UI_MUTED);
     }
     uint8_t c = v->on ? UI_ACCENT : UI_MUTED;
-    int py = 0;
     if (v->shape == UI_GEN_ARB && v->codes && v->points) {
         user_wave(v, full, c);
-    } else for (int i = 0; i < PLOT_W && gfx_rows_visible(PREV_Y, PREV_H); i++) {  // two periods; bands that miss it skip the maths
-        float p = (float)(2 * i % PLOT_W) / PLOT_W;
-        float w = ui_gen_wave(v->shape, p, v->duty, v->symmetry, v->arb);
-        int y = mv_y(v->offset_mv + (int32_t)(w * v->amp_mv / 2), full);
-        if (i) gfx_line(PLOT_X + i - 1, py, PLOT_X + i, y, c);
-        py = y;
+    } else {
+        shape_wave(v, full, c);
     }
 
     // Levels at the load, right-aligned: "High 500mV  Low -500mV"
@@ -189,6 +199,13 @@ static void preview(const ui_gen_view_t *v) {
     }
     if (!v->on) {
         gfx_text(PLOT_X + 4, PREV_Y + 3, "Output off", &font_small, UI_MUTED);
+    }
+    if (v->lent_mv) {  // the rows are the generator's, for later; Output is the pulse's
+        char t[24] = "Trigger out 0-";
+        ui_fmt_fixed(t + strlen(t), v->lent_mv / 100, 1);
+        strcat(t, "V");
+        ui_tag(PREV_X + (PREV_W - gfx_text_width(t, &font_small)) / 2 - 3, PREV_Y + PREV_H / 2 - 6, 11, t, &font_small, UI_ACCENT,
+               UI_BLACK);
     }
     if (v->load50) {  // Gen Out is a 50 ohm source: with nothing connected the jack carries twice the figures
         ui_fmt_si_short(a, (float)v->amp_mv / 500.0f, "Vpp");
@@ -281,7 +298,8 @@ static void row(const ui_gen_view_t *v, uint8_t id, int y, bool sel) {
     }
 }
 
-void ui_gen_draw(const ui_gen_view_t *v) {
+// Past the fast flash with what the compiler puts into it, but for the two wave loops (noinline: a pass a column)
+SLOW void ui_gen_draw(const ui_gen_view_t *v) {
     gfx_clip_reset();
     gfx_clear(UI_BG);  // never 0: the FPGA layer stays hidden on this screen
     status_bar(v);

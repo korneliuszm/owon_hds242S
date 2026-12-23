@@ -10,6 +10,6 @@
 
 void fpga_write(uint8_t index, uint16_t value);
 uint16_t fpga_read(uint8_t index);
-volatile uint16_t *fpga_reg(uint8_t index);  // only gen.c needs it (the table port); test_selfcal_hw defines it
+volatile uint16_t *fpga_reg(uint8_t index);  // only lcd.c uses it (the frame port)
 
 #endif

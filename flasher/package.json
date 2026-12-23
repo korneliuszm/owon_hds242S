@@ -1,7 +1,7 @@
 {
   "name": "freehds-flasher",
   "version": "0.0.0",
-  "description": "FreeHDS for the Owon HDS25S from the browser: update over USB through its loader, first install, backup and restore with a CMSIS-DAP probe (WebUSB).",
+  "description": "FreeHDS for Owon's HDS25, HDS242 and HDS272 (with or without the generator, S) from the browser: update over USB through its loader, first install, backup and restore with a CMSIS-DAP probe (WebUSB).",
   "private": true,
   "license": "GPL-3.0-only AND MIT",
   "engines": {
@@ -17,7 +17,8 @@
     "check:fwupdate": "node --import ./scripts/ts-resolve.mjs scripts/check-fwupdate.mts",
     "check:swd": "node --import ./scripts/ts-resolve.mjs scripts/check-swd.mts",
     "hw:fwupdate": "node --import ./scripts/ts-resolve.mjs scripts/hw-fwupdate.mts",
-    "hw:swd": "node --import ./scripts/ts-resolve.mjs scripts/hw-swd.mts"
+    "hw:swd": "node --import ./scripts/ts-resolve.mjs scripts/hw-swd.mts",
+    "release:files": "node --import ./scripts/ts-resolve.mjs scripts/release-files.mts"
   },
   "dependencies": {
     "lucide-react": "^1.78.0",

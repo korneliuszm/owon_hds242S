@@ -63,6 +63,7 @@ typedef enum {
 #define RCU_APB2_PE (1U << 6)
 #define RCU_APB2_USART0 (1U << 14)
 #define RCU_APB2_SPI0 (1U << 12)  // same bit in APB2EN and APB2RST
+#define RCU_APB1_SPI1 (1U << 14)
 #define RCU_APB1_USART1 (1U << 17)  // same bit in APB1EN and APB1RST
 #define RCU_APB1_USBD (1U << 23)
 #define RCU_AHBEN_EXMC (1U << 8)
@@ -122,6 +123,7 @@ typedef enum {
 #define GPIO_PIN_8 GPIO_PIN(8)
 #define GPIO_PIN_9 GPIO_PIN(9)
 #define GPIO_PIN_10 GPIO_PIN(10)
+#define GPIO_PIN_12 GPIO_PIN(12)
 #define GPIO_PIN_13 GPIO_PIN(13)
 #define GPIO_PIN_14 GPIO_PIN(14)
 #define GPIO_PIN_15 GPIO_PIN(15)
@@ -152,6 +154,7 @@ typedef enum {
 
 // SPI0 (19.5): the data flash's bus, PA4 CS, PA5 SCK, PA6 MISO, PA7 MOSI. Same layout as tools/re/spi_xfer.S uses.
 #define SPI0 0x40013000U
+#define SPI1 0x40003800U  // the FPGA's configuration flash, PB12-15
 #define SPI_CTL0(s) REG32((s) + 0x00U)
 #define SPI_STAT(s) REG32((s) + 0x08U)
 #define SPI_DATA(s) REG32((s) + 0x0CU)

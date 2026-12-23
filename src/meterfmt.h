@@ -15,6 +15,11 @@ enum meter_func {
     METER_FUNC_COUNT,                              // also "not known"
 };
 
+// In the meter log only: a current clamp's amperes (meterclamp.h). The top codes a row's five bits hold; versions up to
+// 0.21.1 write their unit and function as "?"
+#define METER_LOG_CLAMP_DC 30U
+#define METER_LOG_CLAMP_AC 31U
+
 enum meter_base { BASE_V, BASE_A, BASE_OHM, BASE_F, BASE_HZ };
 
 struct meter_decoded {

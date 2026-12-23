@@ -13,12 +13,14 @@
 #define ERR_CONFLICT -221
 #define ERR_RANGE -222
 #define ERR_HARDWARE -241
+#define ERR_STATE -221
 
 // OpenOSC's shape words where we have the shape; PULSe is ours (its duty: SOURce:PULSe:DCYCle). ARBitrary plays the
 // host's table (SOURce:ARBitrary:DATA) once one is loaded, or the library shape SOURce:ARBitrary:WAVE picks
 static const char *const shape_names[] = {"SINusoid", "SQUare", "RAMP", "PULSe", "TRIangle", "HALF", "POSitive", "ARBitrary", NULL};
 enum { SHAPE_ARB_WORD = 7 };
-static const char *const shape_replies[] = {"SIN", "SQU", "RAMP", "PULS", "ARB"};
+_Static_assert(GEN_TRI == 4, "the words up to TRIangle are gen.h's shapes");
+static const char *const shape_replies[] = {"SIN", "SQU", "RAMP", "PULS", "TRI", "ARB"};
 _Static_assert(sizeof shape_replies / sizeof shape_replies[0] == GEN_ARB + 1, "a reply per shape");
 
 // The library's words: genwave_names in capitals (genwave.h's order), then USER, the host's table
@@ -35,7 +37,7 @@ static int s_shape(const scpi_req_t *req) {
     int c = scpi_param_choice(req->params, shape_names);
     if (c < 0) return SCPI_ERR_ILLEGAL_VALUE;
     if (c == SHAPE_ARB_WORD) c = GEN_ARB;
-    else if (c > GEN_PULSE) return ERR_HARDWARE;  // OpenOSC's shapes we have not built
+    else if (c > GEN_TRI) return ERR_HARDWARE;  // OpenOSC's shapes we have not built
     return gen_select_shape((enum gen_shape)c) ? SCPI_OK : ERR_RANGE;
 }
 
@@ -174,6 +176,7 @@ static int s_uart(const scpi_req_t *req) {
     long baud;
     if (!scpi_param_next(&p, tok, sizeof tok) || !scpi_param_long(tok, &baud)) return SCPI_ERR_DATA_TYPE;
     if (!scpi_param_next(&p, tok, sizeof tok)) return SCPI_ERR_MISSING_PARAM;
+    if (gen_lent()) return ERR_STATE;  // Gen Out plays the trigger's pulse
     return gen_uart(tok, baud) ? SCPI_OK : ERR_RANGE;
 }
 
@@ -225,7 +228,8 @@ static int q_startup(const scpi_req_t *req, scpi_out_t *out) {
 }
 
 // The ZT703S DAC's level profile, codes, path and square drive: not this model's, so -241 and, asked, NAN, as OpenOSC
-// answers on its other model (src/scpi/generator.cpp); zoyi_gui probes them at connect
+// answers on its other model (src/scpi/generator.cpp); zoyi_gui probes them at connect. SOUR:FUNC:MODE (the ZT703S's
+// sweep and burst program: OpenOSC 3092742f) is the same: -241 on a board without them, the set form too
 static int s_zt703s(const scpi_req_t *req) {
     (void)req;
     return ERR_HARDWARE;
@@ -240,6 +244,7 @@ static int q_zt703s(const scpi_req_t *req, scpi_out_t *out) {
 
 static const scpi_cmd_t cmds[] = {
     {":SOURce:FUNCtion", s_shape, q_shape, NULL},
+    {":SOURce:FUNCtion:MODE", s_zt703s, q_zt703s, NULL},
     {":SOURce:ARBitrary:WAVE", s_wave, q_wave, NULL},
     {":SOURce:ARBitrary:DATA", s_data, q_data, NULL},
     {":SOURce:ARBitrary:SRATe", s_srate, q_srate, NULL},

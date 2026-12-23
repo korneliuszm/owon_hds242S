@@ -4,9 +4,11 @@ import base64
 import random
 import re
 import sys
+import tempfile
 import unittest
 import zlib
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 import oscupdate  # noqa: E402
@@ -234,7 +236,7 @@ class SendWindowed(unittest.TestCase):
             return link.ask(lines)
 
         stats = oscupdate.send_windowed(ask, img, 4096, self.LINE)
-        self.assertEqual(calls[1], [oscupdate.PING])
+        self.assertEqual(calls[1], [":LOAD:PUT?"])
         self.assertEqual((stats["timeouts"], stats["windows"], stats["resent"]), (1, 1, 0))
 
 
@@ -372,6 +374,31 @@ class RunCheck(unittest.TestCase):
         self.assertIn("did not start", str(e.exception))
         self.assertIn("loader V10", str(e.exception))
 
+    def test_usb_errors_while_it_comes_back(self):
+        """pyusb's own errors from a device caught leaving or arriving are no end, a lasting one is raised."""
+        clock, sleep = self.clock()
+        tries = iter([OSError(5, "Input/Output Error"), oscupdate.hds25s.HDS25SError("not found"), "scope"])
+
+        def opened():
+            r = next(tries)
+            if isinstance(r, Exception):
+                raise r
+            return r
+        fake = mock.Mock(time=clock, sleep=sleep)
+        with mock.patch.object(oscupdate.hds25s, "HDS25S", opened), mock.patch.object(oscupdate, "time", fake):
+            self.assertEqual(oscupdate.connect(), "scope")
+        with mock.patch.object(oscupdate.hds25s, "HDS25S", mock.Mock(side_effect=OSError(13, "Access denied"))), \
+                mock.patch.object(oscupdate, "time", fake), self.assertRaisesRegex(OSError, "Access denied"):
+            oscupdate.connect()
+        replies = iter([OSError(19, "No such device"), self.MAIN])
+
+        def get():
+            r = next(replies)
+            if isinstance(r, Exception):
+                raise r
+            return r
+        self.assertEqual(oscupdate.wait_running(get, 15.0, sleep, clock), self.MAIN)
+
     def test_no_answer_fails(self):
         def get():
             raise TimeoutError("none")
@@ -379,6 +406,53 @@ class RunCheck(unittest.TestCase):
         with self.assertRaises(SystemExit) as e:
             oscupdate.wait_running(get, 3.0, sleep, clock)
         self.assertIn("no answer", str(e.exception))
+
+
+class Pair(unittest.TestCase):
+    """Firmware and FPGA image in one command: the firmware first, nothing at all when they don't belong together."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        d = Path(self.dir.name)
+        self.app, self.old, self.fpga, self.bad = d / "app.bin", d / "old.bin", d / "fpga.bin", d / "fpga2.bin"
+        self.app.write_bytes(bytes(100) + b"FPGA-MAP:1\0" + bytes(9))
+        self.old.write_bytes(bytes(100))
+        for path, version in ((self.fpga, 1), (self.bad, 2)):
+            img = bytes(range(256))
+            w = [int.from_bytes(b"OSGW", "little"), 1, len(img), zlib.crc32(img), 7, version]
+            head = b"".join(v.to_bytes(4, "little") for v in w).ljust(60, b"\0")
+            path.write_bytes(head + zlib.crc32(head).to_bytes(4, "little") + img)
+
+    def test_order(self):
+        for given in ([self.app, self.fpga], [self.fpga, self.app]):
+            self.assertEqual(oscupdate.sort_files(given), [self.app, self.fpga])
+            sent = []
+            with mock.patch.object(oscupdate, "update", lambda p, *a: sent.append(p)), \
+                    mock.patch.object(sys, "argv", ["oscupdate.py", *map(str, given)]):
+                self.assertEqual(oscupdate.main(), 0)
+            self.assertEqual(sent, [self.app, self.fpga])
+        for one in (self.app, self.fpga, self.old):
+            self.assertEqual(oscupdate.sort_files([one]), [one])
+
+    def test_stock_goes_alone(self):
+        for more in (["--status"], [str(self.app)]):
+            with mock.patch.object(sys, "argv", ["oscupdate.py", "--fpga-stock", *more]), mock.patch.object(sys, "stderr"), \
+                    mock.patch.object(oscupdate, "connect", side_effect=AssertionError), self.assertRaises(SystemExit):
+                oscupdate.main()
+
+    def test_refused(self):
+        for given, why in (([self.app, self.bad], "map 2"), ([self.old, self.fpga], "takes no FPGA image"),
+                           ([self.app, self.app], "one of each"), ([self.fpga, self.fpga], "one of each"),
+                           ([self.app, self.fpga, self.fpga], "one of each")):
+            with self.assertRaisesRegex(SystemExit, why):
+                oscupdate.sort_files(given)
+
+    def test_firmware_says_its_map(self):  # the text main.c's build carries, from the header itself
+        head = (Path(oscupdate.__file__).resolve().parent.parent / "src/gwinstall.h").read_text()
+        version = re.search(r"#define GWI_MAP_VERSION (\d+)\b", head)[1]
+        self.assertIn('"FPGA-MAP:" GWI_STR(GWI_MAP_VERSION)', head)
+        self.assertEqual(oscupdate.firmware_map(f"FPGA-MAP:{version}\0".encode()), int(version))
 
 
 if __name__ == "__main__":

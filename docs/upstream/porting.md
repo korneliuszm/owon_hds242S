@@ -33,7 +33,7 @@ A report that proposes a decided item again was written without reading this fil
 
 - A new setting or menu row, or a change to what a screen shows or where.
 - New notices, pop-ups or sounds.
-- Anything of effort L (a week or more), or a new view (FFT, split decode, X-Y).
+- Anything of effort L (a week or more), or a new view (split decode, X-Y).
 - Anything near the safety rules (meter current, relays, the generator's output at boot), even when upstream did it.
 
 Say in the item how it sits beside what FreeHDS already does, and which line of Decided it touches, if any.
@@ -58,7 +58,6 @@ only in the parts that leave the decision standing.
 | 2026-12-05 | Scope cards show for 4 s after an F-key or arrow; otherwise one quiet line under the grid, so the grid stays whole | Owner: the bottom half division was lost |
 | 2026-12-05 | F1 card shows the timebase only (V/div is in the top bar), without stock's `.0`; F3 in the menu's sweep words; F4 `Menu` | Owner: no value shown twice, no jargon (`Y-T`) |
 | 2026-12-05 | **Toasts only for what the screen doesn't show** (a limit, a refusal, a result, a hint); none for a value that visibly changes. OpenOSC's adjustment pop-ups (#395, #418) are not adopted | Owner: a toast repeating a value on screen is noise |
-| 2026-12-05 | An on-scope FFT is to be tried (`docs/todo.md`); until it exists FFT items (THD, `WAV:SPEC?`) are deferred, then taken with it | Fyfar's panel has one; the scope's for use away from a computer |
 | 2026-12-06 | Meter voltage warning defaults are OpenOSC's: 60 V DC, 30 V AC (48 V DC dropped); the panel follows the scope's own settings | Owner: one threshold for scope and panel, as upstream |
 | 2026-12-06 | The bridge need not be strictly transparent: it may add what only it knows to a host's line (the BLE level for `SYST:WIRE:RSSI?`), but never answers a command itself | Owner: we own the firmware at both ends |
 | 2026-12-07 | OpenOSC's diode tones are taken as Settings > Meter > Diode beep (On/Off, off by default; `SYST:DMM:CONT DIODEBEEP`) on the scope's own one-pitch beeper | Owner: PR #4's call |
@@ -70,6 +69,18 @@ only in the parts that leave the decision standing.
 | 2026-12-14 | OpenOSC's menu reorganisation (0.23.2x: Keys & tips, key guide, F-keys while browsing menus) and `meter.f2_priority` are not taken | Owner, the 2026-12-14 review: our own menus and meter keys stay |
 | 2026-12-14 | The meter trend's spans stay 10 s, 1 min, 10 min, 1 h; OpenOSC's 3-24 h are not taken | Owner, the 2026-12-14 review |
 | 2026-12-14 | Taken: `SOUR:FUNC TRI` as a shape of its own, in the Shape menu too, apart from the ramp's symmetry; `DEC:UART:FORM HEX\|ASC` for the screen only, `DEC:DATA?` stays hex. The fork takes panel 0.48.0 and deploys it with the FreeHDS release that has them | Owner, the 2026-12-14 review: the panel's curve tracer sends `TRI`, which 0.19.0 refuses |
+| 2026-12-17 | No FFT on the scope, neither by the MCU nor in our own gateware; its items (THD, `WAV:SPEC?`, waterfall) are dropped. Replaces "to be tried" of 2026-12-05 | Owner: the panel does it, with more points than the MCU's RAM holds |
+| 2026-12-16 | Taken: `WAV:POIN:MODE MEAN` (preamble type 2). Where a bucket is shorter than the mode's bytes, the next mode down is sent and the preamble says which, since our record buffer is rewritten in place | Owner, the 2026-12-16 review: little flash |
+| 2026-12-16 | `WAV:TONE?` (the audio tone detector) is not taken | Owner, the 2026-12-16 review |
+| 2026-12-16 | No SMBus or SWD decoder on the scope | Owner, the 2026-12-16 review |
+| 2026-12-16 | Taken: the DMM 4-20 mA loop, as F4's third step in mA (DC, AC, Loop) with its rows in Settings > Meter > 4-20mA loop; `CONF:LOOP`, `FUNC?` `"LOOP"`, the `SYST:DMM:CONT LOOP*` rows. The loop isn't kept over power-off: no current unasked | Owner, the 2026-12-16 review |
+| 2026-12-20 | `OPENOSC_LEVEL` stays 0.23.7 until the fork hides, feature by feature, what FreeHDS can't answer (panel 0.50-0.52: calibration gain runs, HD mean, loop, buzzer) | Owner, PR #4: a raise would show the panel features that end in errors |
+| 2026-12-20 | The fork moves onto panel 0.52.1 (capability record) soon, keeping FreeHDS an HDS25S board | Owner, PR #5: work in the fork repo, not here |
+| 2026-12-20 | Backlight 600 and 1800 s wait until a downgrade to 0.19.0 no longer matters | Owner, PR #5: an older build resets all settings on a choice it doesn't know |
+| 2026-12-21 | Settings downgrades matter back to 0.20.0 only, so the row above can go ahead | Owner. 0.20.0 to 0.21.1 refuse a `dim` past 3 as well: keep the core's at 3 (5 min) and the real choice in a block past byte 256 |
+| 2026-12-22 | Done: the fork is on panel 0.55.1, FreeHDS an adapter on its capability record (`src/caps/freehds.ts`), so `OPENOSC_LEVEL` no longer decides what the panel shows; the level stays 0.23.7 | Owner: bring the fork up to date ([panel.md](../panel.md)) |
+| 2026-12-22 | OpenOSC's Recorder is not taken (a view that plots one scope or meter measurement and saves it, 0.24); `SYST:KEY HOLD+MODE` stays `-224` | Owner, PR #6: the meter's trend and log cover most of it, and the panel never sends the key. A scope measurement over hours, if ever wanted, goes into the existing log |
+| 2026-12-22 | Waveform clone (a captured signal into the arbitrary generator) is not taken on the scope | Owner, PR #6: the panel's Arbitrary page makes a table from the trace on the screen |
 
 ## The OpenOSC Panel (Fyfar/openosc-panel)
 

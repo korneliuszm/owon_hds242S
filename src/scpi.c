@@ -6,6 +6,9 @@
 static struct {
     const scpi_cmd_t *cmd;
     size_t n;
+#ifdef FLASH_FOR_APP
+    const char *prefix;  // scpi_register_prefixed; NULL: the commands as they are
+#endif
 } tables[SCPI_MAX_TABLES];
 static size_t ntables;
 static const char *idn_serial = "0", *idn_version = "0";
@@ -388,6 +391,17 @@ static bool match(const char *pat, const char *h, size_t hlen, scpi_req_t *req) 
     }
 }
 
+#ifdef FLASH_FOR_APP
+// The header after PREFIX (a ':' before it is fine), *n its new length; NULL without it or with nothing behind it
+static const char *after_prefix(const char *prefix, const char *h, size_t *n) {
+    size_t skip = strlen(prefix);
+    if (*h == ':') h++, --*n;
+    if (*n <= skip || !caseeq(h, prefix, skip) || h[skip] == ':') return NULL;
+    *n -= skip;
+    return h + skip;
+}
+#endif
+
 static void reply_error(scpi_out_t *out, size_t mark) {
     out->len = mark;
     out->overflow = false;
@@ -414,8 +428,13 @@ static void run(char *cmd, scpi_out_t *out, bool *replied) {
     scpi_req_t req = {.suffix = {1, 1, 1, 1}, .params = params};
     const scpi_cmd_t *hit = NULL;
     for (size_t t = 0; t < ntables && hlen > 0 && !hit; t++) {
+        const char *h = cmd;
+        size_t hn = hlen;
+#ifdef FLASH_FOR_APP
+        if (tables[t].prefix && !(h = after_prefix(tables[t].prefix, cmd, &hn))) continue;
+#endif
         for (size_t i = 0; i < tables[t].n && !hit; i++) {
-            if (match(tables[t].cmd[i].pattern, cmd, hlen, &req)) hit = &tables[t].cmd[i];
+            if (match(tables[t].cmd[i].pattern, h, hn, &req)) hit = &tables[t].cmd[i];
         }
     }
     if (!query) {
@@ -511,10 +530,21 @@ bool scpi_register_table(const scpi_cmd_t *table, size_t n) {
     for (size_t i = 0; i < n; i++) {
         if (!table[i].pattern || !table[i].pattern[0]) return false;
     }
+#ifdef FLASH_FOR_APP
+    tables[ntables].prefix = NULL;
+#endif
     tables[ntables].cmd = table;
     tables[ntables++].n = n;
     return true;
 }
+
+#ifdef FLASH_FOR_APP
+bool scpi_register_prefixed(const char *prefix, const scpi_cmd_t *table, size_t n) {
+    if (!scpi_register_table(table, n)) return false;
+    tables[ntables - 1].prefix = prefix;
+    return true;
+}
+#endif
 
 // "FreeHDS,<model>,<serial>,<version>", cut to fit CAP (NUL included); the length without the NUL. Our own identity,
 // never OpenOSC's (owner, 2026-12-11): SYST:CAP? OPENOSC= tells a panel the command level.

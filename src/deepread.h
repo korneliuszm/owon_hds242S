@@ -15,6 +15,7 @@ struct deep_info {
     uint32_t reads, timeouts;  // records read, given up
     uint32_t mode_wait_ms, ready_wait_ms;  // last waits for 0x4E and 0x3B
     bool stopped_for_pair;     // the last pair read stopped a running acquisition and restarted it
+    void (*waiting)(void), (*ready)(void);  // set by deep_read_at for the backend: while it waits, and at the ready record
     uint32_t start_us, ready_us, done_us;  // deep_set_clock's reading when deep_read began, when 4E was seen, when the reads ended
 };
 
@@ -28,9 +29,25 @@ const struct deep_info *deep_stats(void);
 // up to 400 ms; not rolling). The decode log asks for it; the 0.5 s decode cycle never needed it.
 void deep_set_fresh(bool on);
 
+
 // n (<= DEEP_LEN) values of CH1 or CH2, signed counts (25 per division, as the screen readout).
-// Returns n, or -1 if a ready flag didn't come; the acquisition setup is restored either way.
+// Returns n, or -1 if a ready flag didn't come; the acquisition setup is restored either way. Also -1, nothing
+// touched, while running and no pause is allowed (ours: a capture over the shown record, or a Stop waiting for it).
 int deep_read(int ch, int8_t *dst, unsigned n);
+// The same from value first: a record longer than DEEP_LEN (our gateware's, to 65536) is read in pieces
+int deep_read_at(int ch, int8_t *dst, uint32_t first, unsigned n);
+// wav_measure over values first to end of a record of any length, read through deep_buffer(): a longer one in pieces,
+// twice, so the caller holds it (stopped, or the lease). False if a read failed.
+struct wav_meas;
+bool deep_measure(int ch, uint32_t first, uint32_t end, float rate, float vdiv, int pos, struct wav_meas *m);
+// A save's values: at most n, every stride-th from first, so that they cover the screen of a longer record, about its
+// centre. A peak record keeps its (max, min) pairs: each is of 2 x stride values.
+struct deep_cut {
+    uint32_t first, stride, n;
+    bool peak;
+};
+void deep_cut_shown(struct deep_cut *c, unsigned n);
+int deep_read_cut(int ch, int8_t *dst, const struct deep_cut *c);  // dst has DEEP_BUF_LEN bytes; c->n, or -1
 
 // Before reading both channels of one record: pauses a running acquisition (true if it did; false when stopped or
 // already paused), so both reads see the same record. deep_resume(true) restarts it.

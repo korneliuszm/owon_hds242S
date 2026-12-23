@@ -4,11 +4,103 @@ Lessons from building and testing the firmware, each with its scope and reason; 
 keep that file short. Read the entries whose scope covers the code you change; record new ones here and delete those whose
 reason no longer holds.
 
+- **One TD build's slack is one sample, not the design's** (scope: gateware timing, `tools/gw_build.py`, TD 2026.2
+  SP1; 2026-12-18): place seeds 0-2 of one design spread up to 0.4 ns, and the build ID alone (a constant in the
+  design, `--commit`) moved it as much: 1ae19d28 gave +0.19, +0.14 and +0.12 ns with ID 0000000, +0.34, +0.11 and
+  -0.04 with its own. The worst path changed module nearly every build (the frame store's address, the trace columns'
+  multipliers, the capture, the measurements, the trigger). `build.tcl`'s high place and route effort was not reliably
+  better than TD's default over the same seeds (medians +0.135 high against +0.194 default for 1ae19d28, +0.169 against
+  +0.115 with the retimed trigger). The same input and seed give the same result. So judge a timing change by its own
+  paths over seeds 0-2 (`set_param place seed N` before `place`; `report_timing_summary -ep_num 300` goes past
+  `route.timing`'s ten endpoints), not by one summary, and leave about 0.15 ns. Reason: the trigger's paths read -0.32
+  to +0.57 ns over builds of the same RTL, so a fix judged on one build may only have moved placement. Measured again
+  on 2026-12-19 over nine builds at seed 0 (three designs, three build IDs): high effort missed 125 MHz three times
+  (-1.44 ns at worst), the default never (+0.11), so `build.tcl` uses TD's defaults again. TD's default seed is 0 (`set_param place seed 0` gave the same
+  build), and `gw_build.py` now tries seeds 1-3 when seed 0 misses (`docs/development.md` "Place seeds").
+- **TD runs out of slices before LUTs** (scope: gateware area, TD 2026.2 SP1; 2026-12-20): `place` stopped at 10,001 slices of
+  9,800 with 67 % of the LUTs used; registers of different enables and resets share no slice (275 control sets). Same netlist,
+  other settings: `gate opt_area high` 8,696, `gate pack_effort high` 9,863, `place pack_mode area` no change, a higher
+  `rtl min_control_set` worse. So read the `mslices` line of `td.log` (4,900 at most) besides the LUTs.
+- **Free slices by finding registers that bring no LUT** (scope: gateware area; 2026-12-20): one fed by another register or a
+  memory takes half a slice by itself. Published copies and tables read by index belong in LUT memory (an array read without a
+  clock, one write a clock; TD infers it), which also drops their multiplexers: 4,398 to 3,863 of each kind. Measure each step:
+  TD's packer moves by 50 slices for no reason (a shared adder cost 86), and routing adds up to 30.
+- **TD never infers the ERAM32K's output register** (scope: any memory in `rtl/` read through a register, TD 2026.2 SP1; 2026-12-20):
+  its log says the cell "cannot support initial value", and the record's 16 x 32 registers landed in slices. Instantiate
+  `EG_PHY_BRAM32K` with `REGMODE_B("OUTREG")` (`rtl/vendor/record_block.v`): 126 slices of each kind less.
+- **TD makes a block RAM of a constant table read straight into a register** (scope: any lookup written as a `case` in `rtl/`, TD
+  2026.2 SP1; 2026-12-21): `trace_sinc.v`'s two of 256 x 10 took two ERAM9K when registered bare. With all 64 in use, TD then built a bank of
+  the frame store from LUT memory without a word: 4,703 slices instead of 4,140 and -2.0 ns, in the frame store, not where the change
+  was. `gw_build.py` failed that build on other grounds (undriven pins of the ROM's unused port). A choice between the lookup and the register keeps it in
+  LUTs. Reason: the ERAM9K count reads 64 of 64 either way, so look at the slices and at whose path is the worst.
+- **What feeds a hard multiplier is packed into the DSP, with the logic before it** (scope: gateware timing, any
+  product in `rtl/`; 2026-12-19): TD takes the register in front of a multiplier as the DSP's input register, so the
+  logic that computes it must reach the DSP column; `trace_cols.v`'s three-way span choice there read -1.44 ns, 77 %
+  of it routing. Feed a multiplier from a register with only a register before it (`q_*`) and win the clock back
+  elsewhere. A three-way compare-and-select into plain registers scattered too (-2.5 ns) until half of it moved a stage
+  earlier. Reason: those paths were the image's worst in most builds of 2026-12-18 and 12-19.
+- **At 58 % of the LUTs, 300 more can break timing everywhere** (scope: gateware timing; 2026-12-18): comparing the
+  trigger's time counts against 1 and `inc` apart from the 32-bit compare (`ti <= {30'd0, inc}`, twelve of them) made
+  each a carry chain: 400 adder bits in Yosys, 320 LUTs in TD, and seeds 0-2 fell from +0.17/+0.13/+0.20 ns to
+  -1.35/-0.40/-2.06 in modules it didn't touch (reverted). Reason: compare a retime's LUT count (`gw_build.py` prints
+  Yosys's adder bits and TD's LUTs) with the last build's before trusting its local gain.
+- **A seeded test draws one random number a statement, and names the failing case from a parent process** (scope: host tests
+  with random input, `test_decode_fuzz.c`; 2026-12-21): Clang and GCC evaluate arguments, operands and initialisers in
+  different orders, so `f(rnd(), rnd())` made other records with each and a failure of one passed with the other. And
+  GCC's UBSan ends the process without calling `__sanitizer_set_death_callback`, which then prints nothing.
+- **A host test that links C++ needs the C compiler's own C++ compiler** (scope: `tests/gw_model.cmake`, any future C++
+  in `tests/`; 2026-12-18): the link runs through the C++ driver with `-fsanitize`, so a `gcc-16` test linked by
+  `g++` 15 would mix two sanitizer runtimes, and a C++ compiler that can't link fails `enable_language(CXX)` and with
+  it the whole configure. On the Linux build machine `clang++` finds no `libstdc++` (it picks GCC 16's install, which
+  has none) and there is no `g++-16`, so only `cc` (GCC 15) runs `gw_harness` there; clang and GCC-16 report it
+  Skipped. `gw_model.cmake` probes the pair in a throwaway project first.
+
+- **On the gateware model the ADC's codes pass the trims before the trigger** (scope: `tests/test_gw_*.c` that compute a
+  level or a decay; 2026-12-20): with no calibration record 108 counts in are 100 at the trigger and in the record, and a
+  step of 100 looked like a filter corner 9 % off. Take the height from the record.
+- **On the gateware model, a running scope moves on only in `scope_poll`** (scope: `tests/test_gw_*.c`; 2026-12-18):
+  for a capture longer than 33 ms, or with an image before FEATURES bit 2, `scope_hw_fh.c` holds the trace columns
+  (TRACE_CTRL bit 3) until a poll takes its record, so a wait for TRACE_CTRL bit 6 that polls once and then only reads
+  hangs in Auto (it works after a Single, which stops). Running, wait by calling `scope_poll` until the model's time has
+  passed, as `test_gw_refs` does. Shorter captures go on by themselves since 2026-12-19, and ACQ_STATUS bit 3 then shows
+  for a few clocks only: wait for a record on ACQ_RECORDS (`19`).
+- **A model test that drives an output must take the board's way to the connector into account** (scope: `board_out.v`,
+  `tb_trgout.v`, `test_gw_trgout.c`, `gw_bench.py trgout`; 2026-12-20): the compensation terminal is E4 inverted and rises
+  some 1.35 us late, slowly; the benches checked E4 as the terminal and passed while the scope showed every pulse upside
+  down. A bench judges what the connector shows (`term = !comp`), and the bench script's fake has the measured stage.
+- **Parts of one model test share the firmware's static state** (scope: `tests/test_gw_*.c` run whole; 2026-12-20): a
+  fresh `gw_open` resets the gateware, not `trigout.c` or `gen.c`, so a part after `terminal` found Signal still Gen cycle.
+  ctest runs each part alone, so it shows only when run whole: set what the part needs, as the bench sends it.
+- **In Normal a record and its measurements stay until the next trigger** (scope: bench scripts that read `MEAS?`;
+  2026-12-20): session 4's terminal read 99,970 Hz at 1, 5 and 10 MHz, the 100 kHz step's record, because it no longer
+  toggled. Read an output's frequency in Auto, where a dead signal reads as one.
+
+- **Under Verilator, `$urandom(seed)` returns the same number on every call** (scope: gateware benches, 2026-12-18):
+  it reseeds without advancing `seed`, so tb_frame's ready never stalled and tb_vertical played one setting 56 times,
+  and both passed. Draw with `$unsigned($random(seed))`, which advances under both simulators, and make a bench
+  fail when its random stimulus didn't vary (stalls seen, a setting reached). Not from inside a function, though:
+  Verilator 5.055 kept no advance of the module's `seed` made there, so a task drawing settings through one returned
+  the same settings at every call (a trigger bench, later that day); call it in the process, or use plain `$random`.
+- **Two bench processes that wake in the same time step race, and Icarus and Verilator order them differently** (scope:
+  `gateware/sim/tb/`, `run.py --sim verilator`; 2026-12-18): `tb_acq`'s sample player and its main block both acted 1 ns
+  after the clock edge, and Verilator started every signal a clock early (803 of 1500 captures wrong). Give a process
+  that feeds another its own moment (the player now runs at 0.5 ns). A bench's `$urandom` stream differs between the
+  two as well, so a step it skips by chance under one may be hit under the other (a stop due during a detour).
+- **A new input port left unconnected in another bench passes under Verilator, not Icarus** (scope: `gateware/sim/tb/`,
+  any module a bench instantiates by itself; 2026-12-18, again 2026-12-21: eleven benches had failed to build there since averaging's ports): `run.py --sim verilator` builds benches with `-Wno-lint`, so
+  `tb_flip`'s `traces` without `rd_end` ran green there and failed only in the Icarus suite. After adding a port, grep the
+  benches for the module (`tb_trace`, `tb_flip` take `traces`) and connect it, and run the suite once without `--sim verilator`. Only Icarus has x, too: `avg` and `avgrun` failed there on the memory's
+  unknown first words, which a first average adds and takes away again.
 - **OpenOSC's `WAV:SEQ?` names the record a session holds; it is no capture counter** (scope: `zoyi_scpi.c` waveform
   reads, any host that pairs channels; 2026-12-11): OpenOSC's panel finds a new record by a repeated `WAV:PRE?` on CH1
   (which lets its record go) and pairs CH1 and CH2 by equal numbers from two `WAV:DATA?` reads. Ours counted reads and
   restarted the acquisition between them, so the Bode sweep never saw the number move nor a pair match. Port a waveform
   command from OpenOSC's lease (`scpi/engine.cpp` `frame()`, `scpi/waveform.cpp`), not from its manual's one line.
+- **`WAV:STOP?` unset answers the record's length, so a host that gives it back fixes STOP** (scope: tools that keep
+  and restore `WAV:STAR`/`WAV:STOP`, `gw_bench.py` `kept`, `featcheck.py`; 2026-12-20): as OpenOSC's. Read on a 32K running
+  record and given back, it *likely* left 32768: a later 64K Single went out as its first half (session 4's MEAN read).
+  The window is right for what was asked (`test_gw_scpi points_long`); send `WAV:STAR 1` and `WAV:STOP` with the record's
+  length before a whole-record read.
 - **A USB link wakes the main loop only on an LF, a '#' or a nearly full buffer** (scope: `scpi_chan.c` `chan_rx`,
   `chan_idle`; 2026-12-11): a short block with no LF in its bytes sat unread, so its 3 s timeout (counted only once the
   block has begun) never started. A '#' wakes it too; a new reason to step a channel goes there.
@@ -32,6 +124,12 @@ reason no longer holds.
   restarts it with a full setup (since 2026-12-11 at the end of a host's lease), and the trace on the LCD flickers at the read rate; a client's 20 reads a second (our former panel's)
   left it blank (owner, watching the screen at 2, 5, 10, 20 reads/s), while the screen readout at 600 a second left it
   solid. A live client reads `WAV:VIEW?`; records only stopped or on demand.
+- **A read whose pause is refused must not read at all** (scope: `deepread.c` and any reader that pauses, under our
+  backend; 2026-12-19): its restore is a full setup while running, so a refused pause (a capture over the shown
+  record, a waiting Stop) restarted that capture, and the decoder's 500 ms tick kept a 64K capture from ever
+  completing. `deep_read_at` now answers -1 untouched; a new periodic reader checks `scope_busy_ms()` first and,
+  running, waits `scope_fresh_ms()` from `setup_ms` as the lease does: a read that pauses fine still restores with a
+  full setup, so the decoder's tick restarted every 8K record longer than 500 ms (Pulse at 100 ms/div; 2026-12-19).
 - **A menu setter may ignore a value without saying so; SCPI checks the readback** (scope: `menu_scpi.c` `<menu>:CONT`,
   any SCPI write through `scope_ui_set_setting`; 2026-12-03): the V/div row's names run 10 mV-10 kV at the probe tip and
   `sk_range_to` drops one outside the probe's ten, so `CHAN1:CONT SCALE,18` at 1X answered OK and changed nothing (found
@@ -60,10 +158,11 @@ reason no longer holds.
   40 MHz as 416 Hz and every check at that rate agreed. Auto Setup surveys at 100 ns and 2 us/div first, where a
   period shows twice on the screen.
 
-- **The 250 MS/s interleave image is the gain difference stock leaves, and `5A` trims it** (scope: `ilv.c`, `scope.c`
-  `fe_trim`, `fe_interleave`; 2026-11-30): stock corrects the second ADC half once per unit (`B3` one record pair,
-  position only, whole counts; `5A` one record word; `D0` the factory menu's "clock phase"), not per range, and leaves 1.2-1.5 %
-  of gain on 10-500 mV (image -42..-44 dB). `ilv_cal` adds per-range `db3` and `d5a` on top (0.14 % a step, linear), zero =
+- **The 250 MS/s interleave image is the gain difference stock leaves, and `5A` trims it** (scope: `ilv.c`, `scope.c`'s
+  front-end values, `scope_hw_stock.c` `fe_trim`, `fe_interleave`; 2026-11-30): stock corrects the second ADC half
+  once per unit (`B3` one record pair, position only, whole counts; `5A` one record word; `D0` the factory menu's
+  "clock phase"), not per range, and leaves 1.2-1.5 % of gain on 10-500 mV (image -42..-44 dB). `ilv_cal` adds
+  per-range `db3` and `d5a` on top (0.14 % a step, linear), zero =
   stock's registers (`scope_boot_check.py` 0 differences); this unit's `d5a` brought the image to -62..-70 dB
   (the owner's bench notes, `results/interleave.md`, `ilvcheck.py`). The loopback's generator is locked to the ADC clock and its DAC
   image at 125 MHz - f looks exactly like a gain error, so gain is judged at 0.2 MHz, never by the 10 MHz line alone.
@@ -92,8 +191,9 @@ reason no longer holds.
   trims with it) after a flash of another branch. Now `slog_read_any` + `slog_merge` take what the record holds (48, 112,
   120, or longer from a newer build), block by block. `ilv` (record 48 to 112) and `tc` (112 to 120) are blocks; a branch
   that adds length adds a block, one that uses reserved bytes adds none (self-calibration's unit tag in `ilv`). `SLOG_MAX`
-  was 128 until 2026-12-04 and is 256 since (the voltage warning's block at 128): builds before that skip a longer
-  record as damaged, so a downgrade loads the last record of 128 bytes or less still in the ring (or the defaults).
+  was 128 until 2026-12-04, 256 up to 0.19.0 and is 1024 since 2026-12-17. The record is longer than 256 bytes since
+  2026-12-21 (owner: downgrades matter back to 0.20.0, which loads all it knows of it): a build skips one longer than its
+  `SLOG_MAX` as damaged, so a downgrade loads the last record short enough for it still in the ring (or the defaults).
   They number their records past the short ones only: the scan takes a valid record in the newest unit before the
   other unit's (`ring_downgrade` in `test_settings_log`; review 2026-12-04). Not covered: a unit this build began with
   a long record is ignored by an older build, which numbers below it; back here that unit's stale settings win until
@@ -146,6 +246,12 @@ reason no longer holds.
   register, or the bands of one frame disagree. Cost grows with work done before the clip rejects it (the generator's
   64-bit layout arithmetic runs five times); skip what lies outside the band early (`gfx.c` does for glyph rows, text
   lines and lines). `test_ui_bands` compares every preview screen band by band with the whole frame.
+- **A screen may have 8,192 colour runs, no more: no dotted fills, no text over patterns** (scope: everything drawn in
+  our layer under stock's FPGA; 2026-12-19): past it the panel shows the top of the frame again at the bottom. The dotted
+  strips shipped that way to v0.19.0 although a checkerboard had already come back garbled on 2026-12-02: the previews
+  looked right, and nobody counted. `ui_preview` counts now; add a new screen or overlay there with its widest texts and
+  everything else on. What follows a signal (references, user waves) isn't bounded: `docs/internals.md` "Run limit".
+  Our own gateware keeps every pixel; the rule stays while stock's is supported.
 
 - **SCPI over USART0 cost 1,792 B of static RAM** (scope: `uart_scpi.c`, 2026-11-30): the line ring 1,028 B (as the
   loader's), a 512-byte reply buffer (USB's size, so the same replies fit in place) and a 256-byte TX ring; headroom
@@ -167,12 +273,14 @@ reason no longer holds.
   seen (a missed scan is not one); a press that only woke the dimmed screen is cancelled for hold and repeat. The old
   "same arrow within 0.4 s doubles the step" is replaced by the repeat count (`sk_step`). Untested on the scope (host
   tests only): check with `:SYSTem:KEY F1,1200`, `RIGHT,1000` and the real keys.
-- **Auto Setup measures, so it waits and is bounded** (scope: `autoset.c`; owner, 2026-11-30): a round is a change,
-  then the window's time twice over (0.3-2.5 s) before max, min and frequency are read, at most 8 rounds and 15 s;
-  it never touches positions, coupling, edge or CH2 on/off, makes at most one attenuator change per channel and round
-  and restores V/div, timebase and sweep when cancelled or without a signal. Its tests use a model of the measurement
-  registers (periods and span from the timebase's window), which is only as good as that model: the FPGA's own
-  counts at slow or fast timebases and in roll mode (100 ms/div and slower) are not checked on the scope.
+- **Auto Setup measures, so it waits and is bounded** (scope: `autoset.c`; owner, 2026-11-30): a round is a change, then
+  the window's time twice over (0.3-2.5 s) before max, min and frequency are read, at most 8 rounds and 15 s; it never
+  touches positions, coupling, edge or CH2 on/off (but a trigger kind other than Edge, or either edge: it sets Edge, rising, as OpenOSC,
+  kept on success, given back with its direction otherwise; provisional, 2026-12-19: chosen for the owner, to confirm),
+  makes at most one attenuator change per channel and round and restores V/div, timebase and sweep when cancelled or
+  without a signal. Its tests use a model of the measurement registers (periods and span from the timebase's window),
+  which is only as good as that model: the FPGA's own counts at slow or fast timebases and in roll mode (100 ms/div and
+  slower) are not checked on the scope.
 - **The power key's hold ends in the dark, the other shutdowns lit** (scope: `main.c` `power_off`, `powermgr_blank`; owner, 2026-11-30,
   OpenOSC #245): backlight reg `0xAD` = 0 (stock's own value when its backlight timer runs out) once the hold box is full, then the
   settings write; auto off and the battery cut-out keep their "Powering off" / "Battery low" box as a warning. No shutdown is refused
@@ -198,9 +306,12 @@ reason no longer holds.
   is 7 counts and 2.80 mV, which 20 mV/div turns into 3 counts). Stock's level text has three significant digits
   (`0.00mV`, `2.80mV`, `20.0mV`, `480mV`, `1.40V`, `12.0V`), emulated; tests: `test_scpi.c`, `test_scope_vdiv.c levels`.
   Negative levels reply garbage in stock below 1 V (`4295V` for -5 mV): not copied.
+- **A sample's count goes by the channel's range, a row of the screen by its V/div** (scope: anything that turns counts, rows or a
+  level into volts, `struct scope_channel` `range`/`rec_range` against `uv`; 2026-12-21): since fine V/div the two differ by up to 2.5 times,
+  and at a step they are equal, so a wrong choice passes every test at 1-2-5. Test new vertical code at a fine V/div with a position other than 0.
 - **The saved trigger level is a count, not mV** (scope: `settings_level.c`, `struct settings` `trig_mv`; 2026-11-30): the
   int16 of mV at the tip overflowed past 10 V and made the whole record invalid at the next boot. It now holds
-  `0x4000 + 128 + counts` of the source's V/div (exact, whatever the probe); older records (|mV| <= 10000, below
+  `0x4000 + 128 + counts` of the source's V/div (exact, whatever the probe; at a fine V/div of its nearest step, the exact count beside it); older records (|mV| <= 10000, below
   0x4000) still load. `tests/test_settings_level.c` round-trips every probe and range.
 - **Keep float steps in `cal.c` as written, and build its host test with `-ffp-contract=off`** (scope: `cal.c`,
   `tests/CMakeLists.txt`, `scope_boot_check.py`): the values must be bit-exact with stock's single-precision
@@ -215,8 +326,8 @@ reason no longer holds.
   2's digits that the FPGA read-back didn't show (owner, 2026-11-29; whether the setup cures both is to be
   confirmed by eye). A flash by probe resets only the core, so the panel keeps its earlier setup: power-cycle
   before judging the picture. Details: `docs/re/bringup-notes.md` section 6.
-- **Copy stock's per-pass FPGA writes, and test after a power cycle** (scope: `scope_poll`, anything stock's
-  loop rewrites; `out/firmware/emu-idle.log`). FPGA registers survive `mcuflash.py`'s core reset, so
+- **Copy stock's per-pass FPGA writes, and test after a power cycle** (scope: `scope_hw_stock.c` `stock_poll`, anything
+  stock's loop rewrites; `out/firmware/emu-idle.log`). FPGA registers survive `mcuflash.py`'s core reset, so
   values stock left behind hide missing writes: without D6-D9 a sine read 3-7x its frequency only after a power
   cycle (2026-11-29). ADC0 setup hid the same way.
 - **Screen read-back: after `A0` = 1, wait for `A4` to drop before waiting for it to rise** (scope:
@@ -254,7 +365,7 @@ reason no longer holds.
 - **Check trigger positions with an edge taken at the trigger level, one edge a record** (scope: the owner's bench script `tbcheck.py`,
   `WAV:PRE`, `scope_window`; 2026-12-02): a sine's nearest crossing hides whole periods (the record was 250 samples off
   and passed), and the middle of what the screen shows moves when a slow edge is only partly on it (20 columns at 5 ns/div).
-- **The FPGA reads the fine delay `24` as 8 bits** (scope: `record_trigger` in `scope.c`, `cal.c`; 2026-12-02): a negative
+- **The FPGA reads the fine delay `24` as 8 bits** (scope: `record_trigger` in `scope_hw_stock.c`, `cal.c`; 2026-12-02): a negative
   value moves the record's trigger by `24 & 0xFF` samples, and which timebases have it depends on the position and the
   unit's calibration, so a table per timebase fitted at one position fails at others. Fit records against the registers.
 - **A record in flash needs a check written in its own program step, after its data** (scope: `mlog.c` rows, and any
@@ -273,3 +384,12 @@ reason no longer holds.
   `test_migrate`, tag `layout-v2-migration`; 2026-12-10): V3 slot A's header erase kills V2's B' at once, but V2's A' lasts until slot A's image pages reach A''s
   header, 14 KB in: the real 23 KB loader gets there, the tests' 3 KB fake does not. Either way the V2 stage 0 boots
   something (A', or M3 itself), so the tests accept both.
+- **A probe may halt the MCU by itself, so hold the watchdog at contact, not at your own halt** (scope: every SWD tool,
+  `tools/re/swd_guard.tcl`, `flasher/src/swd/gd32.ts` `contact`; 2026-12-19): yapicoprobe *likely* stops each newly
+  detected target and never starts it again; the bootloader's watchdog then switched an HDS242S off 19 s later, in
+  read-only sessions that never sent `halt`. Start a core found halted again, but not in an unfinished write.
+- **OpenOCD prints a command's output only at top level** (scope: Tcl procs in our OpenOCD scripts; 0.12, 2026-12-19): inside
+  `catch` or a proc `mdw` returns its text instead, so a wrapper has to `echo` it.
+- **Volts over SCPI are at the probe tip: give the probe factor back before the V/div, the position and the trigger level**
+  (scope: every script that borrows settings; 2026-12-19): the other order left CH1 ten times out (100 V/div instead of
+  10). `HDS25S.kept(...)` has the order, and reads back what it set.

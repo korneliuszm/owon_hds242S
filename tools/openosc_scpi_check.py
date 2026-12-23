@@ -51,11 +51,15 @@ def main():
     s = connect(ap.parse_args().ble)
     while err(s):  # an older session's errors
         pass
-    start = s.query("SYST:MODE?")
-    if not start.startswith("SCOP"):
-        s.write("SYST:MODE SCOP")
-        time.sleep(0.5)
+    with s.kept("TRIG:EDGE:LEV"):  # and the screen
+        checks(s)
+    check("errors left", err(s) == 0, "")
+    s.close()
+    print(f"{fails} failed")
+    sys.exit(1 if fails else 0)
 
+
+def checks(s):
     cap = s.query("SYST:CAP?")
     check("SYST:CAP? lists CONT, MENU and CAL", "CONT;MENU" in cap and "CAL=ZERO" in cap, cap)
 
@@ -92,8 +96,11 @@ def main():
     check("CHAN2:CONT:OPT? SCALE", s.query("CHAN2:CONT:OPT? SCALE").startswith("19,19,"), s.query("CHAN2:CONT:OPT? SCALE"))
     scale = int(s.query("CHAN1:CONT? SCALE").split(",")[0])
     probe = int(s.query("CHAN1:CONT? PROBE").split(",")[0])
-    e = set_err(s, f"CHAN1:CONT SCALE,{18 if probe < 3 else 0}")  # outside this probe's ten: not taken
-    got = int(s.query("CHAN1:CONT? SCALE").split(",")[0])
+    try:
+        e = set_err(s, f"CHAN1:CONT SCALE,{18 if probe < 3 else 0}")  # outside this probe's ten: not taken
+        got = int(s.query("CHAN1:CONT? SCALE").split(",")[0])
+    finally:
+        s.write(f"CHAN1:CONT SCALE,{scale}")
     check("CHAN1:CONT SCALE outside the probe's window -222", e == -222 and got == scale, f"error {e}, index {got}")
     check("MEAS:CONT? BASIS", '"' in s.query("MEAS:CONT? BASIS"), s.query("MEAS:CONT? BASIS"))
     got = s.query("ACQ:CONT? TIMEBASE")
@@ -116,28 +123,21 @@ def main():
     check("SYST:CAL:GAIN -241", set_err(s, "SYST:CAL:GAIN") == -241, "")
     check("SYST:CAL:ZERO unknown kind -224", set_err(s, "SYST:CAL:ZERO SIDEWAYS") == -224, "")
 
-    try:  # Mode: a tap at its release, a hold at 1 s (OpenOSC #293)
-        got = mode_after(s, "MODE", 0.8)
-        check("Mode tap: scope -> meter", got.startswith("DMM"), got)
-        got = s.query("SYST:DMM:CONT? RESETSTATISTICS")
-        check("SYST:DMM:CONT? RESETSTATISTICS on the meter", got == "ACTION", got)
-        got = mode_after(s, "MODE", 0.8)
-        check("Mode tap: meter -> scope", got.startswith("SCOP"), got)
-        got = mode_after(s, "MODE,1200", 1.6)
-        check("Mode hold: scope -> generator", got.startswith("GEN"), got)
-        got = mode_after(s, "MODE,1200", 1.6)
-        check("Mode hold: generator -> meter", got.startswith("DMM"), got)
-        s.write("SYST:MODE GEN")
-        time.sleep(0.5)
-        got = mode_after(s, "MODE", 0.8)
-        check("Mode tap: generator -> scope", got.startswith("SCOP"), got)
-    finally:
-        s.write(f"SYST:MODE {start[:4] if start.startswith('SCOP') else start}")
-        time.sleep(0.5)
-    check("errors left", err(s) == 0, "")
-    s.close()
-    print(f"{fails} failed")
-    sys.exit(1 if fails else 0)
+    # Mode: a tap at its release, a hold at 1 s (OpenOSC #293)
+    got = mode_after(s, "MODE", 0.8)
+    check("Mode tap: scope -> meter", got.startswith("DMM"), got)
+    got = s.query("SYST:DMM:CONT? RESETSTATISTICS")
+    check("SYST:DMM:CONT? RESETSTATISTICS on the meter", got == "ACTION", got)
+    got = mode_after(s, "MODE", 0.8)
+    check("Mode tap: meter -> scope", got.startswith("SCOP"), got)
+    got = mode_after(s, "MODE,1200", 1.6)
+    check("Mode hold: scope -> generator", got.startswith("GEN"), got)
+    got = mode_after(s, "MODE,1200", 1.6)
+    check("Mode hold: generator -> meter", got.startswith("DMM"), got)
+    s.write("SYST:MODE GEN")
+    time.sleep(0.5)
+    got = mode_after(s, "MODE", 0.8)
+    check("Mode tap: generator -> scope", got.startswith("SCOP"), got)
 
 
 if __name__ == "__main__":

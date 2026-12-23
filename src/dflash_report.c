@@ -2,7 +2,6 @@
 
 #include <string.h>
 
-#include "crc32.h"
 #include "dataflash.h"
 
 struct rep {
@@ -28,20 +27,12 @@ static void num(struct rep *r, uint32_t v, uint32_t base, unsigned min) {
     str(r, s);
 }
 
-// "v<version>:<length>:<CRC-32 of the payload>" of the newest valid record, or "none": read into BUF before any text
+// "v<version>:<length>:<CRC-32 of the payload>" of the newest valid record, or "none"
 struct rec_sum {
     bool any;
     uint16_t ver, len;
     uint32_t crc;
 };
-
-static struct rec_sum record_sum(const struct slog_flash *f, uint8_t *buf) {
-    struct rec_sum q = {false, 0, 0, 0};
-    if (!slog_read_newest(f, &q.ver, buf, SLOG_MAX, &q.len)) return q;
-    q.any = true;
-    q.crc = crc32(0, buf, q.len < SLOG_MAX ? q.len : SLOG_MAX);
-    return q;
-}
 
 static void record(struct rep *r, const struct rec_sum *q) {
     if (!q->any) {
@@ -66,8 +57,8 @@ size_t dflash_report(char *buf, size_t cap, const char *store, uint32_t sck_hz) 
     if (cap < REPORT_MIN) return 0;
     df_status();  // allowed while an erase runs
     const struct df_info *i = df_info();
-    struct rec_sum q = {false, 0, 0, 0};  // the record is read into BUF first (no buffer on the stack), the text after
-    if (i->state == DF_READY) q = record_sum(df_ring(), (uint8_t *)buf);
+    struct rec_sum q = {false, 0, 0, 0};
+    if (i->state == DF_READY) q.any = slog_newest_sum(df_ring(), &q.ver, &q.len, &q.crc);
     struct rep r = {buf, 0, cap};
     str(&r, "jedec=");
     for (int k = 0; k < 3; k++) num(&r, i->jedec[k], 16, 2);

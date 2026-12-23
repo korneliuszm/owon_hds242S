@@ -556,7 +556,11 @@ static uint32_t now_ms;
 
 static void action(const char *s) { snprintf(last_action, sizeof last_action, "%s", s); }
 
+static bool off_screen;  // meter.c refuses changes off the meter screen
+static unsigned selects;
 bool meter_select(enum meter_func f, bool allow_current) {
+    if (off_screen) return false;
+    selects++;
     if (meterfmt_is_current(f) && !allow_current) return false;
     target = f;
     seek_range = -1;
@@ -564,6 +568,7 @@ bool meter_select(enum meter_func f, bool allow_current) {
     return true;
 }
 bool meter_autorange(void) {
+    if (off_screen) return false;
     action("auto");
     return true;
 }
@@ -572,6 +577,7 @@ bool meter_manual(void) {
     return true;
 }
 bool meter_seek_range(uint8_t range) {
+    if (off_screen) return false;
     seek_range = range;
     action("seek");
     return true;
@@ -599,6 +605,9 @@ void meter_ui_show_trend(bool on) { trend_shown = on; }
 bool meter_ui_debug(void) { return debug_line; }
 void meter_ui_set_debug(bool on) { debug_line = on; }
 enum meter_func meter_target(void) { return target; }
+static bool loop_view;  // meter_ui.c's loop view: on only with mA DC the target
+bool meter_ui_loop(void) { return loop_view && target == METER_DCMA; }
+void meter_ui_set_loop(bool on) { loop_view = on && target == METER_DCMA; }
 uint32_t board_millis(void) { return now_ms += 100; }
 void board_watchdog_feed(void) {}
 
@@ -652,6 +661,102 @@ static void test_scpi_temp(void) {
     EXPECT_ERR(":DEBug:TEMP?", SCPI_ERR_UNDEFINED_HEADER);
 }
 
+// One line on a meter in FROM, on or off its screen: the reply, then the error, target, action, range and loop view
+static const char *trace(const char *prefix, const char *line, enum meter_func from, bool off) {
+    static char got[2][700];
+    static unsigned k;
+    char full[64];
+    target = from;
+    loop_view = false;
+    seek_range = -1;
+    action("");
+    off_screen = off;
+    run("*CLS");
+    snprintf(full, sizeof full, "%s%s", prefix, line);
+    char *g = got[k ^= 1U];
+    int n = snprintf(g, sizeof got[0], "%s", run(full));
+    snprintf(g + n, sizeof got[0] - (size_t)n, " err %d target %d %s range %d loop %d", scpi_error_pop(), target, last_action,
+             seek_range, loop_view);
+    off_screen = false;
+    return g;
+}
+
+// OpenOSC's DMM:<command>: each does and answers what the command without it does, refusals too, whatever the function
+// and off the meter's screen; current only by the commands that name it
+static void test_dmm_prefix(void) {
+    static const char *const lines[] = {
+        "CONF:VOLT:DC", "CONF:VOLT:AC", "CONF:MVOL:DC", "CONF:MVOL:AC", "CONF:RES", "CONF:CONT", "CONF:DIOD", "CONF:CAP",
+        "CONF:VOLT:DC 1", "CONF:TEMP", "CONF:VOLT", "FUNC?", "FUNC", "AUTO", "AUTO ON", "AUTO OFF", "AUTO maybe", "AUTO?",
+        "AUT", "RANGe 1", "RANG 3", "RANG 9", "RANG", "RANG x", "RANG?", "RATE F", "RATE S", "MEAS?", "MEAS1?", "MEAS2?",
+        "FETC?", "READ?", "BOGUS", "BOGUS?",
+        "CONF:CURR:DC", "CONF:CURR:AC", "CONF:MCUR:DC", "CONF:MCUR:AC", "CONF:LOOP"};  // the last five name current
+    static const enum meter_func from[] = {METER_DCV, METER_ACV, METER_DCMV, METER_OHM, METER_DIODE, METER_DCA, METER_DCMA};
+    unsigned n = sizeof lines / sizeof lines[0];
+    for (unsigned i = 0; i < n; i++) {
+        for (unsigned f = 0; f < 2 * sizeof from / sizeof from[0]; f++) {
+            const char *plain = trace("", lines[i], from[f / 2], f & 1);
+            CHECK_STR(trace("DMM:", lines[i], from[f / 2], f & 1), plain);
+            CHECK_STR(trace(":dmm:", lines[i], from[f / 2], f & 1), plain);
+            if (f & 1) CHECK(target == from[f / 2]);  // refused off the screen, current above all
+            else if (i < n - 5) CHECK(!meterfmt_is_current(target) || target == from[f / 2]);
+        }
+    }
+    CHECK(strstr(trace("DMM:", "CONF:CURR:DC", METER_DCV, false), "err 0") && target == METER_DCA);
+    CHECK(strstr(trace("DMM:", "CONF:CURR:DC", METER_DCV, true), "err -221") && target == METER_DCV);
+
+    // What the panel sends to read the meter's setting (its readDmmCfg) changes nothing: FUNC2 has no such form
+    target = METER_ACV;
+    unsigned was = selects;
+    EXPECT_ERR("DMM:FUNC2 FREQ", SCPI_ERR_UNDEFINED_HEADER);
+    EXPECT_ERR("DMM:FUNC2?", SCPI_ERR_UNDEFINED_HEADER);
+    EXPECT("DMM:FUNC?", "\"VOLT AC\"\n");
+    CHECK(target == METER_ACV && selects == was);
+    // Neither has what isn't the meter's or is SYST:DMM's, nor a prefix alone or twice
+    static const char *const none[] = {"DMM:SYST:DMM:HOLD ON", "DMM:SYST:DMM:RES?", "DMM:", "DMM:?", "DMM", "DMM::AUTO",
+                                       "DMM:DMM:AUTO", "DMMX:AUTO", "SYST:DMM:AUTO", "DMM:*CLS", "DMM:SYST:ERR?"};
+    for (unsigned i = 0; i < sizeof none / sizeof none[0]; i++) EXPECT_ERR(none[i], SCPI_ERR_UNDEFINED_HEADER);
+    CHECK(!session.hold);
+    // On one line with others, each from the root
+    EXPECT("DMM:FUNC?;FUNC?;:DMM:FUNC?", "\"VOLT AC\";\"VOLT AC\";\"VOLT AC\"\n");
+    EXPECT_ERR("SYST:DMM:TEMP:TYPE K", SCPI_ERR_UNDEFINED_HEADER);  // no thermocouple here: OpenOSC's three stay unknown
+    EXPECT_ERR("SYST:DMM:TEMP:CJUN?", SCPI_ERR_UNDEFINED_HEADER);
+    EXPECT_ERR("SYST:DMM:TEMP:UNIT?", SCPI_ERR_UNDEFINED_HEADER);
+}
+
+// The panel's funcFromDevice (src/io/dmm.ts): FUNC?'s name is the mV or mA function where every range is under 1
+static bool panel_small(void) {
+    const char *r = run("SYST:DMM:RANG:LIST?");
+    double most = 0;
+    int n = 0;
+    for (const char *c = strchr(r, ','); c; c = strchr(c + 1, ','), n++) most = fmax(most, atof(c + 1));
+    return n && most < 1;
+}
+
+static void test_range_list(void) {
+    static const struct {
+        enum meter_func f;
+        const char *list;
+        bool small;
+    } t[] = {{METER_DCMV, "1,2.000000e-01\n", true}, {METER_ACMV, "1,2.000000e-01\n", true},
+             {METER_DCMA, "1,2.000000e-01\n", true}, {METER_ACMA, "1,2.000000e-01\n", true},
+             {METER_DCA, "1,1.000000e+01\n", false}, {METER_ACA, "1,1.000000e+01\n", false},
+             {METER_ACV, "5,2.000000e-01,2.000000e+00,2.000000e+01,2.000000e+02,7.500000e+02\n", false},
+             {METER_CONT, "0\n", false}, {METER_FREQ, "0\n", false}};
+    for (unsigned i = 0; i < sizeof t / sizeof t[0]; i++) {
+        target = t[i].f;
+        EXPECT("SYST:DMM:RANG:LIST?", t[i].list);
+        CHECK(panel_small() == t[i].small);
+    }
+    // the range in force is an index into that list: U15's own number for 10 A is 1
+    target = METER_DCA;
+    receive(F_DCA_0);
+    EXPECT("RANG?", "1\n");
+    EXPECT_PREFIX("SYST:DMM:RES?", "6,0.000000e+00,0,NAN,0,1,");
+    target = METER_DCMA;
+    receive(F_DCMA_069);
+    EXPECT("RANG?", "1\n");
+}
+
 static void test_scpi(void) {
     scpi_init("0", "t");
     meter_scpi_register();
@@ -689,6 +794,14 @@ static void test_scpi(void) {
     CHECK(target == METER_ACMA);
     EXPECT("FUNC?", "\"CURR AC\"\n");
     EXPECT_ERR("RANG 1", -221);  // current ranges are the functions
+    // the 4-20 mA loop (OpenOSC b8a6df53): mA DC with its view, FUNC? LOOP, SYST:DMM:RES? function 14
+    EXPECT_ERR("CONF:LOOP", 0);
+    CHECK(target == METER_DCMA && meter_ui_loop());
+    EXPECT("FUNC?", "\"LOOP\"\n");
+    EXPECT_ERR("CONF:MCUR:DC", 0);  // mA DC's own view, no switch
+    CHECK(target == METER_DCMA && !meter_ui_loop());
+    EXPECT("FUNC?", "\"CURR\"\n");
+    EXPECT_ERR("CONF:LOOP 1", SCPI_ERR_PARAM_NOT_ALLOWED);
     EXPECT_ERR("CONF:VOLT:AC", 0);
     CHECK(target == METER_ACV);
     EXPECT("FUNC?", "\"VOLT AC\"\n");
@@ -816,7 +929,11 @@ static void test_scpi(void) {
     receive(F_DCMV_012);
     EXPECT("MEAS?", "1.200000e-04\n");  // mV in volts
     EXPECT("RANG?", "1\n");
-    EXPECT(":DMM:MEAS?", "error\n");  // the Owon forms are gone
+    EXPECT(":DMM:MEAS?", "1.200000e-04\n");  // OpenOSC's DMM: prefix
+    EXPECT(":DMM:CONF:VOLT DC", "");  // Owon's own forms are gone
+    CHECK(target == METER_DCMV);
+    test_dmm_prefix();
+    test_range_list();
     test_scpi_temp();
 }
 

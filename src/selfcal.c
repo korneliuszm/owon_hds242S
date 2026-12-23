@@ -188,6 +188,7 @@ static void chan_head(int ch, int r) {
     put(": ");
 }
 
+static uint32_t settle(uint32_t ms) { return ops->settle(ops->ctx, ms); }
 static float absf(float v) { return v < 0 ? -v : v; }
 static int round_i(float v) { return (int)(v < 0 ? v - 0.5f : v + 0.5f); }
 static int clamp_i(int v, int lim) { return v > lim ? lim : v < -lim ? -lim : v; }
@@ -428,7 +429,7 @@ static void zero_measure(uint32_t now) {
         }
         struct selfcal_rec rec;
         selfcal_analyse(x, &rec);
-        st.wait_until = now + FRESH_MS;
+        st.wait_until = now + settle(FRESH_MS);
         bool bad = rec.clip || rec.pp > ZERO_HUM_PP;
         if (st.zn == 0 || bad) {
             st.zrec = rec;
@@ -457,7 +458,7 @@ static void zero_measure(uint32_t now) {
             fail(SELFCAL_R_HARDWARE, "Trim refused", 0);
             return;
         }
-        st.wait_until = now + TRIM_MS;
+        st.wait_until = now + settle(TRIM_MS);
         return;
     }
     run.r[st.r].flags |= SCR_ZERO;
@@ -657,7 +658,7 @@ static void image_read(uint32_t now) {
     st.psum += rec.power;
     st.asum += (double)rec.amp;
     st.progress = (r * 1000 + (st.nev * 150 + st.k * 150 / (int)st.k_need)) / ILV_RANGES;
-    st.wait_until = now + D5A_MS;  // a read restarts the acquisition
+    st.wait_until = now + settle(D5A_MS);  // a read restarts the acquisition
     if (++st.k < st.k_need) return;
     st.ev_d[st.nev] = st.cand;
     st.ev_p[st.nev] = st.psum / st.k;
@@ -667,7 +668,7 @@ static void image_read(uint32_t now) {
     if (image_next()) {
         st.work.r[r].d5a = (int8_t)st.cand;
         ops->set_trims(ops->ctx, &st.work);
-        st.wait_until = now + D5A_MS;
+        st.wait_until = now + settle(D5A_MS);
         return;
     }
     image_range_done();
@@ -682,7 +683,7 @@ bool selfcal_poll(uint32_t now) {
     if (st.step == SELFCAL_ZERO) {
         if (st.phase == P_RANGE) {
             zero_range_start();
-            st.wait_until = now + RANGE_MS;
+            st.wait_until = now + settle(RANGE_MS);
         } else {
             zero_measure(now);
         }
@@ -690,7 +691,7 @@ bool selfcal_poll(uint32_t now) {
     } else {
         if (st.phase == P_RANGE) {
             image_range_start();
-            st.wait_until = now + RANGE_MS;
+            st.wait_until = now + settle(RANGE_MS);
         } else {
             image_read(now);
         }

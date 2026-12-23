@@ -30,8 +30,8 @@ static void expect(const char *step, uint16_t r2f, uint16_t r33, uint16_t r34) {
 static void expect_trigger(const char *step, bool ac, int level_mv) {
     struct scope_trigger t;
     scope_trigger(&t);
-    if (t.ac != ac || t.level_mv != level_mv) {
-        printf("FAIL %s: ac %d level %d mV, want %d %d\n", step, t.ac, t.level_mv, ac, level_mv);
+    if ((t.coupling == SCOPE_TC_AC) != ac || t.level_mv != level_mv) {
+        printf("FAIL %s: ac %d level %d mV, want %d %d\n", step, (int)t.coupling, t.level_mv, ac, level_mv);
         failures++;
     }
 }

@@ -62,7 +62,8 @@ main image `0x08025000`-`0x0807B7FF`, the settings, the commit record.
 ## Stage 0
 
 `src/stage0/stage0.c`, `src/slots.c`. Stage 0 has no USB and writes no flash; it changes only with a layout change, over
-SWD (`write-stage0`). It disables interrupts,
+SWD (`mcuflash.py write-stage0`, which refuses a scope without a loader slot this stage 0 can start, before it erases
+anything: use `write-app` there). It disables interrupts,
 sets the power hold (PA1) and feeds the watchdog, then judges both loader slots: a slot is valid when its header page
 has the magic, a check word, a version of 1 or more, a length that fits, the CRC-32 of the image matches, the image's
 vector table points inside the slot, and the loader tag at image offset `0x100` (magic and version) matches the
@@ -86,10 +87,10 @@ overwrite the loaders it starts and leave it none.
 version), in the slow flash. It starts the main image at `0x0800D000` only when the commit record at `0x0807C800` is valid and the
 image's CRC-32 and vector table check out (about 30 ms); otherwise, when F1 is held at power-on, or when the main
 image asked for it (`:SYSTem:LOADer`, through a RAM mailbox at `0x2000FFF0`), it stays: Play/Pause light blinking,
-listening on USB (1209:0002 as the main image, product string `FreeHDS HDS25S`; V24 alone used OpenOSC's 0483:572A,
+listening on USB (1209:0002 as the main image, product string `FreeHDS`; V24 alone used OpenOSC's 0483:572A,
 reverted by V25: see *Loader V24 in a spare slot* below) and on USART0 (the internal header, where the BLE bridge sits), and showing its screen (FPGA and LCD
 brought up only then, up to 0.6 s after the stay is decided). The screen says why the loader stayed and how to leave it
-(F1 starts an intact image, the power key held switches off), shows its version (`V26` now) in a corner, and during an
+(F1 starts an intact image, the power key held switches off), shows its version (`V27` now) in a corner, and during an
 update shows the progress box with the bytes received and the announced length. The power key does nothing while an
 update is receiving; since V11 a job with no update line for 30 s ends as failed ("no data for 30 s"), so a stalled host
 (BLE out of range, a laptop asleep) can't keep the scope on until the cell is empty (review C1). It draws only between bytes

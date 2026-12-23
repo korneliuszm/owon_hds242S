@@ -1,6 +1,6 @@
 # What our own gateware could do
 
-Status: study, 2026-12-16; nothing built. What an own design in the EG4X20 could offer over Owon's, and what it
+Status: study of 2026-12-16, before anything was built; what was built since: [gateware.md](gateware.md). What an own design in the EG4X20 could offer over Owon's, and what it
 can't, for choosing what to build ([gateware.md](gateware.md) is the plan). Register compatibility with stock is not
 required (owner, 2026-12-16). Builds on the earlier study kept at tag `v0.9` (`docs/re/fpga-own-design.md`: toolchain
 research, pin-map methods, effort), which is superseded where they differ. *Likely* marks an inference.
@@ -26,23 +26,21 @@ else (64 x 1K + 16 x 4K), and other features take their share:
 
 | Use | Block RAM | Samples lost |
 |---|---|---|
-| MCU's 4-bpp UI frame, if the panel has no memory of its own (RGB panel; unknown, see "Unknowns") | 38 ERAM9K | 38K |
+| MCU's 4-bpp UI frame (the panel is a plain RGB one without memory, [gateware-tracing.md](gateware-tracing.md)) | 38 ERAM9K | 38K |
 | Generator table as stock (8192 x 14) / compact (quarter-wave sine, 4K-point arbitrary) | 4 / 2 ERAM32K | 16K / 8K |
 | FIFOs, readout, trigger | about 6 ERAM9K | 6K |
 | Optional: persistence buffer, 300 x 202 at 4 bits | about 30 ERAM9K | 30K |
-| Optional: FFT, 4K points in hardware | about 4 ERAM32K | 16K |
 
 | Case | One channel | Two channels | Against stock |
 |---|---|---|---|
 | UI frame in the FPGA, stock-size generator | 64K | 32K each | 8x / 4x |
 | UI frame in the FPGA, compact generator | about 76K | about 38K each | 9.5x / 4.75x |
-| Panel with its own memory, compact generator | about 110K | about 55K each | 14x / 7x |
 
 What depth buys: the rate held at slow timebases. A record spans 16 divisions; with 64K, full rate (250 MS/s,
 one channel) holds to 10 us/div against 2 us/div in stock, and 1 ms/div samples at 4 MS/s against stock's 500 kS/s.
 
 Reading it out: stock reads one sample per bus access through a resampler. Packing two samples into each 16-bit
-read takes 64K samples in about 5 ms at the frame writes' pace, so decoding, FFT and measurements over the whole
+read takes 64K samples in about 5 ms at the frame writes' pace, so decoding and measurements over the whole
 record stay quick.
 
 Beyond block RAM, slow captures can go to the data flash: several MB at up to *likely* about 100 kS/s (bounded by
@@ -93,7 +91,7 @@ well under 1 ns: the biggest visible gain at 5-100 ns/div.
 | Statistics | No | Min, max, mean, deviation over many captures, in hardware at full capture rate |
 | Two-channel | No | Phase and delay CH1 to CH2 |
 | Frequency counter | Yes (`41`-`48`) | Reciprocal counter; resolution set by the 10 MHz oscillator (tolerance unknown) |
-| FFT | MCU only, on a stopped or short read | In hardware (Anlogic's FFT IP is in TD), drawn by the FPGA at many updates a second |
+| FFT | No | No: the panel does it, from the record it reads (owner, 2026-12-17) |
 | Maths | MCU only | CH1 +, -, x CH2 in hardware |
 | Protocol decode | MCU only, on a stopped record (a running one restarts the acquisition) | Live, in hardware, alongside the triggers above |
 | Bode plot | Host software sweeping the generator | Generator sweep plus a digital lock-in (I/Q mixing with the multipliers): fast, with amplitude and phase from the scope's own inputs |
@@ -117,8 +115,8 @@ amplitudes above 10 MHz are worth measuring.
 
 ## Logic budget: does it all fit?
 
-Estimates from typical sizes of such blocks in 4-input LUTs, not synthesis results; the first real numbers come from
-building the core. 19,600 LUTs, 29 multipliers; keep below about 75 % used so place and route still meets 125 MHz.
+Estimates from typical sizes of such blocks in 4-input LUTs, not synthesis results. First real number (TD, 2026-12-17):
+the bus, system registers, frame store and palette take 629 LUTs together, without panel timing or traces. 19,600 LUTs, 29 multipliers; keep below 90 % used (75 % until 2026-12-20) so place and route still meets 125 MHz.
 
 | Block | LUTs | Multipliers |
 |---|---|---|
@@ -134,15 +132,14 @@ building the core. 19,600 LUTs, 29 multipliers; keep below about 75 % used so pl
 | Lock-in for the Bode plot | 600-1,000 | 4 |
 | Digital bandwidth limit, two channels | 500-1,000 | 8-16 |
 | Serial triggers and live decode: UART, I2C, SPI, CAN | 2,000-3,500 | |
-| Hardware FFT, 4K points | 2,000-4,000 | 4-8 |
 | Persistence with decay | 600-1,000 | |
 
 Verdict: **the core fits with room**, deep memory included; block RAM, not logic, limits it (depth above). **Not all of
 it at once**: core plus every optional block is about 15,000-25,000 LUTs and 25-45 multipliers, past the multipliers
 and likely past the LUTs. Ways out, in order of preference:
 
-- Leave to the MCU what needn't be live: FFT and protocol decode on a packed 64K read (about 5 ms) are fast enough on
-  the Cortex-M4F at screen rates, and it already decodes.
+- Leave to the MCU what needn't be live: decoding a captured record, which it already does, from a packed 64K read
+  (about 5 ms).
 - Share hardware between modes that never run together: the bandwidth filter's multipliers with the lock-in, the
   serial decoders with each other (one active at a time).
 - Separate images by mode (next section) for what still doesn't fit.
@@ -151,26 +148,17 @@ and likely past the LUTs. Ways out, in order of preference:
 
 The 2 MB configuration flash holds two full images in the dual-boot layout (the golden one stock's), with about
 480 KB free after them; bitgen's compression may make room for a third. Multi boot reloads in a fraction of a second (*likely*;
-configuration time not measured), so modes could get their own images: a deep-memory scope, a persistence or FFT
+configuration time not measured), so modes could get their own images: a deep-memory scope, a persistence
 scope, or a tiny image for the meter screen that saves battery. Only if one image can't do it all.
 
 ## Unknowns that move these numbers
 
 | Unknown | Moves | Check |
 |---|---|---|
-| Panel type: RGB without memory, or a controller with its own frame memory | Depth (38K samples) | FPC pinout; the chip behind register `FC`; the pin map |
 | Front-end DACs and relay drivers: which chips and how driven | Whether all ranges and trims work at all | Pin map, part markings |
 | The 10 MHz oscillator's tolerance (TCXO or not) | Counter accuracy | Marking, or measure against the bench reference |
-| A line from the MCU to the FPGA's PROGRAMN (ball H5) | Switching images without a power cycle from stock | Continuity |
+| A line from the MCU to the FPGA's PROGRAMN (ball T2) | Switching images without a power cycle from stock | Continuity |
 | The MXT2088's S1, S2, DFS: FPGA-driven or strapped | Interleave and data-format options | Continuity |
 | Configuration time of one image | Image switching | Measure after the first build loads |
 
-## Suggested order
-
-1. Parity with what FreeHDS uses today, deep memory included from the start (32K per channel, 64K on one): the
-   memory design is the foundation and costs little extra.
-2. Packed readout, sub-sample trigger placement, settable hysteresis: cheap, visible.
-3. Pulse, runt, window, slope, timeout, holdoff triggers; high resolution and averaging modes.
-4. Generator modulation, sweep, burst; the lock-in Bode plot.
-5. Persistence, hardware FFT, live decode and serial triggers, segmented memory: each trades depth or effort, so
-   choose by use.
+The order of work, and what the first full image holds, is in [gateware-plan.md](gateware-plan.md).

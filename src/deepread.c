@@ -1,11 +1,12 @@
-// Stock's whole-record read (08023F00, window 0804160C, blocks 0803EFCC), our code. Writes bypass scope.c's
-// trace, as the screen readout's do; scope_deep_restore() puts the acquisition setup back.
+// The whole record of one channel and the buffer it goes to; the backend (scope_hw.h) reads it, and
+// scope_deep_restore() puts the acquisition setup back.
 #include "deepread.h"
 
 #include "board.h"
-#include "fpga.h"
-#include "log.h"
 #include "scope.h"
+#include "scope_hw.h"
+#include "uart_scpi.h"
+#include "wav_calc.h"
 
 static int8_t buf[DEEP_BUF_LEN] __attribute__((aligned(8)));  // aligned: lent to the meter's trend outside the scope
 static struct deep_info info;
@@ -18,52 +19,14 @@ void deep_set_clock(uint32_t (*us)(void)) { clk = us; }
 void deep_set_idle(void (*idle)(uint32_t waited_us)) { idle_fn = idle; }
 const struct deep_info *deep_stats(void) { return &info; }
 static uint32_t stamp(void) { return clk ? clk() : 0U; }
-static void idle(void) {
+static void deep_waiting(void) {
     if (idle_fn) idle_fn(clk ? clk() - info.start_us : 0U);
 }
+static void deep_ready(void) { info.ready_us = stamp(); }
 
 int8_t *deep_buffer(void) { return buf; }
 
-static void wr32(uint8_t reg, uint32_t v) {  // low half first, as stock's 080153FA
-    fpga_write(reg, (uint16_t)v);
-    fpga_write((uint8_t)(reg + 1), (uint16_t)(v >> 16));
-}
-
-// Stock's 080237F0: poll every pass until 1; the watchdog is fed while waiting
-static bool wait_flag(uint8_t reg, uint32_t *waited) {
-    uint32_t t0 = board_millis();
-    bool ok;
-    while (!(ok = fpga_read(reg) == 1) && board_millis() - t0 < DEEP_TIMEOUT_MS) {
-        board_watchdog_feed();
-        scope_relay_poll();  // a range change's relay pulse still ends after 400 ms, not when the read does
-        idle();
-    }
-    *waited = board_millis() - t0;
-    return ok;
-}
-
-// 4E after 39 = 1. V12's FPGA raises it only after 11 = 1, written once the paused acquisition lets it take, which
-// one write at a fixed delay missed at some timebases: 11 = 1 every ms until 4E came in 7 of 7 tries, after 1-14 ms
-// (500 us/div 7-9 ms; a program in RAM, 2026-12-20, hds242s/docs/port-v12-differences.md).
-static bool wait_mode(uint32_t *waited) {
-#ifdef BOARD_HDS242S_V12
-    uint32_t t0 = board_millis(), poked = t0 - 1U;
-    bool ok;
-    while (!(ok = fpga_read(0x4E) == 1) && board_millis() - t0 < DEEP_TIMEOUT_MS) {
-        if (board_millis() != poked) {
-            poked = board_millis();
-            fpga_write(0x11, 1);
-        }
-        board_watchdog_feed();
-        scope_relay_poll();
-        idle();
-    }
-    *waited = board_millis() - t0;
-    return ok;
-#else
-    return wait_flag(0x4E, waited);
-#endif
-}
+int deep_read(int ch, int8_t *dst, unsigned n) { return deep_read_at(ch, dst, 0, n); }
 
 void deep_set_fresh(bool on) { fresh_wait = on; }
 
@@ -81,72 +44,111 @@ static void wait_fresh(void) {
     while (board_millis() - si.setup_ms < need) {
         board_watchdog_feed();
         scope_relay_poll();
-        idle();
+        deep_waiting();
     }
 }
 
-int deep_read(int ch, int8_t *dst, unsigned n) {
+int deep_read_at(int ch, int8_t *dst, uint32_t first, unsigned n) {
     struct scope_window w;
     scope_window(&w);
-    if (n > w.len) n = w.len;
+    if (first > w.len) first = w.len;
+    if (n > w.len - first) n = w.len - first;
     if (n > DEEP_LEN) n = DEEP_LEN;
-    uint8_t src = ch == 2 ? 0x4C : 0x4B;
-    bool ok = false;
-    const char *what = "4E";
     info.ready_wait_ms = 0;
+    info.waiting = deep_waiting;
+    info.ready = deep_ready;
     info.start_us = stamp();  // before deep_hold(): its wait for 3E counts
     wait_fresh();
     // Stopped while reading: a capture finishing mid-read reset the window after the first block, and the
     // rest came at the screen's step (edges 25x too close, 2026-11-29). Nested in deep_hold() it is a no-op.
     bool held = deep_hold();
-
-    fpga_write(0x39, 1);  // deep-read mode
-    bool mode_ok = wait_mode(&info.mode_wait_ms);
-    info.ready_us = stamp();
-    if (mode_ok) {
-        what = "3B";
-        wr32(0x22, 0);  // window: no shift, from sample 0, one sample per value, the whole record
-        wr32(0x1C, 0);
-        wr32(0x1E, 1);
-        wr32(0x20, w.len);
-        fpga_write(0x25, 1);
-        if (scope_redraw_needed()) fpga_write(0x11, 1);
-        fpga_write(0x3A, 1);
-        ok = wait_flag(0x3B, &info.ready_wait_ms);
+    struct scope_info si;
+    scope_info(&si);
+    if (!held && si.running && !scope_paused()) {  // refused (ours: busy_ms, stopping): a restore would restart
+        info.timeouts++;                             // the capture under way, which a Stop may be waiting for
+        return -1;
     }
-    if (ok) {
-        // The first two reads aren't samples; every later read is the next one, so stock's two discards
-        // per block of 600 drop 2 samples each (loopback, 2026-11-30). Blocks only pace the watchdog.
-        (void)fpga_read(src);
-        (void)fpga_read(src);
-        for (unsigned done = 0; done < n;) {
-            unsigned k = n - done < DEEP_BLOCK ? n - done : DEEP_BLOCK;
-            for (unsigned i = 0; i < k; i++) dst[done + i] = (int8_t)(uint8_t)fpga_read(src);
-            done += k;
-            board_watchdog_feed();
-        }
-    }
+    bool ok = scope_hw->record(ch, dst, first, n, w.len, &info);
     info.done_us = stamp();
-    fpga_write(0x39, 0);
-    fpga_write(0x4D, 1);
     scope_deep_restore();
     deep_resume(held);
     if (!ok) {
         info.timeouts++;
-        log_printf("deep read CH%d: %s not 1 after %lu ms", ch, what,
-                   (unsigned long)(what[1] == 'B' ? info.ready_wait_ms : info.mode_wait_ms));
         return -1;
     }
     info.reads++;
     return (int)n;
 }
 
+bool deep_measure(int ch, uint32_t first, uint32_t end, float rate, float vdiv, int pos, struct wav_meas *m) {
+    if (end <= DEEP_LEN) {  // stock's record as ever: from its start, in one read
+        if (deep_read(ch, buf, end) < 0) return false;
+        wav_measure(buf, first, end, rate, vdiv, pos, m);
+        return true;
+    }
+    struct wav_acc a;
+    wav_acc_begin(&a, pos);
+    for (int pass = 0; pass < 2; pass++) {
+        for (uint32_t i = first; i < end; i += DEEP_LEN) {
+            unsigned n = end - i < DEEP_LEN ? end - i : DEEP_LEN;
+            if (deep_read_at(ch, buf, i, n) != (int)n) return false;
+            if (pass) wav_acc_edges(&a, buf, n);
+            else wav_acc_levels(&a, buf, n);
+            uart_link_poll();  // the bridge's bytes into the line queue (no command runs): its ring holds 14 ms
+        }
+        if (!pass) wav_acc_middle(&a);
+    }
+    wav_acc_end(&a, rate, vdiv, m);
+    return true;
+}
+
+void deep_cut_shown(struct deep_cut *c, unsigned n) {
+    struct scope_window w;
+    scope_window(&w);
+    *c = (struct deep_cut){0, 1, w.len < n ? w.len : n, false};
+    if (w.len <= n) return;  // stock's 8000: all of it
+    struct scope_display d;
+    scope_display(&d);
+    uint32_t span = d.map_span > 0 ? (uint32_t)d.map_span : w.len;
+    span = span < w.len ? span : w.len;
+    c->peak = w.peak;  // the record's format, not the menu's mode
+    c->stride = (span + n - 1U) / n;
+    if (w.len / c->stride < n) c->n = w.len / c->stride & ~1U;
+    int64_t all = (int64_t)c->n * c->stride, first = (int64_t)d.map_start + d.map_span / 2 - all / 2;
+    if (w.roll) first = (int64_t)w.len - all;
+    first = first < 0 ? 0 : first > (int64_t)w.len - all ? (int64_t)w.len - all : first;
+    c->first = (uint32_t)first & ~1U;  // a peak pair's maximum comes first
+}
+
+int deep_read_cut(int ch, int8_t *dst, const struct deep_cut *c) {
+    if (c->stride <= 1) return deep_read_at(ch, dst, c->first, c->n);
+    uint32_t unit = c->peak ? 2U : 1U, take = c->stride * unit;  // values read for `unit` kept, in place behind them
+    for (uint32_t k = 0; k < c->n;) {
+        uint32_t room = (DEEP_BUF_LEN - k) / take, left = (c->n - k) / unit;
+        room = room < DEEP_LEN / take ? room : DEEP_LEN / take;
+        if (room > left) room = left;
+        if (!room) return -1;
+        if (deep_read_at(ch, dst + k, c->first + k * c->stride, room * take) != (int)(room * take)) return -1;
+        const int8_t *s = dst + k;
+        for (uint32_t i = 0; i < room; i++, s += take) {
+            int8_t v0 = s[0], v1 = s[1];
+            for (uint32_t j = 2; c->peak && j < take; j += 2) {
+                if (s[j] > v0) v0 = s[j];
+                if (s[j + 1] < v1) v1 = s[j + 1];
+            }
+            dst[k++] = v0;
+            if (c->peak) dst[k++] = v1;
+        }
+        uart_link_poll();  // as deep_measure
+    }
+    return (int)c->n;
+}
+
 // Stop's and Run's writes as a pause: the screen and the status keep reading running (scope_pause)
 bool deep_hold(void) {
     info.stopped_for_pair = scope_pause(true);
     if (!info.stopped_for_pair) return false;
-    uint32_t waited;
-    if (!wait_flag(0x3E, &waited)) log_printf("deep hold: 3E not 1 after %lu ms", (unsigned long)waited);
+    scope_hw->wait_stop();
     return true;
 }
 

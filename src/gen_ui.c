@@ -42,7 +42,7 @@ static int32_t sys_get(uint16_t id) {
 }
 static void sys_set(uint16_t id, int32_t v) { sysmenu_set(id, v); }
 static void sys_action(uint16_t id) { sysmenu_action(id); }
-static const ui_menu_ops_t menu_ops = {sys_get, sys_set, sys_action, NULL, NULL};
+static const ui_menu_ops_t menu_ops = {sys_get, sys_set, sys_action, NULL, NULL, NULL};
 static ui_menu_t menu;
 
 uint32_t gen_ui_state(void) { return ui_menu_state(&menu); }
@@ -119,6 +119,7 @@ static void fill(ui_gen_view_t *v) {
     v->rate = gen_srate();
     v->levels_fixed = gen_levels_fixed();
     v->load50 = gen_load_ohm() != 0;
+    v->lent_mv = (uint16_t)gen_lent();
     uint8_t rows[UI_GEN_ROWS_MAX];
     int n = ui_gen_rows(v, rows);
     if (sel >= n) sel = (uint8_t)(n - 1);
@@ -264,6 +265,8 @@ void gen_ui_repeat(int key, uint32_t now) {
     }
     if (editing || key == KEY_UP || key == KEY_DOWN) gen_ui_key(key, now);
 }
+
+bool gen_ui_toast_free(uint32_t now) { return (int32_t)(now - toast_until) >= 0 || !strncmp(view.toast, "FPGA", 4); }
 
 void gen_ui_toast(const char *text, uint32_t now) {
     toast(text, "", now);

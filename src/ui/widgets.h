@@ -66,8 +66,9 @@ uint8_t ui_channel_colour(int ch);
 
 // The top bars' text row from Y: its capitals centred on the pills (rows 1-17)
 int ui_readout_y(int y);
-// A trigger edge, 9 x 11 from x, y: a step with an arrowhead pointing up (rising) or down; returns its right end
-int ui_edge_icon(int x, int y, bool falling, uint8_t c);
+// A trigger edge, 9 x 11 from x, y: a step with an arrowhead pointing up (0, rising) or down (1), or both between the two
+// levels (2, either; scope.h's enum scope_edge); returns its right end
+int ui_edge_icon(int x, int y, unsigned edge, uint8_t c);
 
 // A strip item (scope_screen.c): a label and its value
 typedef struct {
@@ -95,7 +96,8 @@ typedef struct {
     uint8_t colour;
 } ui_trend_t;
 
-void ui_trend(int x, int y, int w, int h, const ui_trend_t *t);
+// MOST rows crossed (two colour runs each: docs/internals.md "Run limit"): a noisier trend gets bars of 2-32 readings
+void ui_trend(int x, int y, int w, int h, const ui_trend_t *t, int most);
 
 // Message box centred on the screen; TEXT may hold '\n'
 void ui_msgbox(const char *title, const char *text, uint8_t accent);  // a line with tabs: a table's row

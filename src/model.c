@@ -1,5 +1,7 @@
 #include "model.h"
 
+#include "hot.h"
+
 #include <stddef.h>
 #include <string.h>
 
@@ -20,7 +22,7 @@ static void set_name(struct model *m, const char *digits) {
     *p = 0;
 }
 
-void model_parse(const uint8_t *rec, struct model *m) {
+SLOW void model_parse(const uint8_t *rec, struct model *m) {
     char s[REC_MODEL_LEN + 1];
     memcpy(s, rec + REC_MODEL, REC_MODEL_LEN);
     s[REC_MODEL_LEN] = 0;

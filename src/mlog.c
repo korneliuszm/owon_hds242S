@@ -5,6 +5,7 @@
 #include "clock.h"
 #include "crc32.h"
 #include "dataflash.h"
+#include "hot.h"
 #include "logcsv.h"
 
 #define N DF_MLOG_SECTORS
@@ -17,7 +18,7 @@
 
 _Static_assert(TAG_LEN + MLOG_ROWS_PER_SECTOR * ROW_LEN == DF_SECTOR, "a sector holds its tag and rows");
 _Static_assert(N < 0x1000000U, "a sector index fits the tag's 24 bits");
-_Static_assert(METER_FUNC_COUNT < 32, "the function fits 5 bits");
+_Static_assert(METER_FUNC_COUNT < METER_LOG_CLAMP_DC && METER_LOG_CLAMP_AC < 32, "the function fits 5 bits");
 
 static const uint16_t secs[MLOG_INTERVALS] = {1, 2, 5, 10, 30, 60, 120, 300, 600};
 static const char *const inames[MLOG_INTERVALS] = {"1 s", "2 s", "5 s", "10 s", "30 s", "1 min", "2 min", "5 min", "10 min"};
@@ -183,7 +184,7 @@ static bool write_row(const struct mlog_sample *s) {
     memcpy(&vb, &v, 4);
     uint8_t r[ROW_LEN];
     wr32(r, vb);
-    wr32(r + 4, tenths | (uint32_t)(s->func < METER_FUNC_COUNT ? s->func : METER_FUNC_COUNT) << 27);
+    wr32(r + 4, tenths | (uint32_t)(s->func < METER_FUNC_COUNT || s->func >= METER_LOG_CLAMP_DC ? s->func : METER_FUNC_COUNT) << 27);
     wr32(r + 8, row_check(g->session, r));
     uint32_t a = row_addr(idx, i % MLOG_ROWS_PER_SECTOR);
     if (!df_program(a, r, 8) || !df_program(a + 8U, r + 8, 4)) return false;  // the check last
@@ -303,7 +304,7 @@ static uint32_t last_rows(uint32_t session, uint16_t idx) {
     return lo;
 }
 
-void mlog_init(void) {
+SLOW void mlog_init(void) {
     memset(&L, 0, sizeof L);
     L.next_session = 1;
     L.ready = -1;

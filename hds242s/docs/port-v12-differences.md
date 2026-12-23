@@ -27,7 +27,7 @@ addresses) booting the stock V12.1 app to its first LCD frames. FreeHDS's V8 fac
 | Unit record (`CAL_REC`) | `0x0807D800` | `0x080FD000` (calibration up to `0x080FFFFF`) | `cal.h` `REC_BASE`, `vfat.h`, `usb_files.h` |
 | LCD panel bridge register | `0xFC` | `0xFD` (table entry `0xC6`) | `fpga_regs.h` `FPGA_PANEL` per board |
 | ADC (marking) | MXT2088 | MXT2144 | check V/div codes and gain in the step 3 sweeps |
-| FPGA image | V8 image | 742 437 bytes, its own content | FreeHDS never writes the FPGA flash: nothing to do |
+| FPGA image | V8 image | 742 437 bytes, its own content | Stock's design stays; FreeHDS's own needs the work under "Our gateware" below |
 
 ## Suggested V12 layout (for step 2)
 
@@ -84,9 +84,24 @@ ignored. A program in RAM found that a single write after a fixed delay works on
 before 2.5 ms, at 3 ms not, from 4 ms yes; other timebases differ), while `11` = 1 repeated every ms until `4E` came
 in 7 of 7 tries after 1-14 ms (500 us/div 7-9 ms). `3B` does fall after `3A` = 1 and returns in about 8 us: its
 earlier "always 1" was SWD's slowness. FreeHDS on V12 now repeats `11` = 1 every ms while waiting for `4E`
-(`src/deepread.c` `wait_mode`). With that done over SWD, the scope's decoder read a CH341's "FreeHDS 0123" at 9600
+(`src/scope_hw_stock.c` `wait_mode`). With that done over SWD, the scope's decoder read a CH341's "FreeHDS 0123" at 9600
 and 115200 baud (auto baud), no timeouts, about 48 polls a second. Slower timebases than index `0x11` are unchecked.
 
 Slow timebases: the wait for `4E` lasts about one record (5 ms/div 73 ms, 50 ms/div about 800 ms; from 100 ms/div past
 the 1 s limit). On V12 decode skips records over 350 ms with "too slow" (`src/decode_scpi.c`), and the scope screen
 leaves at least twice a capture's time free before the next (`src/scope_ui.c`).
+
+## Our gateware (since the merge of FreeHDS 0.23.0): not installed on V12 yet
+
+FreeHDS 0.20.0 brought its own FPGA design (`docs/gateware.md`), tested by its author on an HDS242S with 512 KB. On V12 the firmware contains it
+all, but the scope runs Owon's design and **the installer refuses to replace it, on purpose**:
+
+- `GWI_STOCK_CRC` (`src/gwinstall.h`) is V8's image, `0xE9967213`. V12's slot has CRC-32 `0x01DF5F91` (the slot's 0xC0000 bytes of the unit's
+  backup). Don't add it before the next point is done: a stored image installs by itself (`gwauto.c`), so that CRC is what holds it back.
+- **Balls:** `tools/re/fpgaio.py` on the V12 image shows the same 113 balls as V8's, each with the same direction (109 in
+  `gateware/constraints/balls.csv` and the configuration flash's T3, R11, P10, T10). **Which signal each one carries is unproven.** That takes
+  `tools/re/fabric/trace.py`, whose map `out/fabric/fabric-map.json` is learnt from designs built with Anlogic's TD. A ball with another
+  signal could drive against the ADC or the MCU.
+- **Panel port:** V12's stock design forwards the panel's setup from register `FD`, our gateware from `FC` as V8. `src/lcd.c` reads the
+  gateware's ID (`FH`, `DS`) and takes `FC` then; it is part of the loader (V28). Not yet run under that gateware.
+- The decode logs lay where the FPGA image is kept in the data flash; they moved to `0x607000`-`0x696FFF` (`src/dflash_layout.h`).

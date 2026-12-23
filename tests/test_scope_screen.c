@@ -86,6 +86,47 @@ static void test_readout(void) {
     CHECK(w.start == 3699 - 49 + 9, "200 ns: 1C + 22 + 7 x 2 - 5, as deepcheck window found: %d", (int)w.start);
 }
 
+// Where a column is under a sample, the window's 1/65536 map puts the capture's trigger sample at column 148 - h (x 160 - h).
+// The same rule gives the starts measured with whole samples a column, to a quarter of a sample: that is its evidence.
+static void test_interpolated(void) {
+    struct scope_window w;
+    static const int32_t hs[] = {0, 37, -140, 400};
+    scope_set_display(2, false);
+    scope_set_hoff(0);
+    for (unsigned tb = 4; tb <= 6; tb++) {  // 100, 200 and 500 ns/div, one channel: exact on the scope (deepcheck window)
+        scope_set_timebase(tb);
+        scope_window(&w);
+        CHECK(w.col16 == 0 && fabs(w.trig - 148.0 * w.step - w.start) <= 0.26, "%s: start %d, by the trigger %.2f",
+              timebase_name(tb), (int)w.start, w.trig - 148.0 * w.step);
+    }
+    for (int two = 0; two < 2; two++) {
+        scope_set_display(2, two);
+        for (unsigned tb = 0; tb <= 5; tb++) {
+            CHECK(scope_set_timebase(tb), "timebase %u", tb);
+            for (unsigned k = 0; k < 4; k++) {
+                CHECK(scope_set_hoff(hs[k]), "offset %d", (int)hs[k]);
+                for (int stopped = 0; stopped < 2; stopped++) {
+                    scope_run(!stopped);
+                    scope_poll();
+                    scope_window(&w);
+                    double per = w.rate_hz * (double)timebase_ns(tb) * 1e-9 / 25;
+                    if (per > 0.99) {
+                        CHECK(w.col16 == 0, "%s, %d channels: whole samples", timebase_name(tb), two + 1);
+                        continue;
+                    }
+                    double at = ((double)w.trig * 65536 - (double)w.start16) / w.col16;
+                    CHECK(fabs(w.col16 / 65536.0 / per - 1) < 1e-3 && fabs(at - (148 - hs[k])) < 0.02,
+                          "%s, %d channels, offset %d: %.4f samples a column, want %.4f; the trigger at column %.3f",
+                          timebase_name(tb), two + 1, (int)hs[k], w.col16 / 65536.0, per, at);
+                }
+                scope_run(true);
+            }
+            scope_set_hoff(0);
+        }
+    }
+    scope_set_display(2, false);
+}
+
 static void test_measure(void) {
     scope_init();
     struct scope_meas m;
@@ -132,6 +173,7 @@ static void test_counter_flicker(void) {
 
 int main(void) {
     test_readout();
+    test_interpolated();
     test_measure();
     test_counter_flicker();
     printf("%d checks, %d failures\n", checks, failures);
