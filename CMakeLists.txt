@@ -189,6 +189,10 @@ endfunction()
 # Our own memset (newlib-nano's is a byte loop): not to be turned back into a call to itself
 set_source_files_properties(src/fastmem.c PROPERTIES COMPILE_OPTIONS "-ffreestanding;-fno-tree-loop-distribute-patterns")
 
+# The diagnostic pages' strings and tables go after the fast flash with their code (ld/app.ld.in). Merged string
+# sections can't: ld emits them where the first file's strings are
+set_source_files_properties(src/mbdiag_view.c PROPERTIES COMPILE_OPTIONS "-fno-merge-constants")
+
 add_app(app COMPOSITE)
 
 add_custom_command(OUTPUT install.bin
