@@ -28,6 +28,11 @@ bool dig_levels(const int8_t *s, uint32_t n, struct dig_level *lv);
 // Comparator with hysteresis: goes high above hi, low below lo; invert flips the result.
 // bits needs (n + 7) / 8 bytes.
 void dig_threshold(const int8_t *s, uint32_t n, const struct dig_level *lv, bool invert, uint8_t *bits);
+// Both over a record in pieces of whole bytes: its values counted (HIST zeroed first), the levels from N counts (1 or
+// more), then each piece thresholded with the state the last one left (first: 1 above the middle)
+void dig_count(const int8_t *s, uint32_t n, uint32_t hist[256]);
+bool dig_hist_levels(const uint32_t hist[256], uint32_t n, struct dig_level *lv);
+void dig_threshold_on(const int8_t *s, uint32_t n, const struct dig_level *lv, bool invert, uint8_t *bits, int *state);
 
 // --- results -------------------------------------------------------------------------------------------
 
@@ -58,10 +63,15 @@ struct dec_result {
     struct dec_item *item;
     uint16_t cap, n;
     bool overflow;  // more frames than cap: the rest were dropped
+    uint32_t lost;  // the last dropped item's end (0: none)
+    uint32_t keep;  // the caller's, kept by dec_reset: a full list first drops its items that end before this sample
+    uint32_t good;  // CAN: frames read right to the end of their EOF, listed or dropped
+    uint32_t cut;   // the first item's start a full list refused (0: none): it and all after it are missing
 };
 
 void dec_reset(struct dec_result *r);
-void dec_push(struct dec_result *r, uint32_t start, uint32_t end, uint32_t value, unsigned flags);
+// False: dropped. A push that made room has moved the items kept to the list's start.
+bool dec_push(struct dec_result *r, uint32_t start, uint32_t end, uint32_t value, unsigned flags);
 
 // --- UART ----------------------------------------------------------------------------------------------
 
@@ -114,7 +124,7 @@ int i2c_decode(const struct dig *sda, const struct dig *scl, struct dec_result *
 // UART bytes (uart_decode's, in place) grouped into frames by 3.5 characters of silence (1750 us above 19200 baud):
 // the address (DEC_F_ADDR), the function (DEC_F_CMD), the data, and the CRC-16 as one item (DEC_F_STOP, value low
 // byte first as sent; DEC_F_PARITY: wrong). A frame needs the silence before it (the record's start counts); bytes
-// after less are dropped. One cut by the record's end has no CRC item. spus: samples per microsecond.
+// after less are dropped. One cut by the record's end, or by a full list's, has no CRC item. spus: samples per microsecond.
 // Per-item diagnostics for CRC bytes, before merging UART parity with CRC for DEC:DATA?.
 enum { MB_CRC_PARITY = 1, MB_CRC_GAP = 2 };
 void modbus_frames_meta(struct dec_result *r, uint32_t n, float spb, const struct uart_fmt *f, uint32_t baud, float spus, uint8_t *detail);
@@ -134,7 +144,7 @@ uint8_t onewire_crc(uint8_t crc, uint8_t b);
 
 // --- MDIO ----------------------------------------------------------------------------------------------
 
-// Clause 22 frames on MDC and MDIO (latched on MDC's rising edge; idle high): a 0 after at least one idle 1 starts one.
+// Clause 22 frames on MDC and MDIO (read at the sample before MDC's rising edge; idle high): a 0 after at least one idle 1 starts one.
 // Two items a frame: the header (value PHY | register << 8 | op << 16; DEC_F_ADDR; DEC_F_READ: op 1x; DEC_F_EXT: start
 // bits 00, a clause 45 frame read by position) and the 16 data bits (DEC_F_STOP; DEC_F_ACK: a read's turnaround
 // answered by the PHY, always on a write; DEC_F_FRAMING: op 00/11 or a write's turnaround not 10). A frame cut by the
@@ -179,7 +189,8 @@ int ws2812_decode(const struct dig *d, float spus, struct dec_result *r);
 // DEC_F_BRS; the DLC in DEC_F_DLC), the data bytes, and the CRC (DEC_F_STOP; DEC_F_FD; DEC_F_PARITY: it or FD's stuff
 // count doesn't match; DEC_F_ACK: acknowledged). DEC_F_FRAMING: a stuff or form error, or a data phase under
 // CAN_MIN_SPB (the frame ends there). A frame starts only after 7 recessive bits, so one cut by the record's start
-// is skipped.
+// is skipped. dec_result.good counts the frames without an error whose EOF (7 recessive bits) is there too: a list of
+// cap 0 asks whether a line reads as CAN at all.
 #define CAN_MIN_SPB 4.0f
 struct can_cfg {
     float spb, sp, dspb, dsp;
@@ -210,5 +221,8 @@ struct dec_label {
 // Frames overlapping the window: column c shows samples start + c * step .. + step - 1
 unsigned dec_visible(const struct dec_result *r, int32_t start, uint32_t step, uint32_t columns,
                      struct dec_label *out, unsigned max);
+// The same with both in 1/65536 sample: our gateware's columns, and interpolated ones, aren't whole samples
+unsigned dec_visible16(const struct dec_result *r, int64_t start, uint32_t step, uint32_t columns,
+                       struct dec_label *out, unsigned max);
 
 #endif

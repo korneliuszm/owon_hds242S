@@ -115,14 +115,17 @@ void uart_trial(const struct dig *d, float spb, const struct uart_fmt *f, struct
 }
 
 #define RUN_BINS 512U  // pulse lengths counted up to 511 samples; longer ones can't set the bit time
+#define RUN_BINS 512U  // pulse lengths counted up to 511 steps of 2^shift samples; longer ones can't set the bit time
+// From this many samples bits too long for single steps are counted in eights
+#define LONG_RECORD 8192U
 
-float uart_bit_samples(const struct dig *d) {
+static float bit_steps(const struct dig *d, unsigned shift) {
     uint8_t hist[RUN_BINS] = {0};  // saturating counts: plenty for an estimate, half the stack
     uint32_t total = 0, i = dig_find(d, 0, !dig_at(d, 0));  // skip the first, cut-off run
     while (i < d->n) {
         uint32_t j = dig_find(d, i, !dig_at(d, i));
         if (j >= d->n) break;  // the last run is cut off too
-        uint32_t len = j - i;
+        uint32_t len = (j - i) >> shift;
         if (len < RUN_BINS) {
             if (hist[len] < 255) {
                 hist[len]++;
@@ -156,6 +159,13 @@ float uart_bit_samples(const struct dig *d) {
         return p;
     }
     return 0;
+}
+
+float uart_bit_samples(const struct dig *d) {
+    float p = bit_steps(d, 0);
+    if (p > 0 || d->n < LONG_RECORD) return p;
+    p = bit_steps(d, 3);
+    return p > 0 ? (p + 0.5f) * 8.0f : 0;  // lengths were rounded down
 }
 
 uint32_t uart_snap_baud(float baud) {

@@ -12,7 +12,7 @@ enum { UI_LINK_STARTING, UI_LINK_OK, UI_LINK_STALLED, UI_LINK_DOWN };  // meter.
 
 // Plain data; pointers only to static strings, so views compare by their bytes (gfx_view_hash; clear it before filling)
 typedef struct {
-    char func[8];          // status-bar tag: "DC V", "AC mA", "OHM"...
+    char func[10];         // status-bar tag: "DC V", "AC mA", "OHM", "CLAMP AC"...
     bool big;              // no trend graph, the reading larger
     bool current;          // a current path is selected: red status bar, reading in red
     const char *jack;      // in current: the jack to use ("A jack") in the state row; NULL for none
@@ -26,6 +26,7 @@ typedef struct {
     bool autohold, held;   // auto hold is on (waiting for a steady reading); and a reading is held
     bool hv;               // the voltage warning (meterfmt_hazard): the high-voltage mark
     uint8_t hv_colour;     // the digits' and unit's colour while it shows; 0 unchanged (White)
+    uint8_t alarm;         // the limit alarm (enum meteralarm_state): its tag, and the reading's colour in alarm
     uint8_t link;          // UI_LINK_*
     int battery;           // percent, < 0 unknown
     bool battery_low;      // below the warning threshold: the icon in red
@@ -37,6 +38,8 @@ typedef struct {
     char unit[10];         // "mV", "k" UI_OHM
     char rel_ref[16];      // reference while REL is on, e.g. "1.234 V"
     char dbm[20];          // AC V and AC mV with Meter > dBm on: "-12.3dBm", "-12.3dBm 600" UI_OHM; "" for none
+    char loop[32];         // the 4-20 mA loop: "122.0" UI_DEGREE "F 50.0%", "50.0% LOW", "OPEN"; "" for none
+    char clamp[16];        // a current clamp's factor, "100mV/A"; "" for none
     const char *note;      // a note under the reading: "SETTLING", "FAILED", "MISMATCH" (only with -DMETER_NOTES); NULL for none
     uint8_t note_colour;
     char min[16], max[16], avg[16];  // in the reading's unit and decimals, the unit left out

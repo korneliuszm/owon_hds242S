@@ -1,5 +1,9 @@
 #include "meter_screen.h"
 
+#include <string.h>
+
+#include "../meteralarm.h"
+
 // Rows below the status bar: the state row (HOLD, REL, auto hold; CURRENT and its jack), the digits with the unit
 // column at their right, Min/Avg/Max, the trend when shown, the soft keys
 #define STATE_Y 21
@@ -57,6 +61,29 @@ int ui_meter_permille(float value, const char *label) {
     return a >= fs ? 1000 : (int)(a / fs * 1000.0f + 0.5f);
 }
 
+static bool in_alarm(const ui_meter_view_t *v) { return v->alarm == METERALARM_HIGH || v->alarm == METERALARM_LOW; }
+
+// The digits' and unit's: the voltage warning's first, then the limit alarm's, then the current functions' red
+static uint8_t reading_colour(const ui_meter_view_t *v) {
+    return v->hv && v->hv_colour ? v->hv_colour : in_alarm(v) ? UI_ACCENT : v->current ? UI_RED : UI_TEXT;
+}
+
+// The limit alarm's tag between X and RIGHT, shorter where the bar is full: ALARM while it watches, muted and in
+// brackets while paused, lit with the limit passed
+static void alarm_tag(const ui_meter_view_t *v, int x, int right) {
+    static const char *const texts[][2] = {{"", ""}, {"(ALARM)", "(AL)"}, {"ALARM", "AL"}, {"ALARM HI", "HI"}, {"ALARM LO", "LO"}};
+    if (v->alarm == METERALARM_IDLE || v->alarm > METERALARM_LOW) return;
+    const char *const *t = texts[v->alarm];
+    int room = right - x - (in_alarm(v) ? 8 : 2);  // a lit tag has a border
+    int k = gfx_text_width(t[0], &font_small) > room;
+    if (k && gfx_text_width(t[1], &font_small) > room) return;
+    if (in_alarm(v)) {
+        ui_tag(x, 1, 17, t[k], &font_small, v->current ? UI_WHITE : UI_ACCENT, UI_BLACK);
+    } else {
+        gfx_text(x, ui_readout_y(0), t[k], &font_small, v->current ? UI_WHITE : v->alarm == METERALARM_PAUSED ? UI_MUTED : UI_TEXT);
+    }
+}
+
 static void status_bar(const ui_meter_view_t *v) {
     uint8_t text = v->current ? UI_WHITE : UI_TEXT;  // current mode: the whole bar red, nobody can miss it
     gfx_fill(0, 0, GFX_W, UI_STATUS_H - 1, v->current ? UI_RED : UI_BG);
@@ -64,11 +91,12 @@ static void status_bar(const ui_meter_view_t *v) {
     int x = ui_tag(2, 1, 17, v->func, &font_small, v->current ? UI_WHITE : UI_CH1,
                    v->current ? UI_RED : UI_BLACK) + 6;
     if (v->have_frame && v->ranged) {
-        x = gfx_text(x, ui_readout_y(0), v->autorange ? "AUTO" : "MANUAL", &font_small,
+        const char *manual = v->rec && v->alarm ? "MAN" : "MANUAL";  // both tags after it: no room for the word
+        x = gfx_text(x, ui_readout_y(0), v->autorange ? "AUTO" : manual, &font_small,
                      v->autorange || v->current ? text : UI_ACCENT) + 6;
     }
     if (v->have_frame && v->range[0]) x = gfx_text(x, ui_readout_y(0), v->range, &font_small, text) + 6;
-    if (v->rec) ui_tag(x, 1, 17, "REC", &font_small, v->current ? UI_WHITE : UI_RED, v->current ? UI_RED : UI_WHITE);
+    if (v->rec) x = ui_tag(x, 1, 17, "REC", &font_small, v->current ? UI_WHITE : UI_RED, v->current ? UI_RED : UI_WHITE) + 4;
 
     int r = GFX_W - 2 - 17, sy = ui_readout_y(0);
     ui_battery(r, 5, v->battery, v->battery_low, v->battery_charging);
@@ -83,6 +111,7 @@ static void status_bar(const ui_meter_view_t *v) {
         r -= gfx_text_width(ln, &font_small);
         gfx_text(r, sy, ln, &font_small, v->current ? UI_WHITE : UI_ACCENT);
     }
+    alarm_tag(v, x, r);
 }
 
 // What changes the reading's meaning, next to it: HOLD or auto hold, REL and its reference; in current mode the
@@ -98,6 +127,7 @@ static void state_row(const ui_meter_view_t *v) {
     if (v->current) {
         x = gfx_text(x, ty, "CURRENT", &font_medium, UI_RED) + 8;
         if (v->jack) gfx_text(x, ty, v->jack, &font_medium, UI_TEXT);
+        if (v->loop[0]) gfx_text(right - gfx_text_width(v->loop, &font_medium), ty, v->loop, &font_medium, UI_TEXT);
         return;
     }
     if (v->hold) {
@@ -107,9 +137,14 @@ static void state_row(const ui_meter_view_t *v) {
     } else if (v->autohold) {
         x = gfx_text(x, ty, "AUTO HOLD", &font_medium, UI_MUTED) + 8;  // armed: waiting for a steady reading
     }
+    if (v->clamp[0]) {  // a clamp's factor, right-aligned
+        right -= gfx_text_width(v->clamp, &font_medium);
+        gfx_text(right, ty, v->clamp, &font_medium, UI_CH1);  // the pill's yellow: CLAMP DC and it belong together
+        right -= 8;
+    }
     if (v->rel) {
         x = ui_tag(x, STATE_Y, STATE_H, "REL", &font_medium, UI_VIOLET, UI_BLACK) + 6;
-        gfx_text(x, ty, v->rel_ref, &font_medium, UI_TEXT);
+        if (!v->clamp[0] || x + gfx_text_width(v->rel_ref, &font_medium) <= right) gfx_text(x, ty, v->rel_ref, &font_medium, UI_TEXT);
     }
     if (v->note) {  // right-aligned
         int w = gfx_text_width(v->note, &font_medium);
@@ -128,18 +163,26 @@ static int unit_column(const char *unit) {
     return gfx_text_width("M", &font_plex_unit) + gfx_text_width(u, &font_plex_unit);
 }
 
-static void unit(const ui_meter_view_t *v, int y) {  // right-aligned in Plex 30, Y its top
+// The font the unit is drawn in: Plex 30, or Helvetica 14 for a loop's unit it lacks (%, °F, psi)
+static const gfx_font_t *unit_font(const char *u) {
+    for (; *u; u++) {
+        if (!strchr(font_plex_unit.chars, *u)) return &font_medium;
+    }
+    return &font_plex_unit;
+}
+
+static void unit(const ui_meter_view_t *v, int y) {  // right-aligned, Y its top
     if (!v->have || !v->unit[0]) return;
-    int uw = gfx_text_width(v->unit, &font_plex_unit);
-    uint8_t c = v->hv && v->hv_colour ? v->hv_colour : v->current ? UI_RED : UI_TEXT;
-    gfx_text(GFX_W - MARGIN - uw, y, v->unit, &font_plex_unit, c);
+    const gfx_font_t *f = unit_font(v->unit);
+    int uw = gfx_text_width(v->unit, f);
+    gfx_text(GFX_W - MARGIN - uw, y + font_plex_unit.ascent - f->ascent, v->unit, f, reading_colour(v));  // on Plex's baseline
 }
 
 // The digits centred in the space below the state row (BOTTOM: its end): across the width in the big view (the unit is
 // placed by the caller), beside a unit column on their baseline in the trend view. Returns the digits' bottom.
 static int reading(const ui_meter_view_t *v, int bottom) {
     int w = GFX_W - 2 * MARGIN - (v->big ? 0 : unit_column(v->unit) + 6), h = bottom - DIGITS_Y;
-    uint8_t c = v->hv && v->hv_colour && v->have ? v->hv_colour : v->current ? UI_RED : v->have ? UI_TEXT : UI_MUTED;
+    uint8_t c = v->have ? reading_colour(v) : v->current ? UI_RED : UI_MUTED;
     int dh = ui_meter_digits(MARGIN, DIGITS_Y, w, h, v->have ? v->reading : "----", c);
     if (!v->big) unit(v, DIGITS_Y + (h + dh) / 2 - font_plex_unit.ascent);  // on the digits' baseline
     return DIGITS_Y + (h + dh) / 2;
@@ -231,7 +274,7 @@ void ui_meter_draw(const ui_meter_view_t *v) {
             debug_line(v, y);
             y += DEBUG_H;
         }
-        ui_trend(MARGIN, y, GFX_W - 2 * MARGIN, KEYS_Y - 5 - y, &v->trend);
+        ui_trend(MARGIN, y, GFX_W - 2 * MARGIN, KEYS_Y - 5 - y, &v->trend, v->debug ? 300 : 600);  // the raw frame takes 800 runs
     }
     ui_key_t k[4];
     for (int i = 0; i < 4; i++) {

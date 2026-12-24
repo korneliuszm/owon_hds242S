@@ -1,14 +1,19 @@
 // Host tests for the UI toolkit: pixel layout, clipping, text width, dirty rows, menu and number editor keys.
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "gen.h"
 #include "genwave.h"
 #include "keys.h"
+#include "meterfmt.h"
+#include "meteralarm.h"
+#include "meterclamp.h"
+#include "meterloop.h"
+#include "scope.h"
 #include "timebase.h"
 #include "ui/fonts.h"
 #include "ui/gen_screen.h"
-#include "ui/loader_screen.h"
 #include "ui/gfx.h"
 #include "ui/menu.h"
 #include "ui/menu_scope.h"
@@ -316,6 +321,115 @@ static void test_numedit(void) {
 }
 
 // Meter screen helpers: unit glyphs and the bar graph's share of the range
+static bool has_glyphs(const char *s, const gfx_font_t *f) {
+    for (; *s; s++) {
+        unsigned c = (uint8_t)*s;
+        if (f->chars ? !strchr(f->chars, *s) : c < 0x20 || c == 0x7F || c >= 0x80U + f->extra) return false;
+    }
+    return true;
+}
+
+// The unit of every reading the frame decoder accepts is drawn in font_plex_unit: one character it lacks would drop the
+// unit to the medium font. "?" (no unit) isn't in it: no reading has it. The loop's own units need the medium font
+static void test_meter_units(void) {
+    char seen[32][sizeof ((ui_meter_view_t *)0)->unit];
+    unsigned n = 0;
+    for (unsigned k = 0; k < 1U << 18; k++) {  // the function and bytes 4-7's bits that decode_unit and the sub-function read
+        const uint8_t raw[METER_FRAME_LEN] = {(uint8_t)(k >> 14 << 4), 0, 1, (uint8_t)(k >> 13 & 1U) << 1, k >> 10 & 7U,
+                                              (uint8_t)((k >> 8 & 3U) << 6), k & 0xFFU};
+        struct meter_decoded d;
+        meterfmt_decode(raw, &d);
+        if (!d.valid) continue;
+        char u[sizeof seen[0]];
+        ui_meter_text(u, sizeof u, d.unit);
+        unsigned i = 0;
+        while (i < n && strcmp(seen[i], u)) i++;
+        if (i < n) continue;
+        CHECK(n < 32);
+        if (n == 32) return;
+        memcpy(seen[n++], u, sizeof u);
+        if (!has_glyphs(u, &font_plex_unit)) printf("meter unit \"%s\" (%s): not in font_plex_unit\n", u, d.unit);
+        CHECK(u[0] && has_glyphs(u, &font_plex_unit));
+    }
+    static const char *const known[] = {"V", "mV", "A", "mA", UI_OHM, "k" UI_OHM, "M" UI_OHM, "nF", UI_MICRO "F", "mF", "Hz", "kHz", "MHz"};
+    for (unsigned i = 0; i < sizeof known / sizeof known[0]; i++) {  // the sweep reached them all
+        unsigned j = 0;
+        while (j < n && strcmp(seen[j], known[i])) j++;
+        CHECK(j < n);
+    }
+    CHECK(!has_glyphs("?", &font_plex_unit));
+    for (int i = 0; meterloop_unit_names[i]; i++) CHECK(has_glyphs(meterloop_unit_names[i], &font_medium));
+}
+
+// The leftmost and rightmost column where the status bar differs between two views, false if none
+static bool bar_differs(const ui_meter_view_t *a, const ui_meter_view_t *b, int *first, int *last) {
+    static uint8_t was[UI_STATUS_H][GFX_W];
+    ui_meter_draw(a);
+    for (int y = 0; y < UI_STATUS_H; y++) {
+        for (int x = 0; x < GFX_W; x++) was[y][x] = gfx_get(x, y);
+    }
+    ui_meter_draw(b);
+    *first = GFX_W, *last = -1;
+    for (int y = 0; y < UI_STATUS_H; y++) {
+        for (int x = 0; x < GFX_W; x++) {
+            if (was[y][x] == gfx_get(x, y)) continue;
+            if (x < *first) *first = x;
+            if (x > *last) *last = x;
+        }
+    }
+    return *last >= 0;
+}
+
+// The limit alarm's tag beside everything the status bar can hold with a reading: clear of the marks at the right
+static void test_meter_alarm(void) {
+    static const struct { const char *func, *range; bool ranged, current; } views[] = {
+        {"CLAMP DC", "200mV", true, false}, {"CLAMP AC", "1000V", true, false}, {"AC mV", "200mV", true, false},
+        {"RES", "200k" UI_OHM, true, false}, {"RES", "100M" UI_OHM, true, false}, {"CAP", "200" UI_MICRO "F", true, false},
+        {"AC mA", "200mA", false, true}, {"4-20mA", "200mA", false, true}, {"DIODE", "", false, false}};
+    for (unsigned i = 0; i < sizeof views / sizeof views[0]; i++) {
+        ui_meter_view_t v, bare;
+        memset(&v, 0, sizeof v);
+        strcpy(v.func, views[i].func);
+        strcpy(v.range, views[i].range);
+        v.ranged = views[i].ranged;
+        v.current = views[i].current;
+        v.have_frame = v.have = v.rec = true;  // MANUAL, the wider
+        v.link = UI_LINK_OK;
+        v.battery = 100;
+        strcpy(v.reading, "12.345");
+        strcpy(v.unit, "V");
+        bare = v;
+        v.usb = v.ble = true;
+        int marks, end, x0, x1;
+        CHECK(bar_differs(&bare, &v, &marks, &end));
+        for (int a = METERALARM_PAUSED; a <= METERALARM_LOW; a++) {
+            bare = v;
+            bare.alarm = METERALARM_LOW + 1;  // no such state: the same bar without a tag
+            v.alarm = (uint8_t)a;
+            bool drawn = bar_differs(&bare, &v, &x0, &x1);
+            CHECK(drawn && x1 - x0 >= 8 && x1 < marks);
+            if (!drawn || x1 >= marks) printf("  %s %s: the alarm's tag %d-%d, the marks from %d\n", v.func, v.range, x0, x1, marks);
+        }
+        // The reading's colour: the voltage warning's before the alarm's, that before the current functions' red
+        v.alarm = METERALARM_LOW;
+        ui_meter_draw(&v);
+        int orange = count(UI_ACCENT);
+        v.hv = true, v.hv_colour = UI_PINK;
+        ui_meter_draw(&v);
+        CHECK(count(UI_PINK) > 500 && count(UI_ACCENT) < orange - 500);
+        v.hv_colour = 0;  // White: the warning leaves the reading as it is
+        ui_meter_draw(&v);
+        CHECK(count(UI_PINK) == 0 && count(UI_ACCENT) >= orange);
+        v.alarm = METERALARM_WATCH, v.hv = false;
+        ui_meter_draw(&v);
+        CHECK(count(UI_ACCENT) < orange - 500);
+    }
+    for (int i = 0; meteralarm_unit_names[i]; i++) CHECK(has_glyphs(meteralarm_unit_names[i], &font_medium));
+    for (int i = 0; meterclamp_preset_names[i]; i++) CHECK(has_glyphs(meterclamp_preset_names[i], &font_medium));
+    static const char *const toasts[] = {"Alarm paused in this function", "Alarm paused: set in Loop"};
+    for (int i = 0; i < 2; i++) CHECK(strlen(toasts[i]) < sizeof ((ui_meter_view_t *)0)->toast && gfx_text_width(toasts[i], &font_medium) < GFX_W - 16);
+}
+
 static void test_meter_screen(void) {
     char b[16];
     ui_meter_text(b, sizeof b, "kOHM");
@@ -406,7 +520,7 @@ static void test_meter_screen(void) {
     ring[7] = 6;
     v.trend = (ui_trend_t){ring, ring, 8, 0, 8, 8, 0.1f, "V", 0, UI_CH2};
     gfx_clear(UI_BG);
-    ui_trend(20, 100, 200, 50, &v.trend);
+    ui_trend(20, 100, 200, 50, &v.trend, 1000);
     int in = 0, out = 0;
     for (int y = 0; y < GFX_H; y++) {
         for (int x = 0; x < GFX_W; x++) {
@@ -421,7 +535,7 @@ static void test_meter_screen(void) {
     static float lo[3] = {2, 1, 2}, hi[3] = {2, 3, 2};
     v.trend = (ui_trend_t){lo, hi, 3, 0, 3, 3, 0.1f, "V", "10s", UI_CH2};
     gfx_clear(UI_BG);
-    ui_trend(20, 100, 200, 50, &v.trend);
+    ui_trend(20, 100, 200, 50, &v.trend, 1000);
     int bar = 0, point = 0;
     for (int y = 100; y < 150; y++) {
         bar += gfx_get(91, y) == UI_CH2;   // the middle column of three
@@ -452,6 +566,7 @@ static void test_gen_screen(void) {
     CHECK(ui_gen_wave(UI_GEN_SINE, 0.75f, 0, 0, 0) < -0.998f);
     CHECK(ui_gen_wave(UI_GEN_PULSE, 0.2f, 25, 0, 0) == 1 && ui_gen_wave(UI_GEN_PULSE, 0.3f, 25, 0, 0) == -1);
     CHECK(ui_gen_wave(UI_GEN_RAMP, 0.999f, 0, 100, 0) > 0.99f);  // 100 %: a rising saw
+    CHECK(ui_gen_wave(UI_GEN_TRI, 0.5f, 0, 100, 0) == 1 && ui_gen_wave(UI_GEN_TRI, 0.75f, 0, 100, 0) == 0);  // its own 50 %
     CHECK(ui_gen_wave(UI_GEN_RAMP, 0.25f, 0, 50, 0) == 0 && ui_gen_wave(UI_GEN_RAMP, 0.75f, 0, 50, 0) == 0);
 
     v.on = true;
@@ -521,24 +636,47 @@ static bool card_fits(const char *title, const char *value) {
 static void test_readout_fit(void) {
     static const char *const word[] = {"AUTO", "TRIG", "WAIT", "STOP"};
     for (int i = 0; i < 4; i++) CHECK(2 + gfx_text_width(word[i], &font_small) + 6 + 2 <= UI_SCOPE_READOUT_X);
-    // The edge, the source's tag and a level of four digits set over SCPI ("-4.800kV" at 1000X)
-    int trig = 9 + 3 + gfx_text_width("2", &font_small) + 6 + 3 + gfx_text_width("-4.800kV", &font_small);
+    // The edge, the source's tag and the widest level: whole counts, 200 at most (+-4 div from a trace at -+4 div:
+    // scope.c level_clamp), 25 a division, at every V/div (at the probe tip: 10 kV is 10 V at 1000X)
+    int level = 0;
+    char widest[24] = "";
+    for (int r = 0; ui_vdiv_names[r]; r++) {
+        const char *name = ui_vdiv_names[r];
+        int64_t vdiv_uv = strtol(name, NULL, 10) * (strstr(name, "mV") ? 1000LL : strstr(name, "kV") ? 1000000000LL : 1000000LL);
+        for (int n = -200; n <= 200; n++) {
+            char t[24] = "";
+            int w = gfx_text_width(ui_scope_level_text(t, n * vdiv_uv / 25), &font_small);
+            CHECK(strlen(t) < sizeof ((ui_scope_view_t *)0)->trig_level);
+            if (w > level) level = w, memcpy(widest, t, sizeof t);
+        }
+    }
+    CHECK(level > 0);
+    int trig = 9 + 3 + gfx_text_width("2", &font_small) + 6 + 3 + level;
     // From the right: the battery at "100%", the G, U and B pills (icons is 3 px left of the B pill), the record map,
     // the widest rate of every timebase and either channel count, 3 px apart, then the trigger
     int rate = 0;
-    char rs[16];
+    char rs[16], widest_rate[16] = "";
     for (unsigned i = 0; i < TIMEBASE_COUNT; i++) {
         for (int one = 0; one < 2; one++) {
             int w = gfx_text_width(ui_fmt_si_short(rs, (float)timebase_rate(i, one), "S/s"), &font_small);
-            rate = w > rate ? w : rate;
+            if (w > rate) rate = w, memcpy(widest_rate, rs, sizeof rs);
         }
     }
     int mx = ui_scope_map_x(), rx = mx - 3 - rate;
     ui_status_t s = {.running = true, .battery = 100, .usb = true, .gen = true, .ble = true};
     int icons = ui_status_bar(&s);
-    printf("top bar: trigger %d-%d, rate %d-%d, map %d-%d, pills from %d: %d px to spare\n", UI_SCOPE_READOUT_X,
-           UI_SCOPE_READOUT_X + trig, rx, mx - 3, mx, mx + UI_SCOPE_MAP_W, icons + 3, rx - 3 - UI_SCOPE_READOUT_X - trig);
-    CHECK(UI_SCOPE_READOUT_X + trig + 3 <= rx && mx + UI_SCOPE_MAP_W <= icons);
+    printf("top bar: trigger %d-%d (\"%s\"), rate %d-%d, map %d-%d, pills from %d: %d px between\n", UI_SCOPE_READOUT_X,
+           UI_SCOPE_READOUT_X + trig, widest, rx, mx - 3, mx, mx + UI_SCOPE_MAP_W, icons + 3, rx - UI_SCOPE_READOUT_X - trig);
+    CHECK(UI_SCOPE_READOUT_X + trig + 1 <= rx && mx + UI_SCOPE_MAP_W <= icons);
+    static ui_scope_view_t v;  // drawn: none of the level's pixels clipped by the rate
+    memset(&v, 0, sizeof v);
+    v.state = "AUTO", v.trig_ch = 1, v.trig_hidden = true;
+    memcpy(v.trig_level, widest, sizeof v.trig_level);
+    ui_scope_draw(&v, NULL);
+    int alone = count(UI_CH1);
+    memcpy(v.rate, widest_rate, sizeof v.rate);
+    ui_scope_draw(&v, NULL);
+    CHECK(alone > 0 && count(UI_CH1) == alone);
 }
 
 // The decode table's Data column holds its widest text inside the grid, and UART's (two digits, both marks) before Char
@@ -547,6 +685,40 @@ static void test_dec_table_fit(void) {
     for (int i = 0; i < 5; i++) CHECK(UI_DEC_DATA_X + gfx_text_width(widest[i], &font_small) + 4 <= UI_GRID_W);
     CHECK(UI_DEC_DATA_X + gfx_text_width("WW!?", &font_small) + 4 <= UI_DEC_CHAR_X);
     CHECK(sizeof ((ui_dec_row_t *)0)->data > strlen(widest[0]));
+}
+
+// The decode strip: a frame that starts under the tag is drawn from the tag's edge on, open there, its text in what shows
+// of it; one that ends under it, or 2 px past it, is not; nothing of any lies on the tag
+static void test_decode_strip(void) {
+    static const char *const tags[] = {"IR", "UART 9600", "RS-232 115200", "WS2812 no signal"};
+    static ui_scope_view_t v;
+    enum { Y = UI_KEYS_Y - 1 - 14, MID = Y + 2 };  // MID: above the text
+    static uint8_t bare[11 * GFX_W];
+    for (int t = 0; t < 4; t++) {
+        memset(&v, 0, sizeof v);
+        v.state = "STOP", v.trig_ch = 1, v.trig_hidden = true, v.cards = true;
+        strcpy(v.decode, tags[t]);
+        v.dec_colour = UI_CH1;
+        int first = ui_scope_dec_first(tags[t]), tx = UI_TRACE_X0 + first;
+        ui_scope_draw(&v, NULL);
+        for (int i = 0; i < 11 * GFX_W; i++) bare[i] = gfx_get(i % GFX_W, Y + 1 + i / GFX_W);
+        v.nlabels = 1;
+        for (int past = -1; past < 45; past++) {  // the frame's last column against the first free one
+            ui_dec_label_t l = {0, (int16_t)(first + past), "4B", false};
+            v.labels[0] = l;
+            ui_scope_draw(&v, NULL);
+            bool shown = past >= 2;
+            CHECK((gfx_get(tx + past, MID) == UI_CH1) == shown);                       // its right side
+            CHECK((gfx_get(tx, Y) == UI_CH1) == shown && (gfx_get(tx, MID) == UI_PANEL) == shown);  // the left one open
+            int text = 0, over = 0;
+            for (int x = tx; x < GFX_W; x++) for (int y = Y + 1; y < Y + 12; y++) text += gfx_get(x, y) == UI_TEXT;
+            for (int i = 0; i < 11 * GFX_W; i++) over += i % GFX_W < tx && gfx_get(i % GFX_W, Y + 1 + i / GFX_W) != bare[i];
+            CHECK(over == 0 && (text > 0) == (past + 1 >= gfx_text_width("4B", &font_small) + 2));
+        }
+        v.labels[0] = (ui_dec_label_t){(int16_t)first, (int16_t)(first + 20), "4B", true};  // clear of the tag: closed
+        ui_scope_draw(&v, NULL);
+        CHECK(gfx_get(tx, MID) == UI_RED && gfx_get(tx + 20, MID) == UI_RED && gfx_get(tx + 21, MID) != UI_RED);
+    }
 }
 
 // The record map: the record outlined, the window in grey where the samples put it, the trigger's T in its source's colour
@@ -591,6 +763,38 @@ static void test_softkey_fit(void) {
             ui_scope_scale_value(sv, sizeof sv, ui_vdiv_names[v], t);
             CHECK(card_fits("Scale CH2", sv));  // the quiet key shows the value alone, in the same width
         }
+    }
+    // Channel > Fine and Timebase > Fine at their widest digits, beside each other and the list's
+    static const char *const fine_v[] = {"88.8mV", "888mV", "8.88V", "88.8V", "888V", "8.88kV"};
+    static const char *const fine_t[] = {"88ns", "888ns", "8.88" UI_MICRO "s", "88.8" UI_MICRO "s", "888" UI_MICRO "s",
+                                         "8.88ms", "88.8ms", "888ms", "8.88s"};
+    for (int v = 0; v < 6; v++) {
+        char sv[24];
+        for (int t = 0; t < 9; t++) {
+            ui_scope_scale_value(sv, sizeof sv, fine_v[v], fine_t[t]);
+            CHECK(card_fits("Scale CH2", sv));
+        }
+        for (int t = 0; ui_timebase_names[t]; t++) {
+            ui_scope_scale_value(sv, sizeof sv, fine_v[v], ui_timebase_names[t]);
+            CHECK(card_fits("Scale CH2", sv));
+        }
+    }
+    for (int t = 0; t < 9; t++) {
+        for (int v = 0; ui_vdiv_names[v]; v++) {
+            char sv[24];
+            ui_scope_scale_value(sv, sizeof sv, ui_vdiv_names[v], fine_t[t]);
+            CHECK(card_fits("Scale CH2", sv));
+        }
+    }
+    static const char *const pair[][3] = {{"500mV", "5ns", "500mV 5ns"}, {"2.35V", "10ms", "2.35V 10ms"}, {"88.8mV", "8.88ms", "89mV 8.9ms"},
+                                          {"885mV", "888ms", "0.89V 0.89s"}, {"99.6mV", "8.88ms", "0.1V 8.88ms"},
+                                          {"200mV", "347" UI_MICRO "s", "0.2V 347" UI_MICRO "s"}, {"9.96kV", "88.8ms", "10kV 89ms"}, {"888mV", "888ns", ".89V 890ns"},
+                                          {"995mV", "888ms", "0.99V 0.89s"}, {"888mV", "999ms", "0.89V 0.99s"}, {"888mV", "995ns", ".89V 990ns"}};
+    for (unsigned i = 0; i < sizeof pair / sizeof pair[0]; i++) {  // as set where it fits, else to two digits
+        char sv[24];
+        ui_scope_scale_value(sv, sizeof sv, pair[i][0], pair[i][1]);
+        if (strcmp(sv, pair[i][2])) printf("%s and %s: %s\n", pair[i][0], pair[i][1], sv);
+        CHECK(!strcmp(sv, pair[i][2]));
     }
     for (int c = 0; ui_input_names[c]; c++) {  // F2: the channel, its coupling and probe
         for (int p = 0; ui_probe_names[p]; p++) {
@@ -704,7 +908,7 @@ static void set(uint16_t id, int32_t v) { store[id & 0xFF] = v; }
 static void act(uint16_t id) { actions += id == UI_SYS_DEFAULTS; }
 // As scope_ui.c: unknown ids (submenu rows have 0) are disabled, yet submenus must open
 static bool enabled(uint16_t id) { return id != UI_ACQ_MODE && id != 0; }  // Mode stands in for a disabled row
-static const ui_menu_ops_t ops = {get, set, act, enabled, NULL};
+static const ui_menu_ops_t ops = {get, set, act, enabled, NULL, NULL};
 
 static void test_menu(void) {
     ui_menu_t m;
@@ -904,7 +1108,7 @@ static void test_grid(void) {
     CHECK(!e.grid && ui_numedit_key(&e, KEY_UP) == UI_EDIT_CHANGED && e.value == 1100);
 
     // Settings > Generator > Frequency: Up and Down step the grid, the shape's limit (5 MHz here) wins
-    static const ui_menu_ops_t cops = {get, set_clamped, act, enabled, NULL};
+    static const ui_menu_ops_t cops = {get, set_clamped, act, enabled, NULL, NULL};
     ui_menu_t m;
     ui_menu_open(&m, &ui_gen_menu, &cops);
     ui_menu_key(&m, KEY_DOWN);
@@ -961,46 +1165,6 @@ static void test_progress_geometry(void) {
     CHECK(count(UI_MUTED) == 0);
 }
 
-static void test_loader_screen(void) {
-    ui_loader_view_t v = {.state = UI_LOADER_IDLE, .version = "loader V5 slot A", .why = "key held at power-on",
-                          .can_start = true};
-    gfx_clear(UI_CLEAR);
-    ui_loader_screen(&v);
-    CHECK(count(UI_CLEAR) == 0);  // every pixel is ours: no FPGA layer under the loader's screen
-    CHECK(gfx_get(5, 100) == UI_BG && gfx_get(5, 5) == UI_PANEL);
-    int green = count(UI_GREEN), red = count(UI_RED);
-    CHECK(green > 50 && red == 0);  // "F1: start the image"
-    v.can_start = false;
-    ui_loader_screen(&v);
-    CHECK(count(UI_GREEN) == 0 && count(UI_RED) > 50);
-
-    v.state = UI_LOADER_RECEIVING;
-    v.length = 140924;
-    v.received = 0;
-    ui_loader_screen(&v);
-    CHECK(bar_fill() == 0);
-    v.received = 70462;
-    ui_loader_screen(&v);
-    CHECK(bar_fill() == (UI_PROGRESS_W - 36) / 2 * 8);  // the same bar as the power-off box
-    v.received = v.length;
-    ui_loader_screen(&v);
-    CHECK(bar_fill() == (UI_PROGRESS_W - 36) * 8);
-    v.length = 0;  // an update not yet announced: no division by zero
-    ui_loader_screen(&v);
-    CHECK(bar_fill() == 0);
-
-    v.state = UI_LOADER_DONE;  // the progress box, full, whatever the counts say
-    v.received = v.length = 0;
-    ui_loader_screen(&v);
-    CHECK(bar_fill() == (UI_PROGRESS_W - 36) * 8);
-    v.state = UI_LOADER_FAILED;
-    v.detail = "CRC mismatch after writing";
-    ui_loader_screen(&v);
-    CHECK(count(UI_RED) > 50);
-    v.detail = NULL;
-    ui_loader_screen(&v);  // no reason given
-}
-
 // Pages with jump rows: F1-F3 open their row at once and their cards name them; F4 stays Back
 static void test_menu_jump(void) {
     ui_menu_t m;
@@ -1040,6 +1204,60 @@ static void test_menu_jump(void) {
     for (int i = 0; i < 6; i++) CHECK(!strcmp(ui_trigger_menu.items[i].name, trig[i]), "trigger row %d", i);
     CHECK(ui_trigger_menu.items[7].kind == UI_ITEM_TOGGLE && ui_trigger_menu.items[7].id == UI_TRIG_SAVE);
     CHECK(ui_trigger_menu.items[3].kind == UI_ITEM_ACTION && ui_trigger_menu.items[3].id == UI_AN_LEVEL50);
+    // Our gateware: Type first, each kind's rows, Holdoff; stock's eight again without it, whatever the kind
+    static const unsigned rows[UI_TRIG_KINDS] = {11, 14, 12, 12, 15, 12, 13, 15};
+    for (unsigned k = 0; k < UI_TRIG_KINDS; k++) {
+        CHECK(ui_trig_rows(true, k) == rows[k] && ui_trigger_menu.items[0].id == UI_TRIG_KIND, "kind %u rows", k);
+        bool hold = false, level2 = false, noise = false;
+        for (unsigned i = 0; i < ui_trigger_menu.count; i++) {
+            hold = hold || ui_trigger_menu.items[i].id == UI_TRIG_HOLD;
+            level2 = level2 || ui_trigger_menu.items[i].id == UI_TRIG_LEVEL2;
+            noise = noise || ui_trigger_menu.items[i].id == UI_TRIG_NOISE;
+        }
+        CHECK(hold && noise && level2 == (k >= 2 && k <= 4), "kind %u: Holdoff, Noise reject, Level 2 for runt, window, slope", k);
+        for (unsigned i = 0; i < ui_trigger_menu.count; i++) {  // the times reach 1 s, as TRIG:TIME and TRIG:HOLD
+            const ui_item_t *it = &ui_trigger_menu.items[i];
+            if (it->id != UI_TRIG_TLOW && it->id != UI_TRIG_TUP && it->id != UI_TRIG_HOLD) continue;
+            const ui_num_t *n = it->ref;
+            CHECK(n->max == 1000000000 && n->digits == 10, "kind %u, %s: up to %ld ns", k, it->name, (long)n->max);
+        }
+    }
+    // 1 s in the editor: ten digits, its leading 1 drawn and a step at it
+    ui_numedit_t e;
+    ui_numedit_begin(&e, 1000000000, 1, 1000000000, 3, 10, "us");
+    CHECK(e.digits == 10 && e.value == 1000000000, "1 s in the editor");
+    ui_numedit_key(&e, KEY_LEFT);
+    for (int k = 0; k < 9; k++) ui_numedit_key(&e, KEY_LEFT);
+    ui_numedit_key(&e, KEY_DOWN);
+    CHECK(e.cursor == 9 && e.value == 1, "the second's digit steps: %ld", (long)e.value);
+    // UART: its rows, no Coupling, among Type's choices only when offered; the value in hex, both digits
+    ui_trigout_offer(true);
+    CHECK(ui_trig_rows(true, 7) == 16 && !strcmp(ui_trigger_menu.items[15].name, "Trigger out"), "UART's sixteen rows");
+    const char *const *types = ui_trigger_menu.items[0].ref;
+    CHECK(!strcmp(types[6], "Nth edge") && !types[7], "UART not offered");
+    ui_serial_offer(true);
+    CHECK(!strcmp(types[7], "UART") && !types[8], "UART offered");
+    ui_serial_offer(false);
+    ui_trigout_offer(false);
+    bool coupling = false;
+    const ui_num_t *value = 0;
+    ui_trig_rows(true, 7);
+    for (unsigned i = 0; i < ui_trigger_menu.count; i++) {
+        coupling = coupling || ui_trigger_menu.items[i].id == UI_TRIG_COUPLING;
+        if (ui_trigger_menu.items[i].id == UI_SER_VALUE) value = ui_trigger_menu.items[i].ref;
+    }
+    CHECK(!coupling && value && value->decimals == UI_NUM_HEX, "UART's rows");
+    ui_numedit_begin(&e, 0x41, value->min, value->max, value->decimals, value->digits, 0);
+    CHECK(e.cursor == 0, "cursor %u", e.cursor);
+    ui_numedit_key(&e, KEY_DOWN);
+    CHECK(e.value == 0x40, "down: %02lX", (long)e.value);
+    ui_numedit_key(&e, KEY_LEFT);
+    CHECK(e.cursor == 1 && ui_numedit_key(&e, KEY_LEFT) == UI_EDIT_NONE, "two digits");
+    ui_numedit_key(&e, KEY_UP);
+    CHECK(e.value == 0x50, "a sixteen up: %02lX", (long)e.value);
+    for (int k = 0; k < 20; k++) ui_numedit_key(&e, KEY_UP);
+    CHECK(e.value == 0xFF, "up to FF: %02lX", (long)e.value);
+    CHECK(ui_trig_rows(false, 4) == 8 && !strcmp(ui_trigger_menu.items[1].name, "Edge"));
 }
 
 // The one progress bar (power-off box, Auto Setup): frame, empty and full
@@ -1074,11 +1292,44 @@ static void test_prof(void) {
     CHECK(fake_ticks == before);
 }
 
+// The scope's settings by id: two rows with one id read and set each other's (Trigger > UART's and FFT's did, 2026-12-24)
+static const char *by_id[0x200];  // their names: Trigger's rows are rebuilt in place
+static unsigned ids;
+static void walk_ids(const ui_page_t *p) {
+    for (int i = 0; i < p->count; i++) {
+        const ui_item_t *it = &p->items[i];
+        if (it->kind == UI_ITEM_MENU) {
+            walk_ids(it->ref);
+            continue;
+        }
+        CHECK(it->id && it->id < 0x200);
+        if (!it->id || it->id >= 0x200) continue;
+        const char *was = by_id[it->id];
+        if (was && strcmp(was, it->name)) printf("id 0x%X: %s and %s\n", it->id, was, it->name);
+        CHECK(!was || !strcmp(was, it->name));
+        by_id[it->id] = it->name;
+        ids += !was;
+    }
+}
+static void test_ids(void) {
+    ui_acq_offer(true, true, true);
+    ui_disp_offer(true);
+    ui_trigout_offer(true);
+    ui_serial_offer(true);
+    for (unsigned k = 0; k < UI_TRIG_KINDS; k++) {
+        ui_trig_rows(true, k);  // a kind gives its rows names of its own
+        memset(by_id, 0, sizeof by_id);
+        ids = 0;
+        walk_ids(&ui_settings_menu);
+        walk_ids(&ui_analyze_menu);
+        CHECK(ids > 80 && by_id[UI_TRGOUT] && !by_id[UI_SER_EVENT] == (k != SCOPE_TK_SERIAL));
+    }
+}
+
 int main(void) {
     gfx_init(frame);
     test_prof();
     test_progress_geometry();
-    test_loader_screen();
     test_layout();
     test_battery_icon();
     test_palette();
@@ -1089,11 +1340,14 @@ int main(void) {
     test_dirty();
     test_fmt();
     test_numedit();
+    test_meter_units();
     test_meter_screen();
+    test_meter_alarm();
     test_gen_screen();
     test_softkey_fit();
     test_readout_fit();
     test_dec_table_fit();
+    test_decode_strip();
     test_record_map();
     test_scope_cursors();
     test_scope_refs();
@@ -1103,6 +1357,7 @@ int main(void) {
     test_grid();
     test_menu_jump();
     test_progress();
+    test_ids();
     if (failures) {
         printf("%d failures\n", failures);
         return 1;

@@ -20,7 +20,7 @@ OpenOSC device, so the live page at https://fyfar.github.io/openosc-panel/ refus
 
 | | FreeHDS answers | The fork |
 |---|---|---|
-| USB | 1209:0002 (main image and loader); product string `FreeHDS HDS25S` | Web Serial's port filter, with our IDs added |
+| USB | 1209:0002 (main image and loader); product string `FreeHDS` | Web Serial's port filter, with our IDs added |
 | `*IDN?` | `FreeHDS,HDS25S,<serial>,<version>` | takes any `FreeHDS,...` as an HDS25S board, a sister model's name ([models.md](models.md)) included |
 | `SYST:CAP?` | `MODEL=HDS25S,FW=<version>,OPENOSC=0.23.7,CHAN=2,REC=8000,...` | `MODEL=` picks the board's limits; `OPENOSC=` is the OpenOSC command level its feature gates compare, in place of our version |
 
@@ -29,7 +29,16 @@ Raising it is the owner's call: the fork then sends that level's commands. The l
 `FreeHDS,HDS25S,<serial>,loader V<n> slot <A|B>`.
 
 **The board.** The fork's `HDS25S` model carries our timebases, V/div, probes, single 8000-point record and generator
-limits. Offering it to Fyfar is the owner's call.
+limits. Under our gateware `REC=65536` and records are 16K to 64K values (8000 in Hi-res), at rates the model doesn't list; `WAV:PRE?` gives each one's (not yet
+tried with the panel; `ACQ:MDEP 8000` gives it the old ones). The panel cuts its windows from `WAV:PRE?`, so they fit, but reads both
+channels in one block (`WAV:FRAM?`, `WAV:VIEW?`) only from records as long as `ACQ:MDEP?` says (`frameGeo` in its `src/io/scope.ts`):
+so `?` answers the length of the record a read gets, which changes with Stop, Single, channels and mode. The panel reads it again with the
+settings, every 500 ms or so; until then it uses the old record's geometry. Mostly the sample interval tells it so and it reads channel
+by channel, but from Run to Single at 5 us/div and faster the rate stays and the record doubles: its window lands half a running record
+early and it draws half a trace until it has read the settings. The firmware can't see that: the window is a valid one of the new record,
+and the panel sends no length with it. The fork's branch
+`freehds-single-sweep` (2026-12-20, not merged) compares the trigger's place in the reply with the record's and reads again. The panel sends `ACQ:MDEP` only from its Memory depth menu, which for the HDS25S has the one entry 8000
+(checked in the fork's source, 2026-12-19). Offering it to Fyfar is the owner's call.
 
 ## What worked (2026-12-11, panel 0.44.0, USB)
 
@@ -45,16 +54,68 @@ over SCPI, as the panel sends it, read back equal on the scope).
 Repeated on 2026-12-12 with panel 0.45.0 (merged into the fork): every view, no command error. The fork hides 0.45.0's
 servo tester: it plays a 50 Hz square with a set duty, and the HDS25S's square is always 50 %.
 
+**Panel 0.55.1** (the fork since 2026-12-22): upstream keeps what a device can do in one capability record, so FreeHDS is an adapter of its own,
+`src/caps/freehds.ts`, that takes nothing from the `OPENOSC=` level: steps, limits, decoders and what is off are listed there, by our own
+version where it matters (the triangle from 0.20.0). The profile comes from `SYST:PROF?`, before 0.20.0 from `SYST:MODE?`. On an HDS242S over USB with
+0.22.0: every view, no command error, 22 to 35 frames a second by its own footer (one channel, no signal), 3.47 us/div and 350 mV/div kept
+and stepped from, scope to meter and back in place. Not tried: with a signal, a Bode sweep, over BLE. The meter's 4-20 mA loop and `WAV:POIN:MODE MEAN` are ours too but
+off in the adapter: the panel's HD mean also wants the Display menu's `REDUCTION` row, which we lack, and the loop is untried.
+
 What the panel asks and FreeHDS doesn't answer yet (it copes: single queries, hidden or default controls). These are the
 work the upstream job's panel reviews port:
 
-- `ACQ:STAT?`, `ACQ:SETT?` (the 0.22 grouped reads; the panel falls back to single queries, about 5 frames a second)
-- `ACQ:INT?`, `ACQ:INT:STAT?`, `ACQ:PROG?`
-- the qualified trigger: `TRIG:WHEN?`, `TRIG:TIME:LOW?|UPP?`, `TRIG:LEV:LOW?|HIGH?` (`TRIG:MODE` answers `EDGE` and
-  takes only it since 2026-12-11: the Bode sweep stopped at its `TRIG:MODE EDGE` before)
-- the meter's `DMM:` forms (`DMM:FUNC?`, `DMM:AUTO?`), `SYST:DMM:TEMP:*`
-- `DISP:CONT? POSITION<n>` (answered `NAN`)
+- `ACQ:PROG?` (`NAN`, which the panel takes as no capture under way, so it never shows "capturing" or "waiting" with the
+  seconds). Stock's gateware doesn't tell. Ours could (`ACQ_STATUS`, `ACQ_RECORDS`, `ACQ_COUNT`), but each record the panel asks
+  for restarts the capture, so its seconds may start again at every try: to be judged with the panel on the scope
+- the qualified trigger under stock's gateware: there `TRIG:MODE` answers `EDGE` and takes only it (since 2026-12-11:
+  the Bode sweep stopped at its `TRIG:MODE EDGE` before), and `TRIG:WHEN`, `TRIG:TIME:LOW|UPP` and setting
+  `TRIG:LEV:LOW|HIGH` are `-241`. Under our gateware all of them are answered, with pulse, runt, slope and ours
+  (window, timeout, Nth edge, UART as `SBUS1`; [scpi.md](scpi.md)). Our runt has no width condition: `TRIG:MODE RUNT` is taken
+  whatever `TRIG:WHEN` holds, and only a `TRIG:WHEN` other than `ANY` sent while Runt is set answers `-221`
+- either edge under our gateware (`TRIG:EDGE:SLOP?` answers `EITH`): the panel knows `POS` and `NEG` and takes any
+  other word as `POS` (`src/io/scopeSettings.ts`), so it shows rising
+- `SYST:DMM:TEMP:*` and `DMM:CONF:TEMP`: there is no thermocouple function (removed 2026-12-01). The panel still offers Temperature:
+  a click gives `-113` and it goes back to the function in force
+- `DMM:FUNC2 FREQ`, which the panel sends by itself with every read of the meter's settings, for OpenOSC's frequency beside
+  AC volts: refused (`-113`, not shown), as our `FUNC2` puts the frequency in the volts' place
 - an unknown query is answered `error`; OpenOSC raises `-113` and sends nothing
+
+**Answered since (after v0.21.1; checked with the panel fork on an HDS242S over USB, 2026-12-21: every function button, a range and Auto,
+the scope's own keys followed, and no `CONF:` command sent without a click, on connect or on entering the meter).**
+
+- *The meter's `DMM:` forms* ([scpi.md](scpi.md#meter)). From OpenOSC level 0.22.12 on the panel puts `DMM:` before `CONF:*`, `FUNC?`,
+  `AUTO`, `RANG` and `READ?`, so with FreeHDS up to 0.21.1 every click on a function or range ended in `-113`, and it called whatever
+  the meter measured "DC Voltage". Now both work, and it follows the scope's keys. It tells mV from V and mA from A only by
+  `SYST:DMM:RANG:LIST?` (`funcFromDevice`: every range under 1), so that lists the function's own range there. A range or Auto chosen in
+  A or mA is refused (`-221`), as each has one range.
+- *`ACQ:INT?`, `ACQ:INT:STAT?`*: the panel looks different in nothing, as its HDS25S model shows Auto, greyed, whatever they say.
+- *`DISP:CONT? POSITION<n>`* (`500`, no shift): the same picture as with `NAN`, but a shift kept from an OpenOSC meter
+  connected earlier in the same page is dropped.
+
+**Grouped reads** (after v0.21.1): `ACQ:STAT?` and `ACQ:SETT?` answer the status and the settings in two lines, where the panel sent
+35 single queries each time it read both. It asks for them first on every connection (`readGrouped`, from OpenOSC level 0.22.12) and
+went back to single queries at our `error`, so it needs no change. On an HDS242S over USB (2026-12-21, commit `b5219e2`, panel 0.45.0, `tools/openosc_panel_check.py` before and
+after): no fall-back, no command error, 1901 lines sent in some 92 s instead of 3476, and 760 `WAV:VIEW?` replies instead of 392. The pair
+takes 5 ms where the 35 queries took 74. Every `SETT` field equalled its single query in 18 scenes, and the panel's settings matched the
+scope. Then with a sine on CH1: state, counters and quality equal to the single queries at 1 kHz and 1 MHz, the panel's trace, period and
+Vpp (2.02 V) as on the scope's screen, 12.9 frames a second, and a V/div changed on the scope followed. Not tried over BLE.
+
+**Values between the 1-2-5 steps** (fine timebases, 2026-12-21): since the fork's commit `58fb39e` the panel keeps the time/div and V/div
+the scope reports, shows them, cuts its window by them and sends offsets by them; its arrows go to the next step. On an HDS242S over USB:
+11.9 frames a second at 347 us/div and 12 to 39 at 820 ns, 3.3 us, 240 us and 1.6 ms/div, the period right on each, no timebase written
+back; at 350 mV/div with 347 us/div 16 to 21 with one channel and 12 to 14 with two, the volts right, a trace moved by a division
+of 0.35 V. A panel without it (upstream's, or the fork's before) shows the nearest step with the time axis
+right, but falls to some 3 frames a second where that step is more than 1.2 times the value: its window, 10 divisions of the step, passes
+our screen's 12, `WAV:VIEW?` answers the 300 columns, and it drops them as a changed sample interval.
+
+**Frames a second.** Up to v0.20.0 the panel drew some 5 to 10 frames a second, and not for want of the grouped reads: it asks `WAV:VIEW?`
+for its window of the record, and FreeHDS sent the 300 screen columns whatever the window. The panel took the other sample interval for a
+changed record, dropped the frame and read every setting again, each time. `WAV:VIEW?` now answers the window asked
+([scpi.md](scpi.md)), and the trigger's sample stays where the panel was told under our gateware too, so the panel needs no change.
+With the panel's own live loop against a simulated scope (2026-12-20; the firmware's replies, stock's gateware and ours with its moving trigger, one and two channels, 100 ns,
+1 us, 20 us and 1 ms/div; `WAV:VIEW?` taken as 3 ms): 9-57 lines a frame drawn and 5-9 frames a second before, 1.3-1.4 lines and some 170-220
+after. Stock at 100 ns/div, where the panel had given up the view and read a record for every frame, 150 before and 220 after. On an HDS242S
+(2026-12-20) `WAV:VIEW?` is answered 215 to 249 times a second over USB; the panel itself is not yet tried there: the time to read and send a view counts (up to 4 KB of two channels, 1.2 KB before), over BLE most of all.
 
 The arbitrary generator (`SOUR:ARB:DATA`, `SRAT`, `POIN?`, `SOUR?`) is built since 2026-12-11, over USB only
 ([scpi.md](scpi.md#arbitrary-waveform)); over BLE the upload is refused (`-168`). The fork's HDS25S model has its

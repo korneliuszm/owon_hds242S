@@ -24,6 +24,7 @@ uint16_t modes_palette_cd(void);  // palette entry CD on the screen shown (the s
 void modes_send_palette(uint16_t cd);  // the colour scheme's C0-CC (scheme.h) and CD to the FPGA
 uint32_t modes_ui_state(void);  // the shown screen's menu: depth | editing << 7 | row id << 16; 0 closed
 void modes_toast(const char *text, uint32_t now);  // on the screen shown
+void modes_toast_behind(const char *text, uint32_t now);  // the same, unless another toast is still up (a progress notice)
 
 // :RUNNing outside the scope: recorded and applied on return (the acquisition stays stopped meanwhile)
 void modes_scope_run(bool run);

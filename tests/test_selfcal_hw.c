@@ -85,12 +85,6 @@ static void make_record(int ch) {
     }
 }
 
-static volatile uint16_t table_port;
-volatile uint16_t *fpga_reg(uint8_t index) {
-    (void)index;
-    return &table_port;
-}
-
 void fpga_write(uint8_t index, uint16_t value) {
     regs[index] = value;
     if (index == 0x3A) rd_ch = 0;
@@ -155,7 +149,7 @@ static void why(const struct snap *a, const struct snap *b) {
                    a->c[k].pos, b->c[k].pos, a->c[k].probe, b->c[k].probe);
     }
     printf("  trig src %d/%d edge %d/%d sweep %d/%d level %lld/%lld ac %d/%d running %d/%d tb %d/%d\n", a->t.source, b->t.source,
-           a->t.falling, b->t.falling, a->t.sweep, b->t.sweep, (long long)a->t.level_uv, (long long)b->t.level_uv, a->t.ac, b->t.ac,
+           a->t.edge, b->t.edge, a->t.sweep, b->t.sweep, (long long)a->t.level_uv, (long long)b->t.level_uv, a->t.coupling, b->t.coupling,
            a->si.running, b->si.running, a->si.timebase, b->si.timebase);
     printf("  DC levels CH1 %ld/%ld CH2 %ld/%ld\n", (long)a->lev[0], (long)b->lev[0], (long)a->lev[1], (long)b->lev[1]);
     printf("  gen on %d/%d shape %d/%d freq %g/%g amp %ld/%ld off %ld/%ld duty %d/%d sym %d/%d\n", a->gen_on, b->gen_on, a->shape,
@@ -164,8 +158,8 @@ static void why(const struct snap *a, const struct snap *b) {
 
 static bool same(const struct snap *a, const struct snap *b, bool trims) {
     return same_ch(&a->c[0], &b->c[0]) && same_ch(&a->c[1], &b->c[1]) &&
-           a->t.source == b->t.source && a->t.falling == b->t.falling && a->t.sweep == b->t.sweep &&
-           a->t.level_uv == b->t.level_uv && a->lev[0] == b->lev[0] && a->lev[1] == b->lev[1] && a->t.ac == b->t.ac &&
+           a->t.source == b->t.source && a->t.edge == b->t.edge && a->t.sweep == b->t.sweep &&
+           a->t.level_uv == b->t.level_uv && a->lev[0] == b->lev[0] && a->lev[1] == b->lev[1] && a->t.coupling == b->t.coupling &&
            a->si.running == b->si.running &&
            a->si.timebase == b->si.timebase && a->gen_on == b->gen_on && a->shape == b->shape && a->freq == b->freq &&
            a->amp == b->amp && a->off == b->off && a->duty == b->duty && a->sym == b->sym && a->load == b->load &&

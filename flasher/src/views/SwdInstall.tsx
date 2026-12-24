@@ -1,34 +1,63 @@
 // First install of FreeHDS with an SWD debug probe (CMSIS-DAP v2 over WebUSB), as tools/re/mcuflash.py: backup,
-// install.bin, back to stock (src/swd/; FreeHDS docs/web-flasher.md). Its own USB connection, to the probe.
+// install.bin (the latest release's, which comes with the page, or one's own), back to stock (src/swd/; FreeHDS
+// docs/web-flasher.md). Its own USB connection, to the probe.
+import { openFwUpdate } from './FwUpdate';
 import { ArchiveRestore, Cable, FileUp, HardDriveDownload, Loader2, X } from 'lucide-react';
 import { create } from 'zustand';
 import wiring from '../assets/swd-wiring.jpg';
 import { Swd } from '../swd/adi';
 import { Dap, type Transport } from '../swd/dap';
 import {
-  backup, backupName, checkDump, checkInstall, checkRestore, identify, install, restore, sha256, SWD_HZ,
+  backupName, checkDump, checkInstall, checkRestore, contact, identify, install, restore, sha256, SWD_HZ,
   type Report, type RestoreCheck, type Target,
 } from '../swd/gd32';
+import { pageBackup } from '../swd/spiflash';
+import { zip } from '../zip';
+import { fetchRelease, fetchReleaseFile, releaseEntry } from '../fw/release';
 import { openProbe, pickProbe } from '../swd/webusb';
 import { Btn, download } from '../ui';
 
 type Busy = null | 'connect' | 'backup' | 'install' | 'check' | 'restore';
 type Picked = { name: string; data: Uint8Array; sha: string };
+type Image = Picked & { problems: string[] };
 type SwdState = {
   open: boolean; busy: Busy; probe: string; target: Target | null;
-  saved: { uid: string; sha: string } | null; // the backup of this session
-  image: (Picked & { problems: string[] }) | null;
+  saved: { uid: string; sha: string; why: string } | null; // the backup of this session; why it has the MCU's flash alone
+  image: Image | null;
+  rel: { version: string; image: Image } | null; relNote: string; // the release's install.bin, kept across a close
   dump: (Picked & { problem: string | null; check: RestoreCheck | null }) | null;
   confirm: boolean; log: string[]; phase: string; pct: number; done: '' | 'install' | 'restore'; error: string;
 };
 
 // Its own store, outside the component: the steps below run outside it and report into it
-const swdInitial = (): Omit<SwdState, 'open'> => ({
+const swdInitial = (): Omit<SwdState, 'open' | 'rel' | 'relNote'> => ({
   busy: null, probe: '', target: null, saved: null, image: null, dump: null, confirm: false, log: [], phase: '', pct: 0, done: '', error: '',
 });
-const useSwd = create<SwdState>(() => ({ open: false, ...swdInitial() }));
-export const openSwdInstall = () => useSwd.setState({ open: true });
+const useSwd = create<SwdState>(() => ({ open: false, rel: null, relNote: '', ...swdInitial() }));
 const put = (s: Partial<SwdState>) => useSwd.setState(s);
+
+// The release beside the page: its install.bin, checked against release.json's size and SHA-256
+async function loadRelease() {
+  put({ relNote: 'Getting the latest release…' });
+  try {
+    const rel = await fetchRelease();
+    if (!rel) return put({ relNote: 'This page carries no release: choose your own install.bin.' });
+    const entry = releaseEntry(rel, 'install.bin');
+    if (!entry) return put({ relNote: `Release ${rel.tag} has no install.bin: choose your own.` });
+    const data = await fetchReleaseFile(entry);
+    const image = { name: 'install.bin', data, sha: entry.sha256, problems: checkInstall(data) };
+    put({ rel: { version: rel.version, image }, relNote: '' });
+    if (!useSwd.getState().image) put({ image });
+  } catch (e) {
+    put({ relNote: `The release's install.bin can't be used: ${(e as Error).message}. Choose your own.` });
+  }
+}
+
+export const openSwdInstall = () => {
+  const { rel } = useSwd.getState();
+  useSwd.setState({ open: true, image: rel?.image ?? null });
+  if (!rel) void loadRelease();
+};
 const say = (t: string) => put({ log: [...useSwd.getState().log, t] });
 const report: Report = { log: say, progress: (phase, d, n) => put({ phase, pct: Math.floor((d * 100) / n) }) };
 
@@ -71,6 +100,7 @@ async function connect() {
     conn = { transport, dap, sw: new Swd(dap) };
     await dap.init();
     await conn.sw.connect(SWD_HZ);
+    await contact(conn.sw, report);
     const target = await identify(conn.sw);
     put({ probe: `${name.replace(/\s*\([^)]*$/, '')} (${dap.product})`, target }); // its USB name may end cut off
     say(`unit ${target.uid}: ${target.app}`);
@@ -82,12 +112,26 @@ async function connect() {
   }
 }
 
+const stay = (e: BeforeUnloadEvent) => e.preventDefault(); // a closed page would leave the scope stopped
+
 const runBackup = () => step('backup', async (sw) => {
-  const { flash, meta } = await backup(sw, report);
-  download(backupName(meta.uid, 'bin'), new Blob([flash as Uint8Array<ArrayBuffer>], { type: 'application/octet-stream' }));
-  download(backupName(meta.uid, 'json'), new Blob([JSON.stringify(meta, null, 2) + '\n'], { type: 'application/json' }));
-  put({ saved: { uid: meta.uid, sha: meta.sha256 } });
-  say(`saved ${backupName(meta.uid, 'bin')} and .json`);
+  window.addEventListener('beforeunload', stay);
+  try {
+    const { flash, meta, full, why } = await pageBackup(sw, report);
+    if (full) {
+      const name = backupName(meta, 'backup.zip');
+      download(name, new Blob([zip(name.replace(/\.zip$/, ''), full.files) as Uint8Array<ArrayBuffer>], { type: 'application/zip' }));
+      say(`saved ${name}`);
+    } else {
+      download(backupName(meta, 'flash.bin'), new Blob([flash as Uint8Array<ArrayBuffer>], { type: 'application/octet-stream' }));
+      download(backupName(meta, 'flash.json'), new Blob([JSON.stringify(meta, null, 2) + '\n'], { type: 'application/json' }));
+      say(`the rest failed: ${why}`);
+      say(`saved the MCU's flash alone: ${backupName(meta, 'flash.bin')} and .json`);
+    }
+    put({ saved: { uid: meta.uid, sha: meta.sha256, why } });
+  } finally {
+    window.removeEventListener('beforeunload', stay);
+  }
 });
 
 const finish = async (done: 'install' | 'restore') => {
@@ -99,6 +143,8 @@ const runInstall = () => step('install', async (sw) => {
   const { image, saved } = useSwd.getState();
   await install(sw, image!.data, saved?.uid ?? null, report);
   await finish('install');
+  // straight on to the FPGA image over USB: the browser's device chooser is the one click left (owner)
+  setTimeout(() => { if (useSwd.getState().done === 'install') { close(); openFwUpdate(); } }, 4000);
 });
 
 const runCheck = () => step('check', async (sw) => {
@@ -140,6 +186,13 @@ const WiringImage = () => (
     alt="The scope's 8-pad MCU header, top to bottom: 3V3, TRST, TDI, JMS, CLK, TDO, NRST, unlabeled. Wire the probe's SWDIO to JMS, SWCLK to CLK and GND to the unlabeled pad; do not connect the other pads." />
 );
 
+const Facts = ({ file }: { file: Picked }) => (
+  <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 font-mono text-xs">
+    <dt className="text-muted">Size</dt><dd>{file.data.length.toLocaleString()} bytes</dd>
+    <dt className="text-muted">SHA-256</dt><dd className="overflow-x-auto whitespace-nowrap">{file.sha}</dd>
+  </dl>
+);
+
 function FilePick({ label, file, disabled, onPick }: { label: string; file: Picked | null; disabled: boolean; onPick: (f: File | undefined) => void }) {
   return (
     <>
@@ -148,17 +201,14 @@ function FilePick({ label, file, disabled, onPick }: { label: string; file: Pick
         <span className="truncate">{file ? file.name : label}</span>
         <input type="file" accept=".bin" className="hidden" disabled={disabled} onChange={(e) => onPick(e.target.files?.[0])} />
       </label>
-      {file && (
-        <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 font-mono text-xs">
-          <dt className="text-muted">Size</dt><dd>{file.data.length.toLocaleString()} bytes</dd>
-          <dt className="text-muted">SHA-256</dt><dd className="overflow-x-auto whitespace-nowrap">{file.sha}</dd>
-        </dl>
-      )}
+      {file && <Facts file={file} />}
     </>
   );
 }
 
-const PHASE: Record<string, string> = { read: 'Reading', erase: 'Erasing', program: 'Programming', verify: 'Verifying' };
+const PHASE: Record<string, string> = {
+  read: 'Reading the MCU', dataflash: 'Reading the data flash', fpgaflash: "Reading the FPGA's flash", erase: 'Erasing', program: 'Programming', verify: 'Verifying',
+};
 
 export function SwdInstallDialog() {
   const s = useSwd();
@@ -167,6 +217,7 @@ export function SwdInstallDialog() {
   const live = !!target && !busy;
   const backedUp = !!saved && saved.uid === target?.uid;
   const imageOk = !!image && !image.problems.length;
+  const fromRel = !!s.rel && image === s.rel.image;
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/60 p-4" onClick={close}>
       <div className="max-h-[92dvh] w-full max-w-2xl overflow-auto rounded-lg border border-border bg-panel p-5" onClick={(e) => e.stopPropagation()} role="dialog" aria-labelledby="swd-title">
@@ -179,7 +230,8 @@ export function SwdInstallDialog() {
         ) : (
           <>
             <p className="mt-2 text-sm text-muted">
-              For a scope on Owon's firmware: back it up, then install FreeHDS's <b className="text-fg">install.bin</b>. Only
+              For a scope on Owon's firmware: back it up, then install FreeHDS (its <b className="text-fg">install.bin</b>, from the
+              {' '}latest release unless you choose your own). Only
               {' '}0x0800C800-0x0807CFFF is written; Owon's bootloader and the unit's calibration pages are never touched.
               Later updates go over USB without the probe.
             </p>
@@ -205,16 +257,30 @@ export function SwdInstallDialog() {
               )}
             </Section>
             <Section n={2} title="Back up this unit">
-              <p className="mt-1 text-sm text-muted">Reads all 512 KB twice and saves <span className="font-mono">hds25s-&lt;unit ID&gt;-flash.bin</span> and
-                {' '}<span className="font-mono">.json</span>. Keep both: they are the only way back to stock. About 15 seconds.</p>
+              <p className="mt-1 text-sm text-muted">Saves Owon's firmware, this scope's calibration, its data flash and the FPGA's flash in
+                {' '}one file, <span className="font-mono">&lt;model&gt;-&lt;unit ID&gt;-backup.zip</span>. Keep it: it is the only way back to stock.</p>
+              <p className="mt-1 text-sm text-muted">Takes about 5 minutes. The scope stops during it and restarts by itself: don't press its
+                {' '}keys, close this page or unplug the probe.</p>
               <Btn className="mt-2" onClick={() => void runBackup()} disabled={!live}>
                 {busy === 'backup' ? <><Loader2 size={13} className="animate-spin" /> Reading…</> : <><HardDriveDownload size={13} /> Back up</>}
               </Btn>
-              {backedUp && <p className="mt-2 overflow-x-auto whitespace-nowrap font-mono text-xs text-success">Saved: sha256 {saved.sha}</p>}
+              {backedUp && saved.why && <p className="mt-2 text-sm text-amber">Only the MCU's flash was saved: {saved.why}. That is
+                {' '}the part an install changes, so you can go on, or back up again for the rest.</p>}
+              {backedUp && <p className="mt-2 overflow-x-auto whitespace-nowrap font-mono text-xs text-success">Saved: MCU flash sha256 {saved.sha}</p>}
             </Section>
             <Section n={3} title="Install FreeHDS">
-              <FilePick label="Choose install.bin…" file={image} disabled={!!busy}
+              {fromRel ? (
+                <>
+                  <p className="mt-1 text-sm">FreeHDS {s.rel!.version}: the latest release's <b>install.bin</b>, which comes with this page, checked against the release's SHA-256.</p>
+                  <Facts file={image!} />
+                </>
+              ) : s.relNote && <p className="mt-1 text-sm text-muted">{s.relNote}</p>}
+              <FilePick label={s.rel ? 'Use my own install.bin instead…' : 'Choose install.bin…'} file={fromRel ? null : image} disabled={!!busy}
                 onPick={(f) => void pick(f).then((p) => p && put({ image: { ...p, problems: checkInstall(p.data) } }))} />
+              {s.rel && !fromRel && (
+                <button className="mt-1 text-xs text-muted underline hover:text-fg disabled:opacity-40" disabled={!!busy}
+                  onClick={() => put({ image: s.rel!.image })}>Use the release's install.bin (FreeHDS {s.rel.version}) instead</button>
+              )}
               {image && (imageOk
                 ? <p className="mt-2 text-sm text-success">A complete install image: stage 0, loader, main image.</p>
                 : <ul className="mt-2 list-disc pl-5 text-sm text-amber">{image.problems.map((p) => <li key={p}>{p}</li>)}</ul>)}
@@ -226,8 +292,8 @@ export function SwdInstallDialog() {
               </div>
             </Section>
             <Section n={4} title="Restore stock firmware">
-              <p className="mt-1 text-sm text-muted">From this unit's backup: writes the dump's app range back, with the same checks.</p>
-              <FilePick label="Choose hds25s-…-flash.bin…" file={dump} disabled={!!busy}
+              <p className="mt-1 text-sm text-muted">From this unit's backup, unzipped: writes the dump's app range back, with the same checks.</p>
+              <FilePick label="Choose gd32f303-flash-a.bin, or …-flash.bin…" file={dump} disabled={!!busy}
                 onPick={(f) => void pick(f).then((p) => p && put({ dump: { ...p, problem: checkDump(p.data), check: null }, confirm: false }))} />
               {dump?.problem && <p className="mt-2 text-sm text-amber">{dump.problem}</p>}
               {dump?.check && (
@@ -263,7 +329,11 @@ export function SwdInstallDialog() {
             )}
             {s.error && <p className="mt-3 text-sm text-amber">{s.error}</p>}
             {s.done === 'install' && (
-              <p className="mt-3 text-sm font-semibold text-success">Done: disconnect the probe; the scope starts FreeHDS. Later updates go over USB (Update over USB).</p>
+              <div className="mt-3 text-sm">
+                <p className="font-semibold text-success">Done: disconnect the probe; the scope starts FreeHDS.</p>
+                <p className="mt-1 text-muted">Next, our FPGA image over USB: plug in the USB cable; the update opens by itself.</p>
+                <div className="mt-2"><Btn onClick={() => { close(); openFwUpdate(); }}>Install the FPGA image over USB</Btn></div>
+              </div>
             )}
             {s.done === 'restore' && <p className="mt-3 text-sm font-semibold text-success">Done: stock firmware restored and started. Disconnect the probe.</p>}
             <div className="mt-4 flex justify-end">

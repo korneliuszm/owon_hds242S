@@ -1,6 +1,8 @@
 // Step for step as tools/re/calformulas.py: C truncation, float where stock uses single precision.
 #include "cal.h"
 
+#include "hot.h"
+
 static uint16_t u16(const uint8_t *r, uint32_t off) { return (uint16_t)(r[off] | r[off + 1] << 8); }
 static int16_t s16(const uint8_t *r, uint32_t off) { return (int16_t)u16(r, off); }
 static int32_t s32(const uint8_t *r, uint32_t off) {
@@ -71,7 +73,7 @@ static bool tdelay_ok(const uint8_t *r) {
     return true;
 }
 
-unsigned cal_check(const uint8_t *r) {
+SLOW unsigned cal_check(const uint8_t *r) {
     static const char id[4] = {'H', 'D', 'S', '2'};  // series at +0, model at +0x3C ("HDS200", "HDS2-25-2S_1")
     bool id_ok = true;
     for (unsigned i = 0; i < 4; i++) id_ok = id_ok && r[i] == id[i] && r[0x3C + i] == id[i];
@@ -91,7 +93,7 @@ static const struct {
     {10e12, 0x1F2, 0x1F4, 500}, {5e12, 0x1F0, 0x1F2, 500},  {1e12, 0x1EE, 0x1F0, 400},
 };
 
-static float flatness(const uint8_t *r, double f_uhz, int top_mhz) {
+SLOW static float flatness(const uint8_t *r, double f_uhz, int top_mhz) {
     if (top_mhz == 30 && !(f_uhz <= 29999999999999.0)) return (float)s16(r, 0x1EC);
     if (top_mhz == 25 && !(f_uhz <= 24999999999999.0)) return (float)s16(r, 0x1F8);  // likely (0801F2AA)
     for (unsigned i = top_mhz == 30 ? 0 : 1; i < sizeof bands / sizeof bands[0]; i++) {
@@ -106,7 +108,7 @@ static float flatness(const uint8_t *r, double f_uhz, int top_mhz) {
 
 long cal_gen_floor_mv(const uint8_t *r) { return (long)u16(r, 0x476); }
 
-void cal_gen(const uint8_t *r, long amp_mv, long off_mv, double freq_hz, unsigned load_ohm, bool on,
+SLOW void cal_gen(const uint8_t *r, long amp_mv, long off_mv, double freq_hz, unsigned load_ohm, bool on,
              struct cal_gen *g) {
     double d = load_ohm ? (double)load_ohm / (double)(load_ohm + 50U) : 1.0;  // 080182E4: 50-ohm source
     long amp = (long)(amp_mv / d), off = (long)(off_mv / d);

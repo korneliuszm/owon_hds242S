@@ -20,6 +20,7 @@ uint32_t scope_ui_flush_us(void);  // the last frame's time, painting and sendin
 void scope_ui_redraw(void);          // full redraw on the next poll (after an overlay)
 uint32_t scope_ui_state(void);     // menu depth | editing << 7 | selected item id << 16; 0 when closed
 void scope_ui_toast(const char *text, uint32_t now);
+bool scope_ui_toast_free(uint32_t now);  // no toast up but the FPGA install's own
 // :SYSTem:TRIM:RUN: starts a Self calibration step unless a prompt, Auto Setup or another run is up; false if not
 bool scope_ui_trim_start(enum selfcal_step step, uint32_t now);
 // The message box and toast, for selfcal_ui.c: a box with its own keys (no Restore-defaults confirm), closed by the caller
@@ -32,6 +33,7 @@ void scope_ui_set_prefs(uint16_t meas_on, uint8_t meas_ch, bool readouts);
 int32_t scope_ui_setting(uint16_t id);  // a menu row's value (ui/menu_scope.h ids), as the menu shows it
 void scope_ui_set_setting(uint16_t id, int32_t v);  // as the menu sets it; menu_scpi.c checks the range
 bool scope_ui_setting_enabled(uint16_t id);  // the row takes a change now (the menu greys it otherwise)
+void scope_ui_run_row(uint16_t id);          // an action row, as its key
 bool scope_ui_busy(void);  // Auto Setup or Self calibration runs: remote menu writes are refused
 // OpenOSC's Analyze actions (ANAL:ACT): positions to 0, pan to 0, trigger at 50 %, a Single capture; false: refused now
 enum scope_ui_action { SCOPE_UI_CENTER, SCOPE_UI_RESET_PAN, SCOPE_UI_LEVEL50, SCOPE_UI_SINGLE };

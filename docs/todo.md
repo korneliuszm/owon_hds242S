@@ -17,20 +17,25 @@ overnight-run validation and the checks done since are in git history (tag `v0.9
 2. **Battery off USB** at low charge (the owner's bench script `battlog.py` over BLE): linearity below 3.9 V and the `powermgr.h`
    thresholds. PB0 never went high at full charge (2026-11-30): identify the charger IC and watch PB0 with the load low; until
    then the bolt stays on with USB and the -90 mV correction reads about 20 mV low near full. Judge the 5x5 bolt by eye.
+   **Percentage over a full run-down and run-up** (owner, 2026-12-21), a second multimeter on the cell's terminals: every few minutes the
+   time, the meter's volts, and our volts and percent (the log's `battery:` line), from full until our power-off at 3.61 V, then on the
+   charger to full. To settle: our volts against the meter's, discharging and charging (`BATTERY_CHARGE_OFFSET_MV`); `battery.c`'s
+   curve, whose points between 0 and 100 % are unverified, set so percent falls evenly with time at a steady load; what 100 % is at
+   the end of the charge, and what to show while charging (an HDS242S went from 3922 mV, 47 %, to 4218 mV, 100 %, within 4 minutes of
+   plugging in, 2026-12-22, the 90 mV already taken off; its cell may be worn); the thresholds above. Keep the screen's brightness and mode fixed, and dim and auto-off off.
 3. **The power key during an update:** whether holding it can cut power in hardware (the loader ignores it).
 4. **Meter extras built and host-tested only:** the current jack hint's red band (the owner's second HOR press with the
    leads off: current is never selected unasked); trend spans 10 s-1 h with a moving signal, and the span kept over a power
    cycle; auto hold (tap Trig/REL, connect a source: it holds after about a second with a beep, a new voltage replaces
    it, a few mV of drift does not; are 3 counts and 1 s right for this meter's noise: `METER_AH_STABLE_*`).
-5. **Screenshots:** 22 saves (the count stays 20, the oldest goes); a noise-like screen (decode with a fast signal) fits.
+5. **Screenshots:** a noise-like screen (decode with a fast signal) fits. (22 saves checked on an HDS242S 2026-12-21: the count
+   stays 20, the oldest goes.)
 6. **The screen in bands** (`frame.c`, 2026-12-03): checked on the scope over USB (screens, no wipe or tear, the power-off
    box, loop rate and reply times: `internals.md` "Frame path"; loader V16 written to slot B and it took the next update
    over USB). Left: an OpenOSC Panel session over BLE without lost lines (`blelog.py`); loader V20 (`-Os`: written to the spare slot at boot, then an update over USB and one over BLE through it, F1 held at
    power-on for its screen, F2 back to the previous loader if it misbehaves); the meter's and generator's frame times from the `ui:` lines
    after a power cycle (`tools/respcheck.py --screen meter|gen --log`).
-7. **Save on Single** (2026-12-03): checked over BLE with Force trigger (`tools/singlesave_check.py`: one shot on, none
-   off; the shot shows STOP and the captured trace). Left: a capture by a real trigger (a signal on CH1); a re-armed
-   Single within 0.7 s saves nothing; the setting kept over power-off.
+7. (Save on Single: done, 2026-12-21.)
 8. **Decode > View Table** (2026-12-03): host-tested; on the scope with a real UART, I2C and SPI signal: rows, times from
    the trigger against the strip's boxes when stopped, scrolling while running.
 9. **High contrast** (System > Colors, 2026-12-03): the owner found it readable. Left: kept over
@@ -47,8 +52,11 @@ overnight-run validation and the checks done since are in git history (tag `v0.9
 
 ## Open, without the owner (Gen Out on CH1, USB, SWD)
 
-- **Decode:** I2C and SPI on hardware (a board on CH1/CH2); a frame starting under the tag is not shown; boxes while running
-  (a frozen display refreshed about 2 Hz); timebases under 200 ns in the deep read.
+- **Decode:** I2C and SPI on hardware (a board on CH1/CH2); boxes while running
+  (a frozen display refreshed about 2 Hz); on the scope, stopped under stock's gateware at 5-50 ns/div (100 with two channels): the
+  boxes against the trace (placed by the trigger since 2026-12-21, [internals.md](internals.md#deep-read-and-decode-alignment)).
+- **The edge at 50 ns/div on the HDS242S** is 1.2-1.3 columns early under stock's gateware only (under ours within 0.6,
+  2026-12-21): `tools/viewcheck.py --edge` there with a cable, and on the HDS25S ([internals.md](internals.md#horizontal-position)).
 - **Interleave trims at 2 V, 5 V and 10 V/div** are not set by hand; Self calibration's image step finds them. Not run yet: a
   second unit, and the offset difference (0.25-0.45 count) and timing skew are untouched.
 - **Self calibration's image step on a model without the generator** (HDS242, 252, 272; idea, 2026-12-12): the HDS25S's
@@ -58,8 +66,6 @@ overnight-run validation and the checks done since are in git history (tag `v0.9
   Self calibration only if the script proves it. To check: the two clocks' difference and the HDS25S's DAC image at
   125 MHz - f don't disturb the result. Trims are per unit and can't be copied. Absolute gain stays the factory
   record's: nothing of ours sets it.
-- **Measurements:** a 200 mVpp sine at 1 V/div against stock; the `~`
-  mark with a wandering signal at 500 and 200 ns/div (`freqrep.py`).
 - **UI:** at -3.5 to -4 div the trace hides under the soft keys (the FPGA's layer shows only where the MCU draws 0; the
   ground and trigger markers are drawn over the keys since 2026-12-02).
 - **BLE:** an update on battery without USB.
@@ -68,32 +74,26 @@ overnight-run validation and the checks done since are in git history (tag `v0.9
 - **zoyi_gui's overview strip** is flat until clicked: the scope's side is checked (`zoyiconnect.py`); next its console at
   connect, over USB.
 - **Code:** the RAM candidates marked not done in `internals.md` "Static RAM" (about 31 KB of static RAM is free above the stack reservation since the bands).
-- **Deferred from the review of v0.16.0..77d20bf (2026-12-06):**
-  - The loader's screens are previewed and fit-tested in Helvetica, but the loader ships the fixed fonts: build
-    `loader_screen.c` and its fit checks once more with `-DFLASH_FOR_LOADER` in the host tests.
-  - `SYST:WIRE:RSSI?` takes an argument from any host (OpenOSC refuses arguments); consider `-108` for one that is not
-    an integer in -127..0.
-  - `test_readout_fit` hard-codes `"-4.800kV"` as the widest trigger level; derive it from the level's formatter.
-  - `font_plex_unit` has no `?` glyph, and no test pins the meter's unit strings to its glyph set.
-- **Deferred from the review of v0.17.0..702f83b (2026-12-10):**
-  - `tools/re/mcuflash.py write-stage0` and the browser flasher's SWD equivalent check only the stage 0 page, not that the
-    installed loader slots are of the same layout: warn (or refuse) when the slots' headers don't match its layout.
-  - Restore defaults leaves CAN's input and bit rate alone when the protocol isn't CAN, and the record keeps only one of
-    RS-485's and CAN's input and one of the baud and CAN's bit rate (`settings.c` `decode_set_rx`, `decode_set_baud`):
-    give each its own field, or reset both on Restore defaults.
-  - MDIO samples MDIO at the first MDC-high sample (`mdio.c`'s loop on `rise`); the sample before the rising edge, where
-    the PHY's data is settled longest, would be more robust with slow edges.
-  - The review's decoder fuzz (random records into every decoder under ASan/UBSan, 230,000 records clean) as a ctest,
-    labelled `full` if slow.
-  - A host test for `handoff.c` (the detach wait's cap with a stopped cycle counter, the vector check), on a fake DWT.
-  - CAN FD: `test_can` has a correct CRC-21 frame, a wrong stuff count and a wrong CRC-17, but no wrong CRC-21 (a frame
-    over 16 bytes) or wrong stuff count beside a CRC-21, and the CRC-21's value is not checked against an independent
-    computation.
-- **Deferred from the review of v0.18.0..86d46ed (2026-12-12):**
-  - A key or a setting between the two channels of a streaming `WAV:FRAM?` lets the record go: the second channel then
-    comes from a newer record under the same number.
-  - Bridge: one query that never gets its reply line keeps it awake for as long as the host polls more often than every
-    10 s (`replywait.h`; power only). Expire by the oldest owed line's age.
+- **From the review of 2026-12-22, by reading:** a WebUSB host that stops reading in the middle of a reply has no timeout (the serial port's has), so
+  settings aren't saved and the meter's trend stays empty until it reads on or the cable is pulled; and a Mode key during a two-channel
+  `WAV:FRAM?` still blanks its second channel (`-230`), which the trend's wait may have made needless.
+- **From the review of 2026-12-23:** Normal with averaging shows WAIT on and off although it triggers (simulated at a trigger every 20 ms: about a tenth of
+  the readings; older than 0.23.0): `take_average` should also take a rise of the average's count as a record.
+- **The trigger level of the coupling not in use isn't stored** (HDS242S, 2026-12-23): with UART the type at power-off, Edge's AC level comes back as 0 V.
+- **Room in the fast flash, after 0.22.0** (owner, 2026-12-21): 1.7 KB of the 208 KB was left, 3.5 KB since 2026-12-22. Candidates for past `0x08040000` (sizes in bytes, from
+  that day's build), each with `tools/flash_zones.py` before and after and the time it costs on the scope (`tools/respcheck.py`):
+  - **The generator screen's drawing:** done 2026-12-22 but for its wave loops ([development.md](development.md), "Flash zones"); about 2 ms
+    more a frame on an HDS242S where the emulator said 0.25, so `zoneprof.py --steps` guesses low: time the next ones on the scope. `respcheck.py`'s
+    "last frame" is the scope screen's alone (`status.flush_us`): on the generator and the meter it prints an old one.
+  - **The tables of rare commands:** debug 336, gen 336, gateware 288, selfcal 192, refs 128, power, shots, clock and loader 256 in all, with their
+    pattern strings about twice that; then the menu rows' (`menu_scpi.c`) 1400. Tables are searched in order, so what comes before `WAV:` and `ACQ:` in
+    registration costs every line: measure a reply. The rule in AGENTS.md keeps command tables hot, so it changes with this.
+  - **Rarely chosen decoders:** IR 1700, CAN 1228, LIN 990, 1-Wire 636, WS2812 580, Modbus 528, MDIO 442: about 6 KB. Their loops run over every sample
+    (the rule keeps them hot too): time a stopped 64K record and the 0.5 s decode while running first.
+  - **Work done once in a while:** the PNG writer 660 and `scrpng_step` 564 (a screenshot takes 0.3 s anyway), `fh_init` 472, the drive's `msc_poll` 1102 and
+    `vfat_read_sector` 808 (the drive's speed), `shots_poll` 868 and `waves_poll` 736 split into an idle test and the rest.
+  - **The seven-segment font**, 5760: only the big digits of the meter and generator read it, 20 frames a second: the biggest piece, and the one to time most carefully.
+  - Left alone: `scope_ui_poll`, `ui_scope_draw`, `fh_measure` and `fh_poll`, USB's interrupt, Helvetica.
 - **UI refresh rate:** at most 20 frames a second since 2026-12-10 (owner: the FPGA draws the trace itself; `DRAW_MS` 50 on
   all three screens, `CHECK_MS` 10), 30 from 2026-12-02 (measured then: 28.7 frames/s with the readouts changing, the
   loop 953 passes/s against 996 at 10 Hz, U15 and USB unchanged). Left: on the scope, `tools/respcheck.py` (frame time
@@ -118,9 +118,10 @@ overnight-run validation and the checks done since are in git history (tag `v0.9
 
 ## Fyfar's OpenOSC Panel ([panel.md](panel.md), 2026-12-11)
 
-- **Port the gaps** panel.md lists under "What worked": the commands the panel asks for and FreeHDS doesn't answer yet
-  (grouped `ACQ:STAT?`/`ACQ:SETT?`, `ACQ:INT*`, the qualified trigger, the meter's `DMM:` forms, `DISP:CONT? POSITION<n>`),
-  in OpenOSC's names and reply forms; recheck with `tools/openosc_panel_check.py`.
+- **`ACQ:PROG?`** under our gateware, if the panel's "waiting" seconds then count up instead of starting again at each record it asks
+  for ([panel.md](panel.md)).
+- **The grouped reads with the panel** (`ACQ:STAT?`, `ACQ:SETT?`): checked over USB (2026-12-21, [panel.md](panel.md)); left: a
+  session over BLE.
 - **An unknown query answers `error`**; OpenOSC raises `-113` and sends nothing. Decide whether to follow it (the
   bridge's reply wait counts on one reply line per query, `error` included: `bridge-ota.md` "Slow replies").
 - **Over BLE on hardware:** the panel's Bluetooth link through the bridge (binary replies, the reply wait, the RSSI poll),
@@ -133,6 +134,9 @@ overnight-run validation and the checks done since are in git history (tag `v0.9
 A portable scope: Bode, X-Y, math, masks and the pulse-width or runt trigger are of little use here (owner). Logging on
 the USB drive is built (item 10 above).
 
+- **The HDS242S with a 1 MB MCU:** done here for the MCU firmware (`FREEHDS_BOARD=HDS242S_V12`, `hds242s/docs/port-v12-differences.md`).
+  Our FPGA image runs on it (the note's "Our gateware" section). Left: a thinner trace line (stock V12's averages 1.3 rows on a quiet line, ours 4.2; the gateware's TRACE_INTERP bit 1 draws one pixel, simulated, not built:
+  TD 4.6.8 can't, and the firmware doesn't set it yet), V12's stock CRC in the installer, `tools/re/backup.py` for 1 MB, and the browser flasher.
 - **An FFT on the scope: built 2026-12-20 for the HDS242S V12 (`src/fft.c`, `src/fft_app.c`; [scpi.md](scpi.md#fft)); still open: stored settings, THD readout, `WAV:SPEC?`, other models. Original plan (owner, 2026-12-05):** Fyfar's OpenOSC Panel has one
   (its `src/views/ScopeFft.tsx`); this is for use away from a computer. Plan: a full-screen MCU-drawn view (the FPGA
   draws the trace; we can only overlay), from a record read a few times a second or on Single (a read stops the
@@ -142,17 +146,33 @@ the USB drive is built (item 10 above).
   buffer (16 KB) fits; the 8,064 B record buffer is gated in `res.c`; hot flash 18,256 B free (`_fast_end`
   `0x0803B8B0`): FFT code fits, twiddle tables go in RAM or cold flash; the image 255,884 of 358,400 B then (layout V2; 391,168 B since V3).
   Open: whether a channel whose FPGA trace is off keeps acquiring (then the spectrum could share the grid).
+- **sin(x)/x interpolation** (owner, 2026-12-21): built and checked on an HDS242S ([gateware-firmware.md](gateware-firmware.md#interpolation)). Left:
+  - The bumps on fast slopes with one channel, in both modes: run Self calibration under our gateware (its image step matches the ADC's halves) and look again.
+  - A fast edge without the probe (5 ns, one and two channels): the ringing against the computed 4 and 12 %.
+  - The trigger's own crossing is a straight line's, so joined captures of a fast signal spread a little (computed: 4 rows at 40 MHz, 9 with
+    lines); a crossing found on the curve could follow. Short records wait for the pass (8,600 a second instead of 30,300 at 8000 points).
+- **`featcheck.py` `average`** stops with some 45 mV of pickup at a loose ground clip.
+- **Fine V/div** (owner, 2026-12-21): built and checked ([gateware-firmware.md](gateware-firmware.md#fine-vdiv)), as is fine time/div. Left: the zero
+  line is up to 1.8 counts off its marker at -3 div, and the crossing 0.5 to 1.8 counts below the level's, at the steps too; a fine V/div magnifies that.
+  Owon's unused gain codes (`58` 5 and 7; 1 and 2 seem to be 40 mV and 2.5 V-like steps) may add analog steps, for more than 10 counts
+  a division there: try them only with the owner's agreement.
+
+From [OpenHDS](https://github.com/FromAtotheZ/OpenHDS) (MIT; it patches Owon's firmware; owner chose these, 2026-12-21):
+
+- **Packet hunt:** capture, decode and repeat until a chosen packet turns up, then stop with it on the screen: any frame, an error
+  (framing, parity, CRC, NACK), an address or ID, or given data. It sees one capture at a time, so it finds what repeats and can't promise
+  to catch what happens once; the row or the guide has to say so.
 
 From Kerry Wong's HDS272S/HDS2102S reviews (2026-12-04, owner chose these):
 
 - **A user's own generator shape:** built (OpenOSC's `SOUR:ARB:DATA`, 2026-12-11, [scpi.md](scpi.md#arbitrary-waveform));
   levels, steps and 20 MS/s checked on the scope (`tools/gencheck.py`, 2026-12-12); left: a live panel upload over USB. The library
   of stock's shapes is built (2026-12-04).
-- **High-voltage mark on the scope:** built for the meter (2026-12-04); the scope's channel peak with the probe factor
-  could show it too.
-- **Built 2026-12-04, check on the scope:** Measure > Amplitude against Pk-pk on a sine (Gen Out on CH1); the
-  generator's Load at 50 Ω with a 50 Ω feed-through (the figures should match the scope's reading); the library
-  shapes on the scope at 1 kHz and 1 MHz (Arb, each Wave); the meter's mark on a live source above 60 V DC or 30 V AC.
+- **No high-voltage mark on the scope screen** (owner, 2026-12-21): the meter has it, as OpenOSC. The scope can't know which probe is on: a 10X
+  probe on a channel set to 1X would hide a real one.
+- **Built 2026-12-04, check on the scope:** the generator's Load at 50 Ω with a 50 Ω feed-through, which the owner doesn't have
+  (the figures should match the scope's reading); the meter's mark on a live source above 60 V DC or 30 V AC. The 14 library
+  shapes are all recognisable at 1 kHz and 1 MHz (HDS242S, 2026-12-21).
 
 ## UI look
 
@@ -168,6 +188,9 @@ Done 2026-12-05 (`ui-look.md` "Decisions"): OpenOSC's cards on every screen, Ado
   a return to stock through the loader (stock goes back over SWD, `restore-app`).
 
 - A CH2-alone interleave mode (2026-11-30).
+- **Power saving in the FPGA's part** (2026-12-21: not worth it now). The scope draws some 2.35 W (HDS25S, meter screen, the owner's bench notes);
+  the ADC 180 mW of it, 6 mW in standby (MXT2088's datasheet), but where its S1 and S2 (pins 8, 9) go is unknown, and its clock alone, which
+  OPEN bit 1 stops, is some 50 mW. The generator DAC's clock runs with the output off; E6, high then, may be its sleep pin (*guess*).
 - Per-channel readouts in the footer (OpenOSC's; we have the panel for one channel or both) and the rest of the meter
   extras (numbers on the bar scale; [openosc-compare.md](openosc-compare.md) item 8). The meter panel is done: System on
   the meter opens Settings with its Meter page.

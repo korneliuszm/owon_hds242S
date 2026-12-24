@@ -17,10 +17,17 @@
 
 // Values up to GEN_PULSE are the FPGA engine numbers; GEN_ARB is a library shape (genwave.h) or the host's table
 // (genuser.h) on the table engine
-enum gen_shape { GEN_SINE, GEN_SQUARE, GEN_RAMP, GEN_PULSE, GEN_ARB };
+// GEN_TRI is the ramp engine at 50 %, whatever the ramp's own symmetry (2026-12-14: OpenOSC's SOUR:FUNC TRI)
+enum gen_shape { GEN_SINE, GEN_SQUARE, GEN_RAMP, GEN_PULSE, GEN_TRI, GEN_ARB };
 
+// Our gateware's generator group (scope_gen_group), opened by gen_init and kept open; before gen_init. NULL: none.
+void gen_set_group(int (*group)(bool open));
 void gen_init(void);              // checks the record; the output stays off
 bool gen_present(void);           // false on a model without the S (model.h): the output never goes on
+bool gen_can_play(void);  // present, and its group opens (our gateware: a bench build's mask, another map)
+// Our gateware lost its registers: the output counts as off, the settings kept, nothing written. True if it was on
+bool gen_lost(void);
+void gen_recover(void);  // it answers again: off and at 0 V
 bool gen_shape(enum gen_shape s); // load a shape and its settings, then output on
 bool gen_load(enum gen_shape s, bool out);  // the same with the output left on or off (generator screen)
 bool gen_select_shape(enum gen_shape s);    // the output as it is; before the first load only noted (settings.c)
@@ -52,8 +59,17 @@ bool gen_set_load(unsigned ohm);
 unsigned gen_load_ohm(void);
 long gen_amp_max_mv(void);        // GEN_AMP_MAX_MV and GEN_OFFSET_MAX_MV at the load
 long gen_offset_max_mv(void);
+// Gen Out lent to the trigger's pulse (trigout.c, our gateware's engine 5), 0 V to mv: only while the output is off, which
+// it stays; gen_output then switches the pulse. The settings change as ever but are written only once given back (mv 0),
+// which is at the end of its ramp down: until then gen_output and gen_is_on are about the generator that follows
+bool gen_can_lend(void);          // false without the generator or its calibration
+bool gen_lend(int mv);
+int gen_lent(void);               // mv, 0 not lent
+bool gen_ramping(void);           // the pulse's level on its way up (some 2 s) or down (0.7 s), by gen_poll
+void gen_poll(void);              // every main-loop pass
+void gen_wait(void);              // the ramp's end waited for, bounded: before a power-off or a hand-over
 void gen_output(bool on);         // loads the sine first if it isn't
-bool gen_is_on(void);
+bool gen_is_on(void);             // as last asked for, a ramp under way or not
 bool gen_levels_fixed(void);      // fallback record: amplitude and offset stay at 1 Vpp, 0 V
 double gen_freq(void);
 bool gen_debug_freq(double hz);   // sine only, up to 50 MHz, not saved; false for another shape or nothing loaded

@@ -20,7 +20,13 @@ export type Pipe = {
 };
 // Opens the scope once it answers, waiting up to waitMs (it re-enumerates at every hand-off).
 export type Opener = (waitMs: number) => Promise<Pipe>;
-export type Report = { log(text: string): void; progress(done: number, total: number): void };
+export type Report = {
+  log(text: string): void;
+  progress(done: number, total: number): void;
+  stage?(what: string): void; // what the progress bar now counts (fpga.ts)
+  stopped?(): boolean; // true: stop watching the scope's own install (fpga.ts), which goes on by itself
+  firmware?(idn: string): void; // the new firmware runs, before the FPGA image goes (fpga.ts)
+};
 
 export class UpdateError extends Error {}
 
@@ -80,7 +86,7 @@ export const isLoader = (idn: string) => idn.includes('loader');
 // FreeHDS's main image, under its name or an older one; never an OpenOSC identity
 export const isFreeHds = (idn: string) => /^(FreeHDS|OpenHDS|OpenScopemeter),/.test(idn);
 
-async function query(p: Pipe, cmd: string, timeoutMs = 2000) {
+export async function query(p: Pipe, cmd: string, timeoutMs = 2000) {
   p.drain();
   await p.write(cmd);
   return (await p.line(timeoutMs)).trim();
@@ -91,7 +97,7 @@ async function check(p: Pipe, what: string) {
   if (!err.startsWith('0')) throw new UpdateError(`${what}: ${err} ${await query(p, ':LOADer:STATus?').catch(() => '')}`);
 }
 
-async function clearErrors(p: Pipe) {
+export async function clearErrors(p: Pipe) {
   for (let i = 0; i < 16; i++) if ((await query(p, ':SYSTem:ERRor?')).startsWith('0')) break; // left by a cut-short run
 }
 

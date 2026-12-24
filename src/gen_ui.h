@@ -14,6 +14,7 @@ void gen_ui_key(int key, uint32_t now);
 void gen_ui_repeat(int key, uint32_t now);  // a held arrow repeating: Up/Down and the number editor only
 bool gen_ui_poll(uint32_t now);  // every main-loop pass on this screen; true when it sent a frame
 void gen_ui_toast(const char *text, uint32_t now);
+bool gen_ui_toast_free(uint32_t now);  // no toast up but the FPGA install's own
 uint32_t gen_ui_state(void);  // as scope_ui_state: the System menu's depth, editing, row id
 // The one place the generator's settings are read and set from the UI (this screen and the scope's Generator menu):
 // rows are UI_GEN_ROW_* (src/ui/gen_screen.h), values in the screen's units (Hz, mV, %), clamped to the shape's limits

@@ -15,6 +15,7 @@ typedef struct {
     int32_t min, max;  // in units of 10^-decimals
     uint8_t decimals, digits;
     const char *unit;
+                       // (decimals UI_NUM_HEX: hex digits, all of them shown)
     bool grid;         // the editor starts on the 1-2-...-9 x 10^n grid (ui_numedit_grid); the set function may clamp
 } ui_num_t;
 
@@ -47,6 +48,9 @@ typedef struct {
     void (*action)(uint16_t id);           // ACTION rows; may be NULL
     bool (*enabled)(uint16_t id);          // may be NULL (all enabled); disabled rows are muted, not changed
     int32_t (*quantum)(uint16_t id);       // NUMBER: the smallest change that applies, or 0; may be NULL
+    // CHOICE: a value no name of the list gives; NUMBER: its value in other words, which the hex editor shows beside its
+    // digits; else NULL. May be NULL
+    const char *(*text)(uint16_t id);
 } ui_menu_ops_t;
 
 #define UI_MENU_DEPTH 4

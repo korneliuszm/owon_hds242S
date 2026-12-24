@@ -23,6 +23,12 @@ int battery_percent(void);           // 0-100 from a Li-ion curve, -1 unknown
 // PC3 (ch13), averaged as the battery: a board temperature beside a part that heats (stock's "tempertur", raw; docs/re/
 // bringup-notes.md section 9). Not a cold junction. -1 before the first average
 int battery_pc3_raw(void);
+// The MCU's own temperature sensor (ch16): BATTERY_AVG_N readings added up, 0 before the first average. It shows the
+// MCU's die, and V25 differs from chip to chip by up to 45 degC (User Manual Rev 3.5 12.4.11): use differences
+#define BATTERY_AVG_N 64
+#define BATTERY_MCU_V25_MV 1405    // typical values, datasheet Rev 3.5 table 4-30
+#define BATTERY_MCU_SLOPE_UV 4500  // a degree, falling as it warms
+uint32_t battery_mcu_sum(void);
 
 bool battery_charging(void);         // PB0 low (debounced); always false unless BATTERY_PB0_ENABLE
 
@@ -36,5 +42,6 @@ bool battery_charge_update(struct battery_charge *c, bool pb0_low, uint32_t now_
 int battery_mv_uncharged(int mv, bool charging);  // the reading less the charging offset, 0 at least
 int battery_counts_to_mv(int counts);
 int battery_mv_to_percent(int mv);
+int battery_mcu_tenths(uint32_t sum);  // battery_mcu_sum() in tenths of a degC
 
 #endif

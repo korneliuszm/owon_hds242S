@@ -60,9 +60,11 @@ void logcsv_meter_line(char out[LOGCSV_METER_LINE], uint32_t tenths, enum meter_
     logcsv_sci(rest + r, v, 6);
     r += 12;
     rest[r++] = ',';
-    r += put(rest + r, f < METER_FUNC_COUNT ? units[f] : "?");
+    unsigned c = f;
+    bool clamp = c == METER_LOG_CLAMP_DC || c == METER_LOG_CLAMP_AC;
+    r += put(rest + r, clamp ? "A" : c < METER_FUNC_COUNT ? units[c] : "?");
     rest[r++] = ',';
-    r += put(rest + r, f < METER_FUNC_COUNT ? names[f] : "?");
+    r += put(rest + r, clamp ? c == METER_LOG_CLAMP_DC ? "Clamp DC" : "Clamp AC" : c < METER_FUNC_COUNT ? names[c] : "?");
     // the time right-aligned in what is left: "s.t", blanks before
     size_t room = LOGCSV_METER_LINE - 2U - r, i = room;
     out[--i] = (char)('0' + tenths % 10U);

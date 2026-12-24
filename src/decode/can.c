@@ -216,8 +216,14 @@ static uint32_t frame(const struct dig *d, uint32_t sof, const struct can_cfg *c
     if (q.end) return d->n;
     unsigned cf = DEC_F_STOP | (fdf ? DEC_F_FD : 0U) | (wrong ? DEC_F_PARITY : 0U) | (acked ? DEC_F_ACK : 0U);
     if (q.err || !delim || !ack_delim) cf |= DEC_F_FRAMING;
-    dec_push(r, first, here(&q), crc, cf);
-    return here(&q);
+    uint32_t end = here(&q);
+    dec_push(r, first, end, crc, cf);
+    if (!(cf & (DEC_F_FRAMING | DEC_F_PARITY))) {
+        int eof = 1;
+        for (unsigned i = 0; i < 7; i++) eof &= raw_bit(&q);
+        r->good += eof && !q.end;
+    }
+    return end;
 }
 
 int can_decode(const struct dig *d, const struct can_cfg *c, struct dec_result *r) {

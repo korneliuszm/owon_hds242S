@@ -1,6 +1,7 @@
 # User guide
 
-Screens, keys, menus and settings of the FreeHDS firmware. Other docs: [scpi.md](scpi.md) (commands),
+Screens, keys, menus and settings of the FreeHDS firmware, for Owon's HDS25, HDS242 and HDS272 (with or without
+the generator, S; a model without it has no Generator screen or row; [models.md](models.md)). Other docs: [scpi.md](scpi.md) (commands),
 [loader-and-updates.md](loader-and-updates.md) (install and update), [internals.md](internals.md) (how it works),
 [development.md](development.md) (build and tests). Previews of the screens are rendered by the host build
 (`development.md`, "UI previews"). From a computer: Fyfar's [OpenOSC Panel](https://github.com/Fyfar/openosc-panel) in
@@ -57,8 +58,8 @@ no screen's pattern repeats those.
 
 - Status bar: the state pill (`AUTO` or `TRIG` green, `WAIT` in Normal or Single orange, `STOP` red), the trigger's edge,
   source and level in the source's colour (each channel's V/div, coupling and probe are on the F1 and F2 cards); then,
-  each in a fixed place, the sample rate (`500kS/s`: of the capture on screen, so a stopped scope shows the rate it
-  captured at), the record map (the 8000-sample record outlined, the part on screen grey, the trigger a `T` in its source's colour;
+  each in a fixed place, the sample rate (`500kS/s`, `18MS/s`: whole from 10 up unless an exact half, one decimal below; of the capture on screen, so a stopped scope shows the rate it
+  captured at), the record map (the whole record outlined, the part on screen grey, the trigger a `T` in its source's colour;
   none while rolling), the one-letter pills in room kept for all three: `B` (blue, on every screen) while a Bluetooth
   host has sent a command in the last 10 s (the bridge's own clock sync aside), `U` once a USB host has configured the
   device, `G` (green) while the generator is on; and the battery's percentage and icon (`?`: no reading yet), as on
@@ -66,38 +67,69 @@ no screen's pattern repeats those.
 - Left margin: a numbered marker per channel at its 0 V level. Right margin: the trigger level (`T`, in the source's
   colour). Top edge of the grid: the trigger point, at the centre for offset 0 and `h` columns left of it for `h`
   (triangle at the grid's edge when it is beyond it); none while rolling.
-- Measurement strip (along the grid's bottom, a dotted panel the traces show through; Display > Readouts): the Measure menu's items for one
+- Measurement strip (along the grid's bottom, a panel the traces show through on every other row; solid when the screen is crowded; Display > Readouts): the Measure menu's items for one
   channel after its numbered tag, in even columns over as few rows as fit them (with Source Both a strip per channel), refreshed at 2 Hz;
-  `----` when the FPGA has no value, `>`/`<` when clipped at the screen's edge, `~` before Freq and Period when the value is uncertain (the counter and the screen's own period disagree, or the counter's reads had no majority: the digits are still four, but the last ones may be wrong; the SCPI replies carry no mark). Default: Freq, Pk-pk, Max, Min of CH1.
+  `----` when the FPGA has no value, `>`/`<` when clipped at the screen's edge, `~` before Freq and Period when the value is uncertain (the counter and the screen's own period disagree, or the counter's reads had no majority: the digits are still four, but the last ones may be wrong; the SCPI replies carry no mark; under FreeHDS's own FPGA design it never shows). Default: Freq, Pk-pk, Max, Min of CH1.
 - `CAL` at the grid's top right when the calibration record looked wrong.
 - V/div (Channel menu, F1 Up/Down, `CHAN<n>:SCAL`): stock's ten ranges, 10, 20, 50, 100, 200, 500 mV, 1, 2, 5 and 10 V
   per division at the BNC, for both channels. Crossing between 200 mV and 500 mV switches the input attenuator relay (a click, about
-  0.1 s; the key press waits for it); every other step is electronic.
+  0.1 s; the key press waits for it); every other step is electronic. With FreeHDS's own FPGA design also any V/div between them:
+  Channel > Fine on (each channel has its own), Up/Down and the V/div row step 1.0, 1.1 ... 9.9 of each decade (2.1 V, 2.2 V), and
+  `CHAN<n>:SCAL` takes any value to three digits (`2.35V`). It magnifies the next coarser step's trace, so a sample's steps show up to
+  2.5 times as tall, readings are as fine as at that step, and a signal needs up to 1.2 divisions of swing to trigger instead of half a division. Off goes back to the nearest
+  step. Checked on an HDS242S ([gateware-firmware.md](gateware-firmware.md#fine-vdiv)).
 - Probe (Channel menu, `CHAN<n>:PROB`): 1X, 10X, 100X or 1000X, software only (stock has the first three); **10X on both channels at a fresh start and after Restore defaults** (before 2026-11-30: 1X), and the choice is kept with the other settings. The ranges stay 10 mV-10 V at the
   BNC; everything shown or replied for that channel is at the probe tip (V/div, soft keys, menus, measurements, trigger
   level, `CHAN<n>:SCAL`, cursors), so 10X reads 100 mV to 100 V per division, 100X 1 V to 1 kV and 1000X 10 V to 10 kV (the screen writes `10kV`, `2.5kV`; SCPI stays in volts). The trigger level reaches 4 divisions, 40 kV at 10 kV/div; the saved level is kept in counts, so it holds at any probe. Changing the probe
   keeps the trigger's counts, so its level reads 10 times higher at 10X.
 - Vertical position (Channel menu, `CHAN<n>:OFFS`, in volts): +-4 div, 0.04 div per step; the ground marker follows and a trigger
-  level pushed past +-4 div is pulled back. Only while running (stopped, the stored record would not move with it).
+  level pushed past +-4 div is pulled back. Stopped, it moves the stored trace with FreeHDS's own FPGA design; with Owon's it is
+  refused (the stored record would not move with it).
 - Horizontal position (Timebase > Position, `TIM:OFFS` in seconds, Left/Right in F2 and F3 mode): the trigger point
   moves left (positive) or right of the centre, 0.04 div per column, 25 columns a division. Limits: half a record right
   of the centre (-8 div at 1 ms) to 5 M samples of delay left of it; past one the value is clamped. Running, only the
   trigger point moves; stopped, Left/Right pan the stored record (100 ns/div and slower). At 5-50 ns/div, after a
-  timebase change while stopped, and while rolling, the stored offset waits for Run (toast `at Run`). Rolling
+  timebase change while stopped, and while rolling, the stored offset waits for Run (toast `at Run`); with FreeHDS's own FPGA
+  design a stopped record pans at every timebase. Rolling
   (100 ms/div and slower), the offset is ignored as in stock: keys and menu do nothing, no marker. The offset is kept
-  as a time, so a timebase change recomputes the columns and going back restores them. *Not checked on the scope yet*
+  as a time from the Trig point's place (below), so a timebase change recomputes the columns and going back restores them. *Not checked on the scope yet*
   ([horizontal-position.md](re/horizontal-position.md), "Checks on the scope").
+- Trig point (Timebase > Trig point, `TIM:REF`): 10 %, 50 % (the default) or 90 % of the screen from the left. Choosing
+  one moves the trigger point there, and it stays there when the timebase changes: 10 % shows mostly what follows the
+  trigger, 90 % what led up to it. Left/Right still move it from there; the position keeps counting from the centre, so
+  10 % reads 4.80 div and 90 % -4.80 div. Home view, Trigger 50 % and Auto Setup bring it back. While rolling, it
+  applies when the roll ends. A stopped zoom (below) still draws about the middle of the screen. *Not checked on the scope yet.*
+- **Zoom (FreeHDS's own FPGA design):** stopped, the timebase (F1 Left/Right, HOR, the menu, `TIM:SCAL`) draws the stored record
+  wider or closer about the middle of the screen, down to a fraction of a sample a column, where it draws straight lines
+  between the samples, and up to 256 samples a column. Past that the timebase waits for Run (toast `at Run`) and the trace
+  shows as it was taken. Measurements are of the part on
+  screen; the sample rate stays the record's. Run captures at the timebase shown. With Owon's design a timebase changed
+  while stopped waits for Run.
 - Cursors (Analyze > Cursors): two time cursors and two voltage cursors in pink over the grid; the selected line(s)
   solid, the others dotted, tagged `T1`/`T2` and `V1`/`V2`. A strip above the measurements (`Cur`) shows dT, 1/dT, V1,
-  V2 and dV for the Measure menu's source channel.
-- Rise and fall time (Measure menu, `:MEASure:CHANnel<n>:RTIMe?`/`FTIMe?`): 10-90 %, within +0.3 to +1.3 % of ramps with
+  V2 and dV for the Measure menu's source channel. With the cursors on and more than the screen can hold (a decode strip
+  or a toast beside several measurements), the measurement strip is left out until there is room.
+- Rise and fall time (Measure menu, `:MEASure:CHANnel<n>:RTIMe?`/`FTIMe?`): 10-90 % (with FreeHDS's own FPGA design of maximum to minimum, overshoot included), within +0.3 to +1.3 % of ramps with
   known slopes from 2 us to 10 ms/div; `?` when the edges are faster than a sample (a square at 1 ms/div).
 - Timebases: stock's 1-2-5 steps from 5 ns to 10 s per division (a screen at 10 s/div takes 2 minutes; stock's 20 s
-  to 1000 s are dropped), every one checked on the scope (internals: [Timebases](internals.md#timebases)).
+  to 1000 s are dropped), every one checked on the scope (internals: [Timebases](internals.md#timebases)). With FreeHDS's own
+  FPGA design also any between them: Timebase > Fine on, the arrows and the Scale row step 1.0, 1.1 ... 9.9 of each decade
+  (3.4 us, 3.5 us; whole ns below 100 ns), and `TIM:SCAL` takes any value to three digits (`3.47us`). Off goes back to the
+  nearest step. Checked on an HDS242S ([gateware-firmware.md](gateware-firmware.md#fine-timebases)).
+- With FreeHDS's own FPGA design, from 0.22.0's image, the trace at the fastest timebases (100 ns/div and faster with one
+  channel, 200 with both) is the sin(x)/x curve through the samples, not straight lines between them: a 40 MHz sine looks and
+  measures like a sine. The screen's readings, `WAV:VIEW?` and new references are of the curve; saved waveforms and what a computer
+  reads (`WAV:DATA?`), decoding and Span Record stay the samples. **Choose Settings > Display > Interpolation > Linear for fast
+  edges**, those with fewer than about two samples in them, above all with both channels on (8 ns a sample): there the curve rings, also
+  *before* the edge, where the signal is still flat, and Maximum, Minimum and Pk-pk include it: by computation some 12 % of a 5 ns
+  step with both channels on, 4 % with one, under 3 % of an 11 ns one. A trace near the top or bottom of the screen may show `>` for
+  it. The lines go from sample to sample and add nothing, so they also show what was really sampled, and
+  they keep the most captures a second with a short record (`ACQ:MDEP`: 30,000 against 8,600). Checked on an HDS242S
+  ([gateware-firmware.md](gateware-firmware.md#interpolation)).
 - Soft keys: for 4 s after an F-key or arrow, OpenOSC's cards over the grid's lowest half division, a title over a
   value; otherwise one line under the grid, which then shows whole: the values alone (without `CH1`, which the key's
-  colour says). F1 `Scale CH1` (the selected channel's V/div and the timebase, `1V 5ns`; `0.5V` for 500 mV, and then
-  `0.5s` for 500 ms, where the pair is too wide), F2 `Position` (the channel, its coupling and probe, `CH1 DC 1X`), F3 `Trigger` (the source and sweep,
+  colour says). F1 `Scale CH1` (the selected channel's V/div and the timebase, `1V 5ns`; to two digits where the pair is too wide, the V/div
+  first: `0.5V` for 500 mV, `89mV 8.9ms` for 88.8 mV and 8.88 ms), F2 `Position` (the channel, its coupling and probe, `CH1 DC 1X`), F3 `Trigger` (the source and sweep,
   `CH1 Auto`, `Roll` while rolling), F4 `Analyze` (`Menu`, which it opens;
   with the cursors on `Cursor` and the selected line, `T1` ... `V1+2`). The card that owns the arrows is filled in the
   colour of what it moves (F1 and F2 the selected channel's, F3 the source's). An open menu replaces them with its
@@ -108,7 +140,7 @@ no screen's pattern repeats those.
   icon. Left/Right move the trigger point: the toast tells
   where, and the record map's grey window shows which part of the record is on screen.
 - A toast (1.5 s) tells what the screen doesn't already show: a limit reached, a refusal (`Force: Run first`), a result, a
-  hint; a value you can watch change (V/div, timebase, trigger level and edge, sweep, CH2, the generator's output) gets none; System > About (the firmware and both loader slots' versions, the time) shows a message box until any key.
+  hint; a value you can watch change (V/div, timebase, trigger level and edge, sweep, CH2, the generator's output) gets none. Over a menu on the scope screen it takes the cards' place meanwhile; System > About (the firmware and both loader slots' versions, the time) shows a message box until any key.
 
 ## Scope keys
 
@@ -134,9 +166,9 @@ the scope* (host tests only). `:SYSTem:KEY` sends them: `F2,1200` is a hold, `RI
 
 | Key (no menu open) | Tap | Hold (1 s) / repeat |
 |---|---|---|
-| F1 | Scale mode: Up/Down the selected channel's V/div (Up = larger, 10 mV-10 V at the BNC, the toast says `limit` at the ends), Left/Right the timebase (previous/next of stock's 35; a stopped scope applies it at Run). Again: CH1 / CH2 | Probe of the selected channel: 1X, 10X, 100X, 1000X, 1X... (toast) |
-| F2 | Position mode: Up/Down the selected channel's vertical position (+-4 div, 0.04 per press, running only), Left/Right the trigger point. Again: CH1 / CH2 | Home view: trigger point to the centre, both channel positions to 0, toast `View centered` (stopped: only the trigger point, `Trig point centered`) |
-| F3 | Trigger mode: Up/Down the trigger level (0.2 div of the source), Left/Right the trigger point. Again: sweep Auto, Normal, Single | Level to 50 % (middle of the signal's extremes, exactly 0 V when that is within half a count of it; AC: 0 V) and the trigger point to the centre |
+| F1 | Scale mode: Up/Down the selected channel's V/div (Up = larger, 10 mV-10 V at the BNC, the toast says `limit` at the ends; with Channel > Fine the next fine one), Left/Right the timebase (previous/next of stock's steps, or with Timebase > Fine the next fine one; stopped, it zooms the stored record, with Owon's FPGA design it applies at Run). Again: CH1 / CH2 | Probe of the selected channel: 1X, 10X, 100X, 1000X, 1X... (toast) |
+| F2 | Position mode: Up/Down the selected channel's vertical position (+-4 div, 0.04 per press; with Owon's FPGA design running only), Left/Right the trigger point. Again: CH1 / CH2 | Home view: trigger point to its place (Timebase > Trig point, the centre by default), both channel positions to 0, toast `View centered` (stopped with Owon's FPGA design: only the trigger point, `Trig point centered` or `at 10%`) |
+| F3 | Trigger mode: Up/Down the trigger level (0.2 div of the source; stopped with [segments](#segments), the segment shown), Left/Right the trigger point. Again: sweep Auto, Normal, Single; stopped, the choice keeps the stored trace and waits for Run (toast `Single at Run`) | Level to 50 % (middle of the signal's extremes, exactly 0 V when that is within half a count of it; AC: 0 V) and the trigger point to its place |
 | F4 | **Analyze.** Cursors off: the Analyze menu. Cursors on: Analyze mode, the arrows move the selected cursor line; again: T1, T2, T1+2, V1, V2, V1+2 | The Analyze menu, with the cursors on |
 | Up, Down, Left, Right | The mode's value: one step | Repeat: steps 1, 2, 4, 8, 16, 25 (the level steps up to 8 times as far); Scale: one step per 500 ms |
 | AUTO | **Auto Setup**; tapped again, or Back, cancels it | - |
@@ -145,17 +177,18 @@ the scope* (host tests only). `:SYSTem:KEY` sends them: `F2,1200` is a hold, `RI
 | System | Settings | - |
 | Play/Pause | Run / stop | Generator output on / off |
 | CH1/2 | CH2 on / off (turning it off while selected selects CH1) | - |
-| HOR | Next timebase (wrapping); while stopped it applies at Run | - |
-| Trig | Trigger edge rise / fall | - |
+| HOR | Next timebase (wrapping); stopped, it zooms the stored record, with Owon's FPGA design it applies at Run | - |
+| Trig | Trigger edge rise / fall (with FreeHDS's own FPGA design also either, for Edge and Runt) | - |
 | Mode | The meter (at the key's release) | The generator |
 | Save | **Screenshot** into the scope's flash, on any screen (menus and prompts too): toast `Saved 3/20`; see [Screenshots](#screenshots) | - |
 | Power, held 1 s | A "Hold to power off" box fills while the key is down (release cancels); when it is full the backlight goes off at once and the settings are written unseen, then the scope switches off | - |
 
 The trigger point is the horizontal position: Left moves it left of the centre (1 column, 0.04 div, per press), Right
 right (more of the record before it); a held arrow accelerates up to a division per repeat (the same for the vertical
-position), and a repeated step stops at the centre. A toast gives the value, `limit` at an end, `at Run` when it waits
-for Run; stopped, Left/Right pan the stored record instead and the channel positions refuse ("Run first"). Rolling,
-the trigger point is fixed.
+position), and a repeated step stops at the trigger point's place (Timebase > Trig point). A toast gives the value, `limit` at an end, `at Run` when it waits
+for Run; stopped, Left/Right pan the stored record instead and, with Owon's FPGA design, the channel positions refuse ("Run first"). Rolling,
+the trigger point is fixed. With our FPGA image a Stop leaves the last picture, every capture of its frame in it, until you
+move or zoom the trace or change V/div; then the last capture alone is shown.
 
 ## Cursors, Analyze menu and Auto Setup
 
@@ -173,10 +206,11 @@ Measure, Decode, Auto Setup, Home view, Trigger 50 %, Force trigger, Readouts.
 83 kHz to 60 MHz shows twice at 250 MS/s: the counter at 1 ms/div (500 kS/s) takes 40 MHz for 416 Hz. Then it
 picks V/div for each channel that is on so the peak-peak fits in 6.4 of the 8 divisions and the trace stays on the screen at the channel's position (with no signal at the range it started on, it looks again at 50 mV and 10 mV/div and the starting timebase, so a 20 mVpp signal found from 1 V/div), and the timebase for about
 2.5 periods of the trigger channel (below) in the 12 divisions; the trigger stays on the channel selected as its source when that channel has a signal (only if it has none does it go to the larger one, as OpenOSC does) at the middle of
-its signal (AC: 0 V) and the trigger point to the centre; never 5 ns/div (2.4 periods of a 20 times interpolated trace).
+its signal (AC: 0 V) and the trigger point to its place (Timebase > Trig point); never 5 ns/div (2.4 periods of a 20 times interpolated trace).
 It stops when a round changes nothing (usually the third), after 8 rounds or 15 s; the toast says `Auto CH2 1V 200us 1kHz`. With no signal (under 5 counts, 0.2 div) V/div, timebase and sweep come
 back, the trigger level goes to 0 V (an old level could miss the next signal), and the toast says so. AUTO, Back or Mode cancels and restores V/div, timebase and sweep. Positions, coupling,
-edge and CH2 on/off are never touched, and it takes at most one attenuator relay change per channel and round. The algorithm:
+edge and CH2 on/off are never touched (with FreeHDS's own FPGA design, a trigger type other than Edge, or either edge, becomes Edge, rising, and comes back
+with its edge when Auto Setup is cancelled or finds no signal), and it takes at most one attenuator relay change per channel and round. The algorithm:
 [internals.md](internals.md#auto-setup).
 
 The generator output is not on AUTO: use the generator screen (F4, Play/Pause, Auto), `OUTPut`, Settings >
@@ -202,30 +236,104 @@ CH1/2, HOR and Trig keep their direct meaning with a menu open; Measure and Syst
 
 | Menu | Live | Shown, not yet settable (muted) |
 |---|---|---|
-| Channel 1, 2 | V/div (10 mV-10 V at the BNC, named at the probe tip), CH2 Display (CH1 is always on), Coupling (DC, AC, GND: GND reads 0 V whatever is connected; F2 names it), Probe (1X, 10X, 100X, 1000X), Position (+-4 div, while running), BW limit (about 20 MHz: a 25 MHz sine drops about 5 dB) | |
-| Timebase | Scale (5 ns-10 s), Position (0.04 div steps, +-10000 div in the editor, the limits clamp it; muted while rolling), Mode (Auto: roll from 100 ms/div, as stock; Roll: from 20 ms/div; Normal: never, slow timebases sweep and trigger) | |
-| Trigger | Source (with CH2 on), Edge, Level (whole counts, within +-4 div: 0.4 mV at 10 mV/div, shown to 3 digits; the editor's Up/Down move it at least one count, 40 mV at 1 V/div, so every press applies), Trigger 50 % (as the F3 hold; closes the menu), Sweep, Coupling (DC or AC), Force trigger (also in Analyze: one frame now without a trigger, so a waiting Single capture completes and Normal shows what is at the input; only while running), Save on Single (a [screenshot](#screenshots) of each Single capture that finishes by itself, below) | - |
-| Acquire | Mode (Sample, Peak: the FPGA keeps each interval's extremes, so a 10 us pulse shows at 50 ms/div; the record then holds them too, which shifts its mean); the record is always 8K | |
-| Measure | Source (with CH2 on: CH1, CH2 or Both, a CH1 and a CH2 panel side by side with the first 4 items ticked, measured on the screen, CH1's alone while CH2 is off), Frequency, Period, Peak-peak, Amplitude (`Amp`: top minus base, the FPGA's or the record's with Span Record), Maximum, Minimum, Mean, RMS, Rise time, Fall time, Counter (`Ctr`: the gate counter at 5 digits, e.g. `1.0000kHz` (more would show the scope's own clock error); `----` below about 4 Hz or without a signal), Duty (positive width over the period, in %), Span (Screen; Record: stopped, max, min, pk-pk, amplitude, mean and RMS come from the whole 8000-sample record, read once a stop, and the panel title says `CH1 Record`; running, the screen as always) | |
-| Generator (Settings > Generator; the screen is Mode held) | Output, Shape, Wave (Arb's library shape, or User: a waveform loaded over USB), Frequency (1 Hz-25 MHz for every shape), Amplitude (10 mV-5 Vpp), Offset (+-2.5 V; amplitude and offset stay at 1 Vpp, 0 V with a fallback record), Load (High-Z or 50 Ω: amplitude and offset are set and shown at the load; Gen Out is a 50 Ω source, so at 50 Ω the open-circuit output is twice the figures and the limits halve, 2.5 Vpp and +-1.25 V; changing the load keeps the figures, as stock, `OUTP:LOAD`) | |
-| Display | Grid (On/Off: the frame and the grid dots together, as the FPGA draws them in one colour), Readouts (measurement strip), Cursors (also in Analyze) | |
+| Channel 1, 2 | V/div (10 mV-10 V at the BNC, named at the probe tip), CH2 Display (CH1 is always on), Coupling (DC, AC, GND: GND reads 0 V whatever is connected; F2 names it), Probe (1X, 10X, 100X, 1000X), Position (+-4 div; stopped, only with FreeHDS's own FPGA design), BW limit (about 20 MHz: a 25 MHz sine drops about 5 dB), Fine (FreeHDS's own FPGA design: V/div and Up/Down step between the steps, above; muted with Owon's) | |
+| Timebase | Scale (5 ns-10 s), Position (0.04 div steps, +-10000 div in the editor, the limits clamp it; muted while rolling), Trig point (10%, 50%, 90% of the screen), Mode (Auto: roll from 100 ms/div, as stock; Roll: from 20 ms/div; Normal: never, slow timebases sweep and trigger), Fine (FreeHDS's own FPGA design: Scale and Left/Right step between the steps, above; muted with Owon's) | |
+| Trigger | Source (with CH2 on; with FreeHDS's own FPGA design also Gen, [below](#trigger-out)), Edge, Level (whole counts, within +-4 div: 0.4 mV at 10 mV/div, shown to 3 digits; the editor's Up/Down move it at least one count, 40 mV at 1 V/div, so every press applies), Trigger 50 % (as the F3 hold; closes the menu), Sweep (stopped, it keeps the stored trace and acts at Run), Coupling (DC or AC; below), Force trigger (also in Analyze: one frame now without a trigger, so a waiting Single capture completes and Normal shows what is at the input; only while running), Save on Single (a [screenshot](#screenshots) of each Single capture that finishes by itself, below). Only with FreeHDS's own FPGA design ([gateware-firmware.md](gateware-firmware.md#trigger-kinds-and-holdoff)): Type first (Edge, Pulse, Runt, Window, Slope, Timeout, Nth edge and, with an FPGA image that has it, [UART](#uart-trigger)) and only its rows: Pulse width and Slope a When (Greater, Less, Inside, Outside, Any) with Lower and Upper times (1 ns to 1 s, in steps of the trigger's sample, 8 ns or 4 ns; the one the condition doesn't use greyed; Inside and Outside take them in either order); Runt none (it has no width condition); Runt, Window and Slope a Level 2, drawn as a hollow `T` beside the first (Up/Down move the first; the top bar shows the type's sign in place of the edge); the Edge row named for what it picks (Polarity, Window Enter/Exit, Stays High/Low), with Either (a double arrow in the top bar) for Edge's edge and Runt's polarity, back to rising with another type; Timeout a Time, Nth edge an Idle time and a Count; Coupling also LF reject, and Noise reject (both below); and Holdoff (0 off, up to 1 s: a trigger counts only that long after the last). In Auto the scope's own trigger waits the type's time and the holdoff more, so a long timeout still triggers for real; slow timebases that would roll take triggered records with any type but Edge; Auto Setup sets Edge, rising (given back when it finds no signal or is cancelled). With Owon's design these rows are not shown and a stored type is kept for later | - |
+| Acquire | Mode (Sample, Peak: the FPGA keeps each interval's extremes, so a 10 us pulse shows at 50 ms/div; the record then holds them too, which shifts its mean); with Owon's FPGA design the record is always 8K. Only with FreeHDS's own FPGA design (in development, [gateware-firmware.md](gateware-firmware.md)): Mode Hi-res (each value the mean of the samples in its interval, 3 at 10 us/div, 25 at 100 us/div, 250 at 1 ms/div: less noise, for a shorter record of 8000 values a channel), not shown with Owon's design; at its fastest timebases, about 10 to 50 us/div, a small signal's period, duty, widths and rise and fall times stay blank, its frequency still reads. Mode Average (from the FPGA image after the first) shows the mean of the last Averages captures (2x to 32x, 8x at first), each lined up at its trigger: noise falls by the square root of the number (32x: 5.7 times) at every timebase and without losing bandwidth, but the signal must repeat and trigger, and it takes a while to follow a change. The record is 8000 values a channel. Single stops by itself once all are in, Stop keeps those so far; any change of a setting starts again, and while the trace rolls or Auto finds no trigger nothing is averaged. Segments and Show: see [Segments](#segments). In the other modes the record then always uses the whole memory, at a higher sample rate than Owon's: 32K values running and 64K for a Single with one channel, half of each with two. A Single writes over the record shown, so Stop lets a Single under way finish, however long it takes, and stops then with its record: meanwhile the top bar shows `WAIT`, as for a Single armed; a second Stop stops at once, with no record; Stop also waits for a Single's trigger, however late; a message says why (`Waiting for trigger: Stop again to end`, or `Waiting for capture: ...`), and Save on Single saves that record. Running, Stop is at once and keeps the last record. The decoder waits for a Single's record, and after a setting for one begun after it; references keep what the screen shows | |
+| Measure | Source (with CH2 on: CH1, CH2 or Both, a CH1 and a CH2 panel side by side with the first 4 items ticked, measured on the screen, CH1's alone while CH2 is off), Frequency, Period, Peak-peak, Amplitude (`Amp`: top minus base, the FPGA's or the record's with Span Record; with FreeHDS's own FPGA design the trace's two levels without overshoot, as on a Keysight 4000X, and for a sine, a triangle or noise the peak-peak), Maximum, Minimum, Mean, RMS, Rise time, Fall time, Counter (`Ctr`: the gate counter at 5 digits, e.g. `1.0000kHz` (more would show the scope's own clock error); `----` below about 4 Hz or without a signal), Duty (positive width over the period, in %), Span (Screen; Record: stopped, max, min, pk-pk, amplitude, mean and RMS come from the whole record, read once a stop, and the panel title says `CH1 Record`; running, the screen as always) | |
+| Generator (the S models; Settings > Generator; the screen is Mode held) | Output, Shape, Wave (Arb's library shape, or User: a waveform loaded over USB), Frequency (1 Hz-25 MHz for every shape), Amplitude (10 mV-5 Vpp), Offset (+-2.5 V; amplitude and offset stay at 1 Vpp, 0 V with a fallback record), Load (High-Z or 50 Ω: amplitude and offset are set and shown at the load; Gen Out is a 50 Ω source, so at 50 Ω the open-circuit output is twice the figures and the limits halve, 2.5 Vpp and +-1.25 V; changing the load keeps the figures, as stock, `OUTP:LOAD`) | |
+| Display | Grid (On/Off: the frame and the grid dots together, as the FPGA draws them in one colour), Readouts (measurement strip), Cursors (also in Analyze). With our FPGA image also Persistence (Off, Infinite: the highest and lowest level each column has reached stays behind the trace, dimmed, until you change the timebase, V/div, position, trigger or channels; off while rolling) and Clear display (starts it again; after a Stop it also shows the last capture alone), and Interpolation (Sinc, the default, or Linear: the trace between the samples at the fastest timebases, [above](#scope-screen); muted with an FPGA image that can't) | |
 | Reference | Source (CH1, or CH2 while on), Slot (R1-R4), Save, Clear, R1-R4 (Off, Fixed, Follow; muted while empty): [below](#reference-waveforms) | |
-| System | Brightness (1-10; `SYST:SET "display.brightness"` in percent, 10-100), Colors (Standard or High contrast: black background, white text, saturated accents, on every screen at once; the traces and grid keep their colours, which the FPGA draws; `SYST:SET "scope.appearance.scheme","current"\|"high_contrast"`), Dim after, Auto off, Wake on (what restarts those two timers besides a key: Keys only, Meter, Scope or Both; Meter: a reading that moves a tenth of its range, an autorange step, or OL turning into a value (leads put on a part; the only change continuity and diode count), not in mV or hold; Scope: a triggered capture while running; only the screen on show counts, as OpenOSC #169), Key beep (50 ms a key press, off by default), Restore defaults (asks first: F1 Restore, any other key cancels), Self calibration (it runs DC coupled without the BW limit and puts both back), Trim results, Reset trims (asks first), About | |
+| System | Brightness (1-10; `SYST:SET "display.brightness"` in percent, 10-100), Colors (Standard or High contrast: black background, white text, saturated accents, on every screen at once; the traces and grid keep their colours, which the FPGA draws; `SYST:SET "scope.appearance.scheme","current"\|"high_contrast"`), Dim after, Auto off, Wake on (what restarts those two timers besides a key: Keys only, Meter, Scope or Both; Meter: a reading that moves a tenth of its range, an autorange step, or OL turning into a value (leads put on a part; the only change continuity and diode count), not in mV or hold; Scope: a triggered capture while running; only the screen on show counts, as OpenOSC #169), Key beep (50 ms a key press, off by default), Restore defaults (asks first: F1 Restore, any other key cancels), Self calibration (it runs DC coupled without the BW limit and puts both back), Trim results, Reset trims (asks first), FPGA image ([below](#fpga-image)), About | |
 
 Frequency and period come from the FPGA's **gate counter** (whole cycles of the input over a 125 MHz clock, gated about
 67 ms), whatever the timebase: 25 MHz reads right at 1 ms/div, 20 Hz at 1 us/div (measured 2026-12-01). Below about 4 Hz,
 or with no signal, it has no count and the period counter on the samples is used, with the screen's period as a check
-(`~` marks a value they disagree on). Stopped, they keep the count taken with the frozen trace.
+(`~` marks a value they disagree on; Owon's FPGA design only). Stopped, they keep the count taken with the frozen trace.
 
 Trigger page row moves (for `:SYSTem:KEY` sequences): Trigger 50 % is row 4, after Level, so Sweep and Coupling are
 one row lower than before; it is still in Analyze as well. Scripts need no row walks for Trigger 50 %, Home view and
 Single: `ANAL:ACT TRIGGERMIDPOINT`, `CENTERCHANNELS` plus `RESETPAN`, `ARMSINGLE` ([scpi.md](scpi.md#menu-rows)).
 
-Trigger coupling is DC or AC, as in stock (no HF, LF or noise reject). Each channel keeps one level per coupling, so
+Trigger coupling is DC or AC, as in stock, and with FreeHDS's own FPGA design also LF reject. Each channel keeps one
+level for DC and one for the others, so
 switching brings back that coupling's level (AC starts at 0 V). AC removes the signal's mean before the comparator
-(checked on the loopback, with the position moved too).
+(checked on the loopback, with the position moved too). With FreeHDS's design AC takes out what is slower than about
+10 Hz, and **LF reject** what is slower than about 39 kHz: hum or a slow swing under a fast signal doesn't move the
+trigger. A signal slower than that no longer reaches the level: use DC or AC for it. Only the trigger sees the coupling,
+the trace stays as it is.
+
+**Noise reject** (only with FreeHDS's own FPGA design, every trigger type; off by default) keeps noise on a slow edge
+from triggering: before the next edge counts, the signal has to move about a division away from the level, twice the
+usual. A signal smaller than that no longer triggers, and its frequency then comes from the screen, not the counter.
+
+### Segments
+
+With FreeHDS's own FPGA design (from the image after the first): **Acquire > Segments** 2, 5, 10, 25, 50, 100 or 200 splits the memory
+into that many records, each of one trigger and at least the screen's width. Between them nothing is stored, so events far
+apart, or closer together than the screen could follow, are all kept, at a higher sample rate than one long record would have: at 1 us/div
+250 MS/s up to 10 segments, 125 at 25, 62.5 at 50, 16 MS/s at 200 (one channel).
+
+- **Single** takes that many and stops. **Run** goes on and always keeps the newest; Stop keeps all that are complete. Only real triggers
+  count, also with the sweep Auto, and nothing rolls. The line at the top left counts: `12/25`, then `25 of 4120` once the oldest are
+  given up.
+- **Stopped,** Up and Down in Trigger mode (F3) step through them, 1 the oldest. The line shows which one, its time after
+  the first held and after the one before, `7/25  12.3456ms  +43.210us`. Measurements, cursors, zoom, decoding and a saved CSV are of the
+  one shown. **Show All** (the row below) draws them all, the chosen one bright and the others dim.
+- Segments and Average replace each other. Auto Setup and Self calibration put segments aside meanwhile. After a power-on they are off, with
+  the number kept.
+- To a PC: `python tools/host/hds.py segments` writes every segment as a CSV and a list of their times.
+
+### UART trigger
+
+With an FPGA image that has it (0.24.0's or newer; tested on an HDS242S), **Trigger > Type UART** triggers on what a serial line says:
+
+- **Event:** a **Start** or **Stop** bit, **Data** (a byte), a **Parity error**, or a **Framing error** (a stop bit that is low; a break too).
+- **Compare** and **Value**, for Data: the byte is equal, not equal, greater or less. The value is set in hex digits; **Base ASCII** shows it as the
+  character where it prints.
+- **Burst** and **Idle:** only the Nth byte after a silence of at least Idle counts (1 to 4096; 1 us to 10 s). Burst 0 is OFF: any byte.
+- **Level** goes between the line's two voltages; Trigger 50 % finds it. There is no Coupling: the trigger is DC.
+
+The baud rate, data bits, parity and polarity are those of [Serial decode](#serial-decode) (RS-232 there means a line that idles low; bits, parity and
+polarity have no menu row but SCPI commands), so set up the decoder first and check that it reads the line. With its Baud on Auto the trigger takes the rate the decoder
+found last (choosing Auto again starts afresh). In Normal a rate that is no longer the line's never triggers, so nothing new comes to find another in: after 3 s
+without a trigger a message says so, and Force trigger brings a capture to find it in (again, if that one fell in a pause of the line). The message comes once for each rate. Until there is a rate the top bar says `No baud` in place of the level and each start bit triggers, so that there is something to decode. **Set the
+baud rate yourself where you know it**: a line that sends only a few different bytes can look like a slower one. `Too fast` means above 15.6 Mbaud, `No parity` that
+Parity error is chosen with no parity bit set: that never triggers.
+
+The trigger point is in the middle of the bit that decided: the stop bit, or the start bit for Start. After a change of the format the trigger
+needs a short pause on the line (12 bits) or 16 good bytes to find its place. On a line that never pauses and sends letters or digits alone it can
+find a wrong one and trigger on bytes that weren't sent, until a pause of one byte.
+
+### Trigger out
+
+With FreeHDS's own FPGA design (from the image after the first), **Trigger > Trigger out** gives a pulse for each trigger the scope takes, to start
+another instrument. **Output** chooses where:
+
+- **Comp**, the probe compensation terminal, 3.3 V: the pulse at once, in place of its 1 kHz. Signal **Gen cycle** gives the generator's rhythm
+  instead, high while its waveform is above its middle (a library or loaded shape: in the first half of its period). The terminal falls at once
+  but rises late and slowly (measured on an HDS242S: some 1.4 us late, then 1.5 us to two thirds into a 1X probe), so time from its falling
+  edge: Inverted gives a low pulse at once, about 1.4 us longer than Width. A high pulse shows only from about 2 us of Width, and the
+  generator's rhythm only up to some 200 kHz.
+- **Gen Out**, 0 V to 1.8, 2.5 or 3.3 V (Level; half of it into 50 Ω): in place of the generator. Choosing it switches nothing on: the pulse
+  comes only with the generator's own Output (its screen, its menu row, Play/Pause held, `OUTP ON`), and the generator's screen says so. With the
+  output on, choosing Gen Out, its Level or Inverted is refused: `Switch Gen Out off first`. The generator's settings are kept, and changes to
+  them wait until another Output is chosen; then it is off. The pulse grows to its level in about 2 s
+  (3.5 s just after the generator was on) and goes in 0.7 s, so that the output never leaves 0 V to the level chosen. On the way the pause between
+  pulses may stand up to an eighth of the level above 0 V, still a low; Inverted, it rises slowly from low to high, and an input may count
+  several edges: connect it, or start counting, once the output is up.
+
+Width is 8 ns to 500 us (5 us at first: the terminal shows a high pulse only from about 2 us); Inverted turns the signal round. The pulse comes about 0.3 us after the crossing (measured on an HDS242S).
+Auto's own triggers give none. Nothing of this is kept: after each power-on the terminal has its 1 kHz and Gen Out is the generator's, off.
+
+**Source Gen** (Trigger > Source) triggers on the generator's cycle, however small or noisy the circuit's answer on the channels is: with Average it
+brings out a response below the noise. Edge and Nth edge only, with neither level nor coupling, and not while Gen Out carries the trigger out. After
+a power-on the source is the channel again.
 
 ## Self calibration
+
+Trims found with stock's FPGA design and with FreeHDS's own are kept apart, and each is used only with its own: after a change of
+design run both steps once.
 
 Settings > System > **Self calibration** trims this unit's own errors, in two steps, each with a prompt (F1 starts it, F2
 skips it, Back or any other key quits). It needs no terminators and sends nothing stock's factory calibration does
@@ -262,6 +370,32 @@ the next one starts from the stored trims; commands: [scpi.md](scpi.md#self-cali
 The screen is used meanwhile: the scope's settings, positions, CH2, timebase, sweep and the generator are put back
 after each step, and a screen or power change, or the loader, cancels it the same way.
 
+## FPGA image
+
+The scope can run FreeHDS's own image in its FPGA instead of stock's. A release carries it as `freehds-fpga-<version>.fpga`:
+take it with the same release's `app.bin`. It has run on an HDS242S; on the HDS25S it is untested. The browser flasher
+(https://jlpoltrack.github.io/FreeHDS/) sends it with nothing to download: **Update over USB**, then **Update to
+<version>** gives the scope the latest release's firmware and FPGA image, whichever it lacks, says so when it has both,
+and shows the install until it is done, through the scope's restart with the new image (**Use my own files instead**
+takes a build of your own). After **Restore Stock** on the scope it sends no FPGA image unless you click **Install our
+FPGA image anyway**. Or with
+`python tools/oscupdate.py app.bin freehds-fpga-<version>.fpga` (or `--ble`; the `.fpga` file alone works too). Both only
+hand it to the scope's firmware, which installs it.
+
+The scope then **installs it by itself**, within seconds: it keeps a copy of stock's image, the first time also tests putting that back, writes
+FreeHDS's and checks it. This takes a minute or two, and you can go on using the scope; a notice shows how far it is. Leave the scope on if you can: switched off,
+it starts with stock's image and goes on next time. The first time, with stock's design still in the FPGA (it can't load another), it asks you at the end to
+**switch the scope off and on**; a later update restarts the scope with it at once (it waits only for a save or a running meter log). It waits while the generator is on or the battery is low, and says so if it can't install.
+
+Settings > System > **FPGA image** (scope screen) shows what the FPGA runs and what is stored:
+
+- **F1 Install FreeHDS**, then F1 again: installs the stored image now, with a progress box; meanwhile the keys do nothing.
+- **F2 Restore Stock**, then F1: stock's image back from the copy, and it stays (also over Restore defaults) until you install again or send a newer image. F1 Load now starts
+  the scope over with it.
+
+If the screen stays dark after the scope was switched on with a new image, leave it on for two minutes: it puts stock's image back by itself. Then
+switch it off and on. From a computer: `python tools/oscupdate.py --fpga-stock` (or with `--ble`).
+
 ## Generator screen
 
 System opens the **System** page the other screens share (Brightness, Colors, Dim after, Auto off, Wake on, Key beep, Restore defaults, About);
@@ -272,6 +406,9 @@ that load; a preview of two periods scaled to the signal (the smallest of +-20 m
 both levels) with the levels and the period above and below it, and at 50 Ω the open-circuit amplitude (twice the
 figures: what an unloaded jack carries); rows Shape, Frequency, Amplitude, Offset, Duty (pulse),
 Symmetry (ramp) or Wave (Arb), Load, Output; card keys. Changes apply as they are made.
+
+Shapes: Sine, Square, Ramp, Pulse, Triangle and Arb. **Triangle** rises and falls for half the period each; the
+ramp's own Symmetry is kept apart from it (`SOUR:FUNC TRI`).
 
 Shape **Arb** plays a library shape, chosen on the Wave row (Left/Right): StairUp, StairDn, StairUD (eight or five steps),
 ExpRise, ExpFall, Log, Sinc, Gauss, Lorentz, HSine (half-wave rectified sine), AmpALT and AttALT (ten cycles under a rising or
@@ -307,8 +444,10 @@ Not in stock. System > Decode chooses the protocol (Off, UART, I2C, SPI, RS-232,
 data, I2C SDA or SPI clock; the other line on the other channel) and the UART baud (Auto or 1200-921600), the same settings as the
 `DEC:*` commands (OpenOSC's names; `DEC:DATA?` gives the last decode as CSV). While a protocol is on, the scope screen decodes the record every 500 ms (each read stops the
 acquisition briefly) and shows a strip above the soft keys: a tag with the protocol and baud, or why nothing decoded,
-then a box per frame with the value in hex (I2C addresses with `R`/`W`), red on a framing or parity error. Stopped,
-each box sits under its frame. Running, the frames are listed in order from the left instead, because the capture is
+then a box per frame with the value in hex (I2C addresses with `R`/`W`), red on a framing or parity error. For UART,
+RS-232 and RS-485, Decode > **Show as** shows the bytes in ASCII or decimal instead ([below](#serial-decode)). Stopped,
+each box sits under its frame; a frame that starts under the tag is drawn from the tag's end on, its box open there (one that
+ends under it isn't shown: move the trace, or use the table). Running, the frames are listed in order from the left instead, because the capture is
 another acquisition than the drawn one ([why](internals.md#deep-read-and-decode-alignment)); stopping or starting
 decodes at once. RS-232 is UART on a line inverted as the standard has it (a mark below 0 V), whatever
 `DEC:UART:POL` says; its threshold is found from the signal, as for the others.
@@ -325,6 +464,12 @@ says "too slow" otherwise). Each frame shows its ID (`ID123`, 29-bit IDs in 8 di
 (`CK1A2B`), red on a stuff error or a wrong CRC; `DEC:DATA?` adds `-` when no node acknowledged it. A frame that
 starts before the record does is skipped. CAN FD frames show `FD123` for their ID and up to 64 data bytes; their data
 phase is read at `DEC:CAN:FD:BITR` (default 2 Mbit/s). On an FD bus set Bit rate: Auto would find the data rate.
+One bus wire on a probe works too (Input `Receiver`, its ground clip on the bus's ground), and so do swapped leads with
+`CH1-CH2`: where no frame reads right, the signal is tried upside down, and if a frame then does (its CRC and its end
+right) the frames are shown and the tag says `inv` (`CAN 500k inv`). CANL alone reads as a receiver's pin does, without `inv`;
+CANH alone, or CANH and CANL swapped, with it. Running, a signal that isn't CAN is tried that way every 2 s, so `inv` can take as long to
+appear; it goes when a frame reads the right way round, a decode setting changes, or no frame has read right for 10 s.
+Not yet checked on a scope.
 Modbus decodes Modbus RTU on RS-485's Input (the pair, or a receiver's pin on Source) with UART's Baud and the
 `DEC:UART:*` parity and stop bits (Modbus's own default is 8E1, UART's 8N1: set `DEC:UART:PAR EVEN`). Each frame shows
 the address (`A11`), the function (`F03`), the data and the CRC (`CK8776`), red when the CRC is wrong. A frame needs
@@ -356,11 +501,11 @@ in `DEC:DATA?`'s text (`DEC:UART:RAD HEX|ASC|DEC`; kept over power-off). ASCII s
 a space as `SP`, CR, LF, `HT` (tab) and `NUL` by name, and anything else in hex (in `DEC:DATA?` a comma too, as the reply
 is CSV).
 
-Choose the timebase so a record (8000 samples) holds enough samples per bit:
+Choose the timebase so a record holds enough samples per bit. With Owon's FPGA design (8000 samples):
 
 | Timebase | Record rate | Record | UART up to (4 samples/bit) | 10 frames fit from | Baud detected from |
 |---|---|---|---|---|---|
-| 5 ns-2 us | 250 MS/s (125 with CH2 on) | 32 us | front end: about 30 MHz | 3.1 M | 490 k |
+| 5 ns-2 us | 250 MS/s (125 with CH2 on) | 32 us | front end: about 30 MHz on the HDS25S | 3.1 M | 490 k |
 | 5 us | 125 MS/s | 64 us | front end (about 30 MHz) | 1.6 M | 245 k |
 | 10 us | 62.5 MS/s | 128 us | 15.6 M | 780 k | 122 k |
 | 20 us | 25 MS/s | 320 us | 6.25 M | 313 k | 49 k |
@@ -374,9 +519,29 @@ Choose the timebase so a record (8000 samples) holds enough samples per bit:
 | 10 ms | 50 kS/s | 160 ms | 12.5 k | 630 | 98 |
 | 20 ms, 50 ms | 25, 10 kS/s | 0.32, 0.8 s | 6.3 k, 2.5 k | 313, 125 | 49, 20 |
 
-The front end (CH1, 50-ohm source, 500 mV/div) was measured with the generator on the loopback (2026-11-30): -3 dB at about
+With FreeHDS's own design, one channel, running (a Single takes twice the rate from 10 us/div, two channels half):
+
+| Timebase | Record rate | Record | UART up to (4 samples/bit) | 10 frames fit from | Baud detected from |
+|---|---|---|---|---|---|
+| 5 ns-5 us | 250 MS/s (125 with CH2 on) | 131 us | front end: about 30 MHz on the HDS25S | 763 k | 120 k |
+| 10 us | 125 MS/s | 262 us | front end (about 30 MHz) | 381 k | 60 k |
+| 20 us | 62.5 MS/s | 524 us | 15.6 M | 191 k | 30 k |
+| 50 us | 31 MS/s | 1.05 ms | 7.8 M | 95 k | 15 k |
+| 100 us | 18 MS/s | 1.8 ms | 4.5 M | 55 k | 8.6 k |
+| 200 us | 9.6 MS/s | 3.4 ms | 2.4 M | 29 k | 4.6 k |
+| 500 us | 4 MS/s | 8.1 ms | 1 M | 12.3 k | 1.9 k |
+| 1 ms | 2 MS/s | 16 ms | 504 k | 6.2 k | 970 |
+| 2 ms | 1 MS/s | 32 ms | 254 k | 3.1 k | 490 |
+| 5 ms | 408 kS/s | 80 ms | 102 k | 1.3 k | 200 |
+| 10 ms | 205 kS/s | 160 ms | 51 k | 630 | 98 |
+| 20 ms, 50 ms | 102, 41 kS/s | 0.32, 0.8 s | 25 k, 10 k | 313, 125 | 49, 20 |
+
+The decode table holds 200 frames: of a busy line those from 8 divisions before the record's middle on.
+
+The HDS25S's front end (CH1, 50-ohm source, 500 mV/div) was measured with the generator on the loopback (2026-11-30): -3 dB at about
 32 MHz, flat within 0.5 dB to 10 MHz, and a 10-90 % rise of 11.5 ns (0.35 / tr = 30 MHz). Both include the generator, so
-they are lower bounds; the data is in the owner's bench notes, `hds25s/results/bandwidth.md`.
+they are lower bounds; the data is in the owner's bench notes, `hds25s/results/bandwidth.md`. The other models' front ends
+differ: an HDS242 owner measured a rise time of 5 ns or less (about 70 MHz; [models.md](models.md)).
 
 At 250 MS/s the two converters differ in gain by 1.2-1.5 % on stock's calibration, which puts a copy of the signal
 about 43 dB down at 125 MHz minus its frequency (it shows in the deep record and in a spectrum, not on the screen). This
@@ -385,8 +550,8 @@ trimmed yet. What is left is an offset difference of a quarter to a half count (
 Details and how to trim another unit: [internals.md](internals.md#interleave-correction).
 
 So 9600 baud wants 200 us-1 ms, 115200 baud 20-100 us; I2C at 100 kHz 200 us (25 samples per clock, about 35 bytes per
-record), at 400 kHz 50-200 us. "Baud detected from": below it a bit is longer than the 511 samples detection counts, so
-set the baud.
+record), at 400 kHz 50-200 us. "Baud detected from": below it a bit is longer than detection counts (511 samples), or
+with FreeHDS's design too few bits fit the record; set the baud.
 
 
 **Decode log.** Decode > Log (on the V12 builds) stores the decoded frames in the scope's flash while the acquisition runs; the
@@ -510,9 +675,9 @@ view is big; Down shows the trend under smaller digits, with the unit beside the
 segments (about 110 px tall in the big view; Plex digits, OpenOSC's, reach only about 60 across the width), the unit
 beside it in Plex. The trend view is a graph of 10 s, 1 min,
 10 min or 1 h (Left/Right; 1 min at first; 240 columns, each the lowest and highest reading of its slice of time, drawn
-as a bar, so a slow trend keeps its spikes; autoscaled, OL as orange marks along the top, gaps without a reading;
-frozen by hold, restarted by a function change, relative, Back or a change of span). The soft keys (cards, as on the scope) show each key's
-unit and group; the top bar names the function. Down shows the trend. System opens **Settings**: a Meter page (Log, Log interval, Trend span, Trend graph, Auto hold, Diode beep, dBm (OFF, 50 Ω, 600 Ω), Voltage warning, Warn at DC, Warn at AC, Warning color, Debug line: frame and bad-frame counts, the last frame in hex) and the System page the scope and generator share (Brightness, Colors, Dim after, Auto off, Wake on, Key beep, Restore defaults, About).
+as a bar, so a slow trend keeps its spikes; a very noisy one in wider bars; autoscaled, OL as orange marks along the top, gaps without a reading;
+frozen by hold, restarted by a function change, relative, the current clamp, Back or a change of span). The soft keys (cards, as on the scope) show each key's
+unit and group; the top bar names the function. Down shows the trend. System opens **Settings**: a Meter page (Log, Log interval, Trend span, Trend graph, Auto hold, Diode beep, dBm (OFF, 50 Ω, 600 Ω), 4-20mA loop, Voltage warning, Warn at DC, Warn at AC, Warning color, Debug line: frame and bad-frame counts, the last frame in hex, Current clamp, Limit alarm) and the System page the scope and generator share (Brightness, Colors, Dim after, Auto off, Wake on, Key beep, Restore defaults, About).
 
 **Meter log.** Settings > Meter > **Log** On records the reading every **Log interval** (1 s, 2 s, 5 s, 10 s, 30 s, 1 min, 2 min,
 5 min or 10 min; kept over power-off) until you switch it Off, leave the meter screen, or it is full (about 400,000 readings:
@@ -521,7 +686,7 @@ unit and group; the top bar names the function. Down shows the trend. System ope
 needs room takes it from the start of the oldest (that file then begins later, its times still counted from its own start), and
 a 21st drops the oldest. On the USB drive each is `METERnnn.CSV` (the log's number): time in seconds from the start (its
 header names the start's date and time, `Time (s) from 2026-12-03 21:14:05`, when the scope had a [time](#date-and-time)),
-the value in volts, amps, ohms, farads or hertz (the live reading, without relative or hold), the unit and the function; over
+the value in volts, amps, ohms, farads or hertz (the live reading, without relative or hold; in amps by a [current clamp](#current-clamp), the function then `Clamp DC` or `Clamp AC`), the unit and the function; over
 range is `9.9E+37` and no reading (while the meter switches) `9.91E+37`. The drive shows the rows it had when the computer
 mounted it, and changes when a log starts or stops (on macOS: Eject and plug in again). Over SCPI: `SYST:DMM:CONT LOGSTART`
 starts a new log or stops the running one, `SYST:DMM:CONT LOGINTERVAL,<0-8>` sets the interval. A power cut keeps every reading written before it.
@@ -547,6 +712,49 @@ leads are on without a look at the screen. A short (up to 0.100 V) sounds as lon
 Each needs two readings in a row and sounds once per contact: lift the leads (OL) for the next one. Other readings
 (an LED, a reversed junction) stay silent, and nothing sounds in hold, relative or auto hold. The bands are rough:
 junctions shift with temperature and current. It is kept over power-off; `SYST:DMM:CONT DIODEBEEP,ON|OFF`.
+
+**4-20 mA loop** (OpenOSC's current loop): F4 in mA steps mA DC, mA AC, then the loop, then mA DC again (the card
+reads `DC/AC/Loop`). The loop is mA DC on the mA jack, so the status bar reads `4-20mA` and the big digits keep the
+current; the state row adds where it sits in a transmitter's span: `50.0%` at 12 mA on the default 0..100 span, or the
+value in units and the percentage (`30.0°C 50.0%` with the -40..100 °C preset). The percentage is (mA - 4) x 100 / 16,
+so it runs below 0 and above 100 outside the span; tags follow it: `OPEN` under 1 mA either way (the value then
+hidden), `LOW` below 4 mA, `HIGH` above 20 mA, and with NAMUR NE43 on `FAULT LO` from 1 to 3.6 mA and `FAULT HI` from
+21 mA. Relative, hold and the statistics work on the current; relative hides the loop's text. Settings > Meter >
+**4-20mA loop**: Preset (Custom, or one of OpenOSC's eleven spans: 0..100%, 0..60Hz, 0..2000ppm, 0..100%RH, 32..212°F,
+-40..100°C, 0..5"WC, 0..100psi, 0..16bar, 0..1000A, 0..500kW; it sets the two values, the unit and the resolution), Low
+value (at 4 mA, or 0 mA) and 20mA value (-100000.0 to 100000.0; low above high maps an inverse loop), Unit (Auto shows %
+on 0..100), Resolution (0.1 or 1), Input span (4-20mA or 0-20mA, where 0 mA is 0 % and OPEN and NE43 don't apply),
+Transfer (Linear, or Square root for a differential-pressure flow: 8 mA is 50 %), NAMUR NE43, Big digits (mA, or Scaled:
+the value in the digits and the current in the state row) and Reset to 0-100%. They are kept over power-off; the loop
+itself, as any current function, is not taken up at power-on. Over SCPI: `CONF:LOOP` and the `SYST:DMM:CONT LOOP...`
+rows ([SCPI](scpi.md)).
+
+<a id="current-clamp"></a>**Current clamp** (or a shunt; not yet checked on a scope): a clamp that gives a voltage goes to the V and COM jacks, and Settings > Meter >
+**Current clamp** > Clamp On shows what it measures in amperes. Preset sets the usual factors, 1, 10 (the default) or 100 mV/A;
+Factor takes any from 0.10 to 10000.00 mV/A (66.7 mV/A, a 0.75 mV/A shunt, 1000 for 1 V/A). It works in DC and AC mV and V, and only
+there: it never selects a function, least of all a current one, and the other functions stay as they are. The top bar
+then reads `CLAMP DC` or `CLAMP AC` in yellow (the red bar and `CURRENT` are for the current jacks alone) with the meter's own range beside it, and the
+factor stands at the right of the state row. The big digits, Min, Avg, Max, the trend, relative and the meter log are all in amperes (mA where a
+digit is less than 0.1 mA); the voltage warning still judges the volts on the leads, and dBm is left out. Set relative with the clamp closed on
+nothing to take its offset away. The factor is kept over power-off; Clamp On is not, so a scope just switched on shows
+volts as volts. Over SCPI: `SYST:DMM:CONT CLAMP...` ([SCPI](scpi.md)), and the readings asked for there stay in volts, as the loop's stay in amperes.
+
+<a id="limit-alarm"></a>**Limit alarm** (not yet checked on a scope): Settings > Meter > **Limit alarm** watches the value in the big digits. Alarm: Off, Above
+(the High limit), Below (the Low limit) or Outside (either; the two may be in any order). Unit is what the limits are in: V, mV, A, mA, Ω,
+kΩ, MΩ, nF, µF, Hz, kHz, or Loop for the 4-20 mA loop's value while Big digits is Scaled; a limit takes up to ±99999.999 of it, and
+changing the unit leaves the figures as they are. Past a limit the digits turn orange, the top bar shows `ALARM HI` or `ALARM LO`, and three short beeps
+sound at once and then every 3 s, whether Key beep is on or not; another sound is let finish first. It ends 5 steps of the reading's last digit back
+inside the limit, so noise doesn't make it chatter. A reading equal to the limit is inside.
+
+It judges what the digits show: the difference with relative on, amperes with a [current clamp](#current-clamp), units with the loop's Big digits Scaled.
+It belongs to the quantity of its unit (volts and millivolts are one) and pauses in every other: a message says so (`Alarm paused: set in V`)
+and the top bar shows `(ALARM)`, muted, where a watching alarm shows `ALARM`. It also pauses in continuity and the diode test, which have beeps of
+their own, and while a reading is held. In volts and amperes `OL` is past the range and so past the limit; in ohms, farads and hertz `OL`, no reading
+and a stopped meter chip never alarm, so an open lead is not "above". With a log
+running too the top bar shows `MAN` for MANUAL and, where the tag still has no room, `AL`, `HI` or `LO`. The voltage warning goes first: its mark and colour stay, with the alarm's tag beside
+them. The alarm works on the meter screen only. While it watches there, Auto off waits (not while it is paused; a low battery still
+switches off). It is kept over power-off with its exact limits and unit. Over SCPI:
+`SYST:DMM:CONT ALARM...` ([SCPI](scpi.md)).
 
 Hold, relative and the statistics are kept in the MCU, from U15's readings. A function change ends all three; relative,
 Back and a range chosen by hand (a key, `:DMM:RANGE`) restart the statistics, an autorange step keeps them (owner). OL readings are left out of them, and so are frames taken while U15 switches or within
@@ -576,14 +784,13 @@ Commands for the meter are in [scpi.md](scpi.md#meter).
 
 ## Settings kept over power-off
 
-Kept: the screen last shown, timebase, CH1 and CH2 V/div, CH2 on, trigger source, edge, coupling, level (of the
-coupling in use) and sweep, Save on Single, the measurement strip's items and channel, Readouts, brightness, Dim after, Auto off, Wake on, the
-meter's function (never a current one), the colour scheme, the trend's span, the diode beep, the dBm reference, the meter log's interval (a log itself stops at power-off), the voltage warning's settings, the generator's shape (and Arb's Wave), frequency, amplitude, offset, load, duty and symmetry (its
-output always starts off), the decode protocol, source and UART baud, the horizontal position, and which reference waveforms show
+Kept: the screen last shown, timebase, CH1 and CH2 V/div, both with their Fine switches and vertical positions, CH2 on, trigger source, edge, coupling, level (of the
+coupling in use) and sweep, Acquire's mode, averages, number of segments (not whether they are on) and record length (Hi-res, Average, segments and lengths other than 8K only with FreeHDS's FPGA design), the trigger type, its times, Level 2, Count, Noise reject and Holdoff (only with FreeHDS's FPGA design), Save on Single, the measurement strip's items and channel, Readouts, brightness, Dim after, Auto off, Wake on, the
+meter's function (never a current one), the colour scheme, the trend's span, the diode beep, the dBm reference, the current clamp's factor (not whether it is on), the limit alarm with its limits, the meter log's interval (a log itself stops at power-off), Persistence and Interpolation (only with FreeHDS's FPGA design), the voltage warning's settings, the generator's shape (and Arb's Wave), frequency, amplitude, offset, load, duty and symmetry (its
+output always starts off), the decode protocol with its source, input, baud (CAN: bit rate) and format (the chosen protocol's; Restore defaults resets the others' input and rate too), the horizontal position, Trig point, and which reference waveforms show
 (the references themselves are kept apart, [below](#reference-waveforms)). Also kept, and not touched by
 Restore defaults: the unit's trims, the interleave trims (`:DEBug:ILV`, [internals.md](internals.md#interleave-correction)),
-the zero and `5A` trims of Self calibration. Channel positions
-are not settable yet, so they are not kept. Settings are written a few seconds after the last change and before every
+the zero and `5A` trims of Self calibration (a set for each FPGA design). Settings are written a few seconds after the last change and before every
 power-off; Settings > System > Restore defaults asks first, then writes the boot defaults at once. They are kept in the scope's data flash (the settings from before are copied there once, at the first start of this build), so
 neither an update over USB or BLE nor a first install by probe resets them. Record format and write rules:
 [internals.md](internals.md#settings-storage).
@@ -592,7 +799,7 @@ neither an update over USB or BLE nor a first install by probe resets them. Reco
 
 Settings > Reference keeps up to four traces, R1-R4, to compare a live signal against. Pick the **Source** (CH1 or CH2) and
 the **Slot**, then **Save**: the channel's trace as the screen shows it now (running or stopped) is stored and shown, and a
-toast says what it was taken at (`Saved R1: CH1 500mV 200us`). A reference is drawn in violet, tagged `R1`-`R4` at the right.
+toast says what it was taken at (`Saved R1: CH1 500mV 200us`, a fine V/div or timebase as it is). A reference is drawn in violet, tagged `R1`-`R4` at the right.
 Each of the rows **R1**-**R4** is Off, **Fixed** (where it was on the screen: changing V/div, position or timebase does not
 move or rescale it) or **Follow** (at its channel's V/div and position now, so it stays on top of the same signal when you
 change them; the timebase is not followed). Followed, it keeps the resolution it was taken with: enlarged, its steps show,
@@ -610,10 +817,11 @@ screen shows it, **the grid and the traces included** (the scope reads it back f
 (2-10 KB, 40 KB at the very worst) with the uptime and the screen's name (OSC, DMM, AG).
 
 **Save on Single** (Trigger menu, `:SAVe:SHOT:SINGle ON`; kept over power-off): when a Single capture completes (a
-trigger, or Force trigger), the scope saves a shot by itself 0.7 s later, once the stopped trace, `STOP` and the
-measurement strip from it are on the screen, with the same toast. Set it up, arm Single and leave the scope: the glitch
-is in the flash when you come back. One shot per capture: arm Single again for the next. It is dropped if a new run
-starts or another screen is chosen first, and given up with `Busy: not saved` if a host keeps the scope busy for 5 s.
+trigger, or Force trigger; also one a Stop waited for), the scope saves a shot by itself 0.7 s later, once the stopped
+trace, `STOP` and the measurement strip from it are on the screen, with the same toast. Set it up, arm Single and leave
+the scope: the glitch is in the flash when you come back. One shot per capture: arm Single again for the next. It is
+dropped if a new run starts or another screen is chosen first, and given up with `Busy: not saved` if a host keeps the
+scope busy for 5 s.
 
 The screen freezes for a fraction of a second (about 0.85 s, set by the FPGA's read-back; keys wait their turn, nothing is lost) while a shot is read back and written; the next slot is
 erased afterwards in the background. `Busy, try again` means a host is reading a reply or Self calibration runs: press again. List and fetch them from a host:
@@ -622,8 +830,8 @@ of the live screen without a key. Settings writes wait while a save or the erase
 They are not touched by Restore defaults or an update.
 On the USB drive (`FREEHDS`) they are `SHOTnnnn.PNG`, as the drive was when the computer mounted it: on macOS a shot saved
 later appears only after Eject and plugging the cable in again (`oscm.py shots get` always has them all). A Save on the scope
-screen while it is stopped (not in roll mode) also stores the whole record of each channel shown, 8,000 points, as
-`WAVnnnn.CSV` with the shot's number: time in seconds from the trigger, then volts at the probe tip for each channel, with
+screen while it is stopped (not in roll mode) also stores the record of each channel shown, 8,000 points, as
+`WAVnnnn.CSV` with the shot's number (with FreeHDS's own FPGA design, whose records are longer, evenly spaced values that cover the screen; a host reads every value with `WAV:DATA?`): time in seconds from the trigger, then volts at the probe tip for each channel, with
 the V/div and position the record was taken at. The screen is free again once the picture is stored; the record follows
 within a second (Save meanwhile says `Busy, try again`). Pressing Run before it is stored drops it, and so does leaving the scope screen.
 
@@ -638,11 +846,11 @@ carry it as their date (a meter log its start, a shot and its CSV their Save); f
 
 ## Power and battery
 
-**Dim after** (Never, 30 s, 1 min, 5 min; `SYST:DISP:TIM 0|30|60|300`) counts keys only and lowers the backlight to duty 60
+**Dim after** (Never, 30 s, 1 min, 5 min, 10 min, 30 min; `SYST:DISP:TIM 0|30|60|300|600|1800`) counts keys only and lowers the backlight to duty 60
 (`SYST:DISP:DIM?` reads 6 %); the next key only wakes it (keys sent with `:KEY` act as well), a command line neither holds
 the dim back nor wakes the screen. **Auto off** (Never, 10 min, 30 min, 1 h; `SYST:POW:TIM 0|10|30|60`, minutes) counts
 keys and command lines over USB or USART0 (the BLE bridge), and powers down like the power key, with the "Powering off" box and the screen lit, but waits while a host has configured USB (a
-session may be logging), the generator output is on or the meter log runs; the full time counts again from then. Both default to Never and
+session may be logging), the generator output is on, the meter log runs or the meter's limit alarm watches; the full time counts again from then. Both default to Never and
 are stored. At the end of the power key's hold the backlight goes to duty 0 (the value stock writes when its backlight
 timer runs out) before the settings are written, so the screen is dark during the shutdown (OpenOSC #245); auto off and
 the battery cut-out keep their box lit, as a shutdown warning. Nothing refuses a shutdown once the hold is full, so there
@@ -652,7 +860,8 @@ above 8 %.
 Battery (thresholds in `src/powermgr.h`). The reading is the cell voltage within about 6 mV from 3.66 to 4.17 V,
 checked with the scope's own meter wired to the cell terminals during a run-down; it runs about 0.1 V high while
 charging. Stock warns at about 3.73 V and switches off at about 3.51 V on this scale (its table for this model; the
-board's own cut-out is not measured). The percentage runs from 0 % at 3.61 V under load (3.80 V is 20 %). While the charger is charging (PB0 low) the icon carries a white bolt and the reading is corrected by 90 mV. The icon is
+board's own cut-out is not measured). The percentage runs from 0 % at 3.61 V under load (3.80 V is 20 %), and is right only off the charger: charging can lift the reading
+much further than the 90 mV taken off (47 % read 100 % minutes after plugging in, on an HDS242S). While the charger is charging (PB0 low) the icon carries a white bolt and the reading is corrected by 90 mV. The icon is
 green, yellow below 40 %, red below 3.75 V (back above 3.80 V); a one-time "Battery low" toast shows on the screen in
 use (again only after the reading has been above 3.85 V); below 3.61 V for 10 s (a reading back above 3.625 V cancels
 the count) a "Battery low" box shows and the scope powers off cleanly, settings written first. While the charger is

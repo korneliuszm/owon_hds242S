@@ -37,7 +37,7 @@ endwhile()
 
 # The main image's sources. Host-tested ones: see tests/CMakeLists.txt.
 set(APP_SOURCES src/startup.c src/main.c src/modes.c src/board.c src/fpga.c src/lcd.c src/frame.c src/scheme.c src/ui_time.c src/keys.c src/led.c
-  src/meter.c src/scope.c src/scope_meas.c src/gen.c src/genwave.c src/genuser.c src/scope_ui.c src/selfcal_ui.c src/scope_keys.c src/keyev.c src/autoset.c src/selfcal.c src/selfcal_hw.c src/selfcal_scpi.c src/gen_ui.c src/battery.c src/power_ui.c src/debug_scpi.c src/handoff.c
+  src/meter.c src/scope.c src/scope_hw.c src/scope_hw_fh.c src/scope_hw_stock.c src/gen.c src/trigout.c src/sertrig.c src/genwave.c src/genuser.c src/scope_ui.c src/selfcal_ui.c src/scope_keys.c src/keyev.c src/autoset.c src/selfcal.c src/selfcal_hw.c src/selfcal_scpi.c src/gen_ui.c src/battery.c src/power_ui.c src/debug_scpi.c src/fpga_bench.c src/fpga_bench_scpi.c src/handoff.c
   src/powermgr.c src/power_scpi.c src/clock.c src/clock_scpi.c src/settings.c src/settings_record.c src/settings_level.c src/flash.c
   src/flash_policy.c src/slots.c src/loader_update.c src/loader_mgr.c
   src/settings_log.c src/crc32.c src/log.c src/line_rx.c src/uart_scpi.c src/reply_rd.c src/uart_baud.c src/uart_rx.c src/uart_dma.c src/uart_flow.c
@@ -46,17 +46,24 @@ set(APP_SOURCES src/startup.c src/main.c src/modes.c src/board.c src/fpga.c src/
   src/refs.c src/refs_app.c  # reference waveforms R1-R4 in the data flash
   src/mlog.c src/dlog.c src/dlog_app.c src/waves.c src/logcsv.c src/logs_app.c  # the meter log and the waveform records (METER.CSV, WAVnnnn.CSV)
   src/spi_hw.c  # SPI0 and its pins
+  src/gateware.c src/gateware_scpi.c src/gwinstall.c src/gwstore.c src/stockfat.c src/gwauto.c src/gateware_ui.c src/fpgaflash.c src/spi1_hw.c src/pinmap.c src/gwfault.c src/gwfault_hw.c  # the FPGA's flash, pin mapping and reload
   src/uart_link.c  # USART0's interrupt and pins
-  src/textwin.c src/fastmem.c src/hw.c src/usb.c src/scpi.c src/oscfmt.c src/osc_scpi.c src/menu_scpi.c src/sysmenu.c src/wake.c src/cal.c src/model.c src/timebase.c src/screenfreq.c src/ilv.c src/ctrfilter.c
+  src/textwin.c src/fastmem.c src/hw.c src/usb.c src/scpi.c src/oscfmt.c src/osc_scpi.c src/menu_scpi.c src/sysmenu.c src/wake.c src/cal.c src/model.c src/timebase.c src/vdiv.c src/screenfreq.c src/topbase.c src/sinc.c src/ilv.c src/ctrfilter.c
   src/ui/gfx.c src/ui/fonts.c src/ui/fonts_text.c src/ui/widgets.c src/ui/menu.c src/ui/menu_scope.c
   src/ui/autouart_screen.c src/ui/table.c src/ui/scope_screen.c src/ui/meter_screen.c src/ui/gen_screen.c  # UI toolkit, host-tested
-  src/meterfmt.c src/meter_scpi.c src/gen_scpi.c src/fault.c src/res.c src/beep.c src/meter_ui.c
+  src/meterfmt.c src/meterloop.c src/meterclamp.c src/meteralarm.c src/meter_scpi.c src/gen_scpi.c src/fault.c src/res.c src/beep.c src/meter_ui.c
   src/deepread.c src/decode_scpi.c src/decode/decode.c src/autouart.c src/autouart_app.c src/decode/uart.c src/decode/i2c.c src/decode/spi.c src/decode/lin.c src/decode/can.c src/decode/modbus.c src/decode/onewire.c src/decode/mdio.c src/decode/ir.c src/decode/ws2812.c)
 # U15 command 05 (AC V as frequency) and PB0 as the charger input, both checked on the scope 2026-11-30
 # (docs/re/bringup-notes.md section 9); OFF compiles them out
 option(METER_FREQ "Build with U15 command 05 (frequency on AC V)" ON)
 option(METER_NOTES "Show the meter's SETTLING, FAILED and MISMATCH notes (off: no use to the user)" OFF)
 option(BATTERY_PB0 "Build with PB0 read as the charger input" ON)
+# A bench-only build (owner, 2026-12-18): :DEBug:FPGA may write B8 (E6) alone, 0 or 1; never released
+option(BENCH_E6 "Bench build: let :DEBug:FPGA write B8 alone (gateware-bench.md, E6)" OFF)
+# Bench-only: the gateware groups our image may open, OPEN's bits 1-4 (gateware-bench.md stages 3-5); empty = all
+set(BENCH_GROUPS "" CACHE STRING "Bench build: OPEN mask of the groups to open, e.g. 0x02 (empty: all)")
+# Bench-only rescue: our gateware left locked and unused, so the main image always reaches USB for gateware.py restore
+option(BENCH_LOCKED "Bench build: leave our gateware locked, as another map's (gateware-bench.md stage 3)" OFF)
 # SPI0 (data flash) clock divider: 4 = 30 MHz (default), 8 = 15 MHz, the fallback (src/spi_hw.h)
 set(DATAFLASH_SCK_DIV 4 CACHE STRING "SPI0 prescaler of the data flash: 4 (30 MHz) or 8 (15 MHz)")
 # The board: HDS25S (and the V8 HDS200 boards), or HDS242S_V12, the newer 1 MB board (src/layout.h, hds242s/docs/)
@@ -155,9 +162,9 @@ function(add_app name)
     target_compile_definitions(${name} PRIVATE USB_COMPOSITE)
   endif()
   if(FREEHDS_BOARD STREQUAL "HDS242S_V12")
-    target_compile_definitions(${name} PRIVATE SCPI_MAX_TABLES=17)  # Modbus diagnostics
+    target_compile_definitions(${name} PRIVATE SCPI_MAX_TABLES=22)  # one more: Modbus diagnostics
   else()
-    target_compile_definitions(${name} PRIVATE SCPI_MAX_TABLES=16)
+    target_compile_definitions(${name} PRIVATE SCPI_MAX_TABLES=21)
   endif()
   if(NOT DATAFLASH_SCK_DIV EQUAL 4)
     target_compile_definitions(${name} PRIVATE SPI_HW_PRESCALER=${DATAFLASH_SCK_DIV}U)
@@ -167,6 +174,17 @@ function(add_app name)
   endif()
   if(METER_NOTES)
     target_compile_definitions(${name} PRIVATE METER_NOTES=1)
+  endif()
+  if(BENCH_E6)
+    target_compile_definitions(${name} PRIVATE BENCH_E6=1)
+  endif()
+  if(NOT BENCH_GROUPS STREQUAL "")
+    math(EXPR groups "${BENCH_GROUPS} & 0x1E" OUTPUT_FORMAT HEXADECIMAL)
+    string(REGEX REPLACE "^0x" "" gtag "${groups}")
+    target_compile_definitions(${name} PRIVATE BENCH_GROUPS=${groups} BENCH_GROUPS_TAG="${gtag}")
+  endif()
+  if(BENCH_LOCKED)
+    target_compile_definitions(${name} PRIVATE BENCH_LOCKED=1)
   endif()
   if(NOT BATTERY_PB0)
     target_compile_definitions(${name} PRIVATE BATTERY_PB0_ENABLE=0)

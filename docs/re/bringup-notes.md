@@ -124,7 +124,7 @@ library) and `exmc_norsram_enable(0)` (`080368B6`). The bootloader's `08002738` 
 | Write mode / extended mode / address-data mux | async / off (same timing for read and write) / off |
 | Burst, wrap, NWAIT, async wait | all off |
 | Memory write | enabled |
-| Access mode | A |
+| Access mode | A (no effect with extended mode off: the bus runs in mode 1, User Manual Rev 3.5 table 21-6) |
 | Address setup / address hold | 5 / 2 HCLK (struct values; register holds value − 1) |
 | Data setup | 10 HCLK |
 | Bus turnaround (bus latency) | 2 HCLK |
@@ -132,7 +132,8 @@ library) and `exmc_norsram_enable(0)` (`080368B6`). The bootloader's `08002738` 
 
 Resulting registers: **`EXMC_SNCTL0` (`0xA0000000`) = `0x00001091`, `EXMC_SNTCFG0` (`0xA0000004`) = `0x00010914`,
 `EXMC_SNWTCFG0` (`0xA0000104`) = `0x0FFFFFFF`** (SNCTL keeps reserved bit 7 and NRBKEN from the reset value
-`0x30DB`; mask `0xFFF70081` at `080368DE`). At 120 MHz that is 41.7 ns address setup and 83.3 ns data setup.
+`0x30DB`; mask `0xFFF70081` at `080368DE`). At 120 MHz that is 41.7 ns address setup and 83.3 ns data setup;
+the waveforms are in [../gateware-registers.md](../gateware-registers.md#bus-timing).
 
 Accessors: index i is at `0x60000000 + (i << 17)`. 32-bit writes put the low half at i and the high half at i+1
 (`080153FA`); 48-bit writes use i, i+1, i+2 (`08015418`).
@@ -298,6 +299,7 @@ assumes IRC40K at 40 kHz; GD's tolerance on IRC40K is wide, so feed at least eve
   (check Gen Out on the 4000X during our first image).
 - **ADC0** on PC3/PC5 (channels 13 and 15), APB2 /12. Inserted group, software trigger: rank 0 = ch15 (PC5),
   rank 1 = ch13 (PC3), so results in `IDATA0` (`0x4001243C`) and `IDATA1` (`0x40012440`).
+  Since 2026-12-19 ours adds a third, ch16 (the MCU's temperature sensor, TSVREN, 239.5 cycles), for `:DEBug:TEMPerature?`.
   - **The bootloader leaves this set up** (checked 2026-11-29 under our image: CTL1 `0xF001`, ISQ `0x16BC00`,
     SAMPT0 `0x30C00`), but with the ADC clock at APB2/2 = 60 MHz, above the 40 MHz limit; stock's app sets /12.
   - The inserted group follows the STM32F1 layout (SWICST = CTL1 bit 21; STAT EOIC bit 2, STIC bit 3), checked

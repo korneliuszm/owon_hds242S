@@ -109,6 +109,7 @@ int main(void) {
     } cases[] = {
         {"SYST:POW:TIM 30;:SYST:POW:TIM?", "30"}, {"SYST:POW:TIM 15;:SYST:ERR?", "-222,\"Data out of range\""},
         {"SYST:POW:TIM?", "30"},                  {"SYST:DISP:TIM 300;:SYST:DISP:TIM?", "300"},
+        {"SYST:DISP:TIM 600;:SYST:DISP:TIM?", "600"}, {"SYST:DISP:TIM 1800;:SYST:DISP:TIM?", "1800"},
         {"SYST:DISP:TIM 120;:SYST:ERR?", "-222,\"Data out of range\""}, {"SYST:DISP:DIM?", "6"},
         {"SYST:DISP:DIM 10;:SYST:ERR?", "-222,\"Data out of range\""},  {"SYST:DISP:DIM 6;:SYST:ERR?", "0,\"No error\""},
         {"SYST:POW:TIM 0;:SYST:POW:TIM?", "0"},
@@ -120,6 +121,7 @@ int main(void) {
         {"SYST:SET \"display.brightness\",65;:SYST:SET? \"display.brightness\"", "70"},
         {"SYST:SET \"display.brightness\",5;:SYST:ERR?", "-222,\"Data out of range\""},
         {"SYST:SET \"display.brightness\",\"65\";:SYST:ERR?", "-104,\"Data type error\""},
+        {"SYST:SET \"display.backlight_timeout_s\",1800;:SYST:DISP:TIM?", "1800"},
         {"SYST:SET \"display.backlight_timeout_s\",60;:SYST:DISP:TIM?", "60"},
         {"SYST:SET \"display.backlight_timeout_s\",120;:SYST:ERR?", "-222,\"Data out of range\""},
         {"SYST:SET \"power_off_minutes\",30;:SYST:POW:TIM?", "30"},

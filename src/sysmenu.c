@@ -5,6 +5,7 @@
 #include "beep.h"
 #include "board.h"
 #include "clock.h"
+#include "hot.h"
 #include "keys.h"
 #include "loader_mgr.h"
 #include "modes.h"
@@ -24,7 +25,7 @@ static bool confirm;  // the box asks Restore defaults: F1 does it, any other ke
 void sysmenu_init(const char *v) { version = v; }
 
 // The date and time (local, with the offset) as of now; the loader line as of the box's opening
-static void about_build(void) {
+SLOW static void about_build(void) {
     char when[CLOCK_NOW_TEXT];
     uint32_t now = board_millis();
     about_sec = clock_local_now(now);
@@ -61,7 +62,7 @@ void sysmenu_set_scheme(bool contrast) {  // the panel shows it at once: the pal
     modes_send_palette(modes_palette_cd());
 }
 
-bool sysmenu_set(uint16_t id, int32_t v) {
+SLOW bool sysmenu_set(uint16_t id, int32_t v) {
     switch (id) {
     case UI_SYS_BRIGHTNESS: powermgr_set_brightness((int)v); return true;
     case UI_SYS_DIM: powermgr_set_dim((int)v); return true;
@@ -73,7 +74,7 @@ bool sysmenu_set(uint16_t id, int32_t v) {
     }
 }
 
-bool sysmenu_action(uint16_t id) {
+SLOW bool sysmenu_action(uint16_t id) {
     if (id != UI_SYS_ABOUT && id != UI_SYS_DEFAULTS) return false;
     confirm = id == UI_SYS_DEFAULTS;
     msg_title = confirm ? "Restore defaults?" : "About";

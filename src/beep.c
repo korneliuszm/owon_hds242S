@@ -36,6 +36,8 @@ void beep_key(uint32_t now) {
     if (enabled) beep_play(key_steps, 1, now);
 }
 
+bool beep_busy(void) { return steps != NULL; }
+
 void beep_poll(uint32_t now) {
     if (!steps || now - step_at < steps[step]) return;
     step_at += steps[step];

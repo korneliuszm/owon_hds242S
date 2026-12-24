@@ -16,12 +16,13 @@ void modbus_frames_meta(struct dec_result *r, uint32_t n, float spb, const struc
     float t15 = baud > 19200 ? 750.0f * spus : 1.5f * chr, t35 = baud > 19200 ? 1750.0f * spus : 3.5f * chr;
     struct dec_item *it = r->item;
     unsigned in = 0, out = 0, total = r->n;
-    uint32_t prev_end = 0;  // the silence before the record's first byte counts from its start
+    float end = (float)(r->cut ? r->cut : n - 1);  // what follows the last byte listed: a refused one, or the record's end
+    uint32_t prev_end = r->lost;  // the silence before the first byte: from the last one dropped, or the record's start
     while (in < total) {
         unsigned a = in, b = in + 1;  // a frame: items a .. b-1, each less than 3.5 characters after the last
         while (b < total && (float)(it[b].start - it[b - 1].end) < t35) b++;
-        bool opened = (float)(it[a].start - prev_end) >= t35;
-        bool closed = (float)(n - 1 - it[b - 1].end) >= t35 || b < total;
+        bool opened = (float)it[a].start - (float)prev_end >= t35;  // a fast sender's byte starts before PREV_END
+        bool closed = b < total || end - (float)it[b - 1].end >= t35;
         prev_end = it[b - 1].end;
         in = b;
         if (!opened) continue;  // inside a frame begun before: not readable

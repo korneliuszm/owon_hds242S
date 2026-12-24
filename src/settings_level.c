@@ -1,8 +1,17 @@
 #include "settings_level.h"
 
-int16_t settings_level_pack(int64_t level_uv, long tip_vdiv_mv) {
+static int64_t counts(int64_t level_uv, long tip_vdiv_mv) {
     int64_t div_uv = (int64_t)tip_vdiv_mv * 1000;
-    int64_t n = div_uv > 0 ? (level_uv * 25 + (level_uv < 0 ? -div_uv / 2 : div_uv / 2)) / div_uv : 0;
+    return div_uv > 0 ? (level_uv * 25 + (level_uv < 0 ? -div_uv / 2 : div_uv / 2)) / div_uv : 0;
+}
+
+int16_t settings_level_far(int64_t level_uv, long tip_vdiv_mv) {
+    int64_t n = counts(level_uv, tip_vdiv_mv);
+    return (int16_t)(n >= -100 && n <= 100 ? 0 : n > 200 ? 200 : n < -200 ? -200 : n);
+}
+
+int16_t settings_level_pack(int64_t level_uv, long tip_vdiv_mv) {
+    int64_t n = counts(level_uv, tip_vdiv_mv);
     n = n > 100 ? 100 : n < -100 ? -100 : n;
     return (int16_t)(SL_ZERO + n);
 }

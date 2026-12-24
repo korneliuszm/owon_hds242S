@@ -7,6 +7,8 @@
 #include "scope.h"
 #include "scope_keys.h"
 #include "scpi.h"
+#include "timebase.h"
+#include "vdiv.h"
 
 #define ERR_STATE -221  // not possible in the current state
 
@@ -36,18 +38,30 @@ void refs_app_set_follow(unsigned n, bool on) {
     if (n < REF_SLOTS) follow = (uint8_t)(on ? follow | 1U << n : follow & ~(1U << n));
 }
 
-static float tip_mv(unsigned range, unsigned probe_idx) {
-    static const float probe[] = {1, 10, 100, 1000};
-    return (float)scope_range_mv((int)range) * probe[probe_idx & 3U];
+// Its V/div on the screen as it was taken, microvolts at the BNC: a fine one where that is valid and `range` its range
+static uint32_t ref_uv(const struct ref_info *i) {
+    uint32_t uv = vdiv_of_code(i->v_fine);
+    return uv && vdiv_range(uv) == i->range ? uv : vdiv_step_uv(i->range);
+}
+
+static uint32_t probe_of(const struct ref_info *i) {
+    static const uint16_t probe[] = {1, 10, 100, 1000};
+    return probe[i->probe & 3U];
 }
 
 void refs_app_scale(unsigned n, float *gain, int16_t *from, int16_t *to) {
     struct ref_info i;
     *gain = 1.0f, *from = *to = 0;
-    if (!refs_app_follows(n) || !refs_info(n, &i)) return;
+    if (!refs_info(n, &i)) return;
+    if (!refs_app_follows(n)) {
+        if (ref_uv(&i) == vdiv_step_uv(i.range)) return;
+        *gain = (float)vdiv_step_uv(i.range) / (float)ref_uv(&i);  // magnified as it was on the screen
+        *from = *to = i.pos;
+        return;
+    }
     struct scope_channel c;
     scope_channel(i.ch, &c);
-    *gain = tip_mv(i.range, i.probe) / tip_mv(c.range, (unsigned)sk_probe_idx(&c));
+    *gain = (float)vdiv_step_uv(i.range) * (float)probe_of(&i) / (float)sk_tip_uv(&c);
     *from = i.pos, *to = c.pos;
 }
 
@@ -59,6 +73,12 @@ void refs_app_restore(uint16_t v) {
     source = v & 0x100U ? 2 : 1;
 }
 
+// The timebase a reference was taken at: its fine one where that is valid and `timebase` its nearest step
+static unsigned ref_timebase(const struct ref_info *i) {
+    unsigned f = i->tb_fine;
+    return timebase_is_fine(f) && timebase_valid(f) && timebase_nearest(f) == i->timebase ? f : i->timebase;
+}
+
 enum ref_result refs_app_save(unsigned n, int ch) {
     struct scope_channel c;
     scope_channel(ch, &c);
@@ -67,7 +87,9 @@ enum ref_result refs_app_save(unsigned n, int ch) {
     scope_info(&si);
     int8_t *pts = deep_buffer();
     if (scope_read_screen(ch, pts, REF_POINTS) != (int)REF_POINTS) return REF_FAILED;
-    struct ref_info i = {0, (uint8_t)ch, c.rec_range, (uint8_t)sk_probe_idx(&c), (uint8_t)si.timebase, c.pos, scope_hoff()};
+    struct ref_info i = {0, (uint8_t)ch, c.rec_range, (uint8_t)sk_probe_idx(&c), (uint8_t)timebase_nearest(si.timebase),
+                         c.rec_pos, scope_hoff(), (uint16_t)(timebase_is_fine(si.timebase) ? si.timebase : 0U),
+                         (uint16_t)(c.rec_uv == vdiv_step_uv(c.rec_range) ? 0U : vdiv_code(true, c.rec_uv))};
     enum ref_result r = refs_save(n, &i, pts);
     if (r == REF_OK) refs_app_show(n, true);
     return r;
@@ -96,13 +118,82 @@ void refs_app_text(char *buf, unsigned n, enum ref_result r, bool saved) {
         cat(buf, ":");
         cat(buf, ch);
         cat(buf, " ");
-        cat(buf, ui_vdiv_names[i.range + 3U * (i.probe & 3U)]);
+        uint32_t uv = ref_uv(&i);
+        bool step = uv == vdiv_step_uv(i.range);
+        cat(buf, step ? ui_vdiv_names[i.range + 3U * (i.probe & 3U)] : vdiv_name((uint64_t)uv * probe_of(&i)));
         cat(buf, " ");
-        cat(buf, ui_timebase_names[i.timebase]);
+        cat(buf, sk_timebase_name(ref_timebase(&i)));
         return;
     }
     cat(buf, tag);
     cat(buf, r == REF_OK ? " cleared" : r == REF_BUSY ? ": busy, try again" : r == REF_NO_CHIP ? ": no data flash" : ": failed");
+}
+
+// ---- the gateware's slots ----
+
+// Each slot is loaded when its reference, points or scale change; REF_SHOW written when the slots shown do
+#define GW_SLOTS 2U                 // the most scope_ref_slots gives (our gateware's)
+struct slot_ref {
+    uint8_t held;  // the reference in it, plus 1; 0 none
+    uint32_t sig;
+    float gain;
+    int16_t from, to, tag;
+};
+static struct slot_ref slot_ref[GW_SLOTS];
+static int16_t slots_shown = -1;  // REF_SHOW as written; -1 not known (a mode entry, a boot)
+static struct {
+    unsigned slot;
+    int x;  // the next screen column to write
+} load;
+
+#define REF_X_FIRST (UI_GRID_X + 1)  // the grid's inside, where the MCU's references draw
+#define REF_X_LAST (UI_GRID_X + UI_GRID_W - 2)
+
+static void load_column(void *user, int c, int y0, int y1) {
+    (void)user;
+    int x = UI_TRACE_X0 + c;
+    for (; load.x < x && load.x <= REF_X_LAST; load.x++) scope_ref_column(load.slot, load.x, 1, 0);  // not drawn
+    if (x <= REF_X_LAST) scope_ref_column(load.slot, x, y0, y1);
+    load.x = x + 1;
+}
+
+// With the gateware's layer off (a Single armed) the MCU draws them all, the slots hidden but kept: when the layer
+// returns before the next fill, no stale slot shows and the frame still has every line
+void refs_app_layer(ui_scope_view_t *v) {
+    unsigned slots = scope_ref_slots(), s = 0, mask = 0, layer = scope_trace_layer() ? slots : 0U;
+    if (layer > GW_SLOTS) layer = GW_SLOTS;
+    for (unsigned n = 0; n < UI_SCOPE_REFS && s < layer; n++) {
+        if (!(v->refs >> n & 1U)) continue;
+        struct slot_ref *r = &slot_ref[s];
+        if (r->held != n + 1U || r->sig != v->ref_sig || r->gain != v->ref_gain[n] || r->from != v->ref_from[n] ||
+            r->to != v->ref_to[n]) {
+            int mid;
+            r->held = 0;
+            load.slot = s;
+            load.x = REF_X_FIRST;
+            bool ok = ui_scope_ref_line(v, n, load_column, NULL, &mid);
+            for (; load.x <= REF_X_LAST; load.x++) scope_ref_column(s, load.x, 1, 0);
+            if (ok) {
+                r->held = (uint8_t)(n + 1U), r->sig = v->ref_sig, r->gain = v->ref_gain[n];
+                r->from = v->ref_from[n], r->to = v->ref_to[n], r->tag = (int16_t)mid;
+            }
+        }
+        if (r->held == n + 1U) {  // else the MCU tries (its points can't be read now: an erase runs)
+            v->ref_below |= (uint8_t)(1U << n);
+            v->ref_tag_y[n] = r->tag;
+            mask |= 1U << s;
+        }
+        s++;
+    }
+    if (slots && (int16_t)mask != slots_shown) {
+        scope_ref_show(mask);
+        slots_shown = (int16_t)mask;
+    }
+}
+
+void refs_app_layer_forget(void) {
+    for (unsigned s = 0; s < GW_SLOTS; s++) slot_ref[s].held = 0;
+    slots_shown = -1;
 }
 
 // --- :REFerence ---------------------------------------------------------------------------------------------
@@ -178,7 +269,8 @@ static int q_data(const scpi_req_t *req, scpi_out_t *out) {
     return SCPI_OK;
 }
 
-// "CHAN1,<V/div at the tip>,<s/div>,<position, div>,<horizontal position, div>", or "NONE"
+// "CHAN1,<V/div at the tip>,<s/div>,<position, div>,<horizontal position, div>", or "NONE". The V/div is the range's,
+// 25 of DATA?'s counts, also for one taken at a fine V/div
 static int q_setup(const scpi_req_t *req, scpi_out_t *out) {
     int n = slot_of(req);
     if (n < 0) return SCPI_ERR_ILLEGAL_VALUE;
@@ -187,11 +279,10 @@ static int q_setup(const scpi_req_t *req, scpi_out_t *out) {
         scpi_out_str(out, "NONE");
         return SCPI_OK;
     }
-    static const float probe[] = {1, 10, 100, 1000};
     scpi_out_str(out, i.ch == 2 ? "CHAN2," : "CHAN1,");
-    scpi_out_sci(out, (double)((float)scope_range_mv(i.range) * 1e-3f * probe[i.probe & 3U]), 3);
+    scpi_out_sci(out, (double)((float)scope_range_mv(i.range) * 1e-3f * (float)probe_of(&i)), 3);
     scpi_out_str(out, ",");
-    scpi_out_sci(out, (double)((float)scope_timebase_ns(i.timebase) * 1e-9f), 3);
+    scpi_out_sci(out, (double)((float)scope_timebase_ns(ref_timebase(&i)) * 1e-9f), 3);
     scpi_out_str(out, ",");
     scpi_out_sci(out, (double)((float)i.pos / 25.0f), 3);
     scpi_out_str(out, ",");

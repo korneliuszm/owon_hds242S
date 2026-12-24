@@ -1,5 +1,5 @@
 // OpenOSC's idle settings over SCPI, on powermgr's own choices: SYST:POW:TIM in minutes (0 off, 10, 30, 60), SYST:DISP:TIM in
-// seconds before the screen dims (0 off, 30, 60, 300; keys only restart it), SYST:DISP:DIM the dimmed level in percent
+// seconds before the screen dims (0 off, 30, 60, 300, 600, 1800; keys only restart it), SYST:DISP:DIM the dimmed level in percent
 // of full duty (fixed here: only its value is accepted). A value that is not a choice: -222, as OpenOSC.
 #include "power_scpi.h"
 
@@ -14,7 +14,7 @@
 #define DIM_PCT ((long)(PM_DIM_DUTY / 10U))  // the dimmed duty of 1000, in percent
 
 static const long off_min[PM_OFF_CHOICES] = {0, 10, 30, 60};
-static const long dim_s[PM_DIM_CHOICES] = {0, 30, 60, 300};
+static const long dim_s[PM_DIM_CHOICES] = {0, 30, 60, 300, 600, 1800};
 
 static int index_of(const long *list, int n, long v) {
     for (int i = 0; i < n; i++) {

@@ -46,6 +46,7 @@
 static enum app_mode mode;
 static bool scope_wish = true;  // run state to return to (scope_init leaves it running)
 static bool led_on;
+static bool trend_due;  // the meter's trend waits for its place in the record buffer
 static const char *ver;
 static uint32_t last_poll, frames;
 
@@ -90,6 +91,13 @@ static bool scope_running(void) {
     return si.running;
 }
 
+// Running and no Stop waiting: what the scope comes back as from another screen
+static bool scope_runs_on(void) {
+    struct scope_info si;
+    scope_info(&si);
+    return si.running && !si.stopping;
+}
+
 static void leave(enum app_mode m) {
     switch (m) {
     case MODE_SCOPE:
@@ -97,10 +105,14 @@ static void leave(enum app_mode m) {
         autoset_cancel();  // its measurements would stop with this screen
         selfcal_cancel();
         scope_ui_single_save_clear();  // a save not yet started would show another screen
-        scope_wish = scope_running();
-        if (scope_wish) scope_run(false);  // stock stops the acquisition for the other screens
+        scope_wish = scope_runs_on();
+        if (scope_running()) scope_stop_now();  // stock stops the acquisition for the other screens
         break;
-    case MODE_METER: meter_suspend(); break;
+    case MODE_METER:
+        meter_suspend();
+        meter_ui_lend(NULL);
+        trend_due = false;
+        break;
     default: break;
     }
 }
@@ -113,7 +125,8 @@ static void enter(enum app_mode m, uint32_t now) {
         break;
     case MODE_METER:
         meter_resume();
-        meter_ui_enter(meter_trend_storage(), now);
+        meter_ui_enter(now);
+        trend_due = true;
         break;
     case MODE_GEN: gen_ui_enter(); break;
     default: break;
@@ -203,6 +216,11 @@ void modes_poll(uint32_t now) {
         }
         single_save_poll(now);
     }
+    // A reply to a host begun on the scope screen may still be read out of the trend's place
+    if (trend_due && res_record_may_read()) {
+        meter_ui_lend(meter_trend_storage());
+        trend_due = false;
+    }
     key_light(now);
     if (measured()) powermgr_activity(now);
 }
@@ -251,6 +269,14 @@ void modes_key_repeat(int key, unsigned n, uint32_t now) {
     if (mode == MODE_SCOPE) scope_ui_repeat(key, n, now);
     else if (mode == MODE_GEN) gen_ui_repeat(key, now);
     else meter_ui_repeat(key);
+}
+
+void modes_toast_behind(const char *text, uint32_t now) {
+    bool free = mode == MODE_SCOPE ? scope_ui_toast_free(now) : mode == MODE_METER ? meter_ui_toast_free(now) : gen_ui_toast_free(now);
+    if (!free) return;
+    if (mode == MODE_SCOPE) scope_ui_toast(text, now);
+    else if (mode == MODE_METER) meter_ui_toast(text, now);
+    else gen_ui_toast(text, now);
 }
 
 void modes_toast(const char *text, uint32_t now) {

@@ -61,18 +61,23 @@ static void note_seq(struct scan *s, uint32_t seq) {
     s->any_hdr = true;
 }
 
-// CRC-32 of the SIZE-4 bytes of the record at OFF, against the four after them
-static bool record_ok(const struct slog_flash *f, uint32_t u, uint32_t off, uint32_t size) {
+static uint32_t crc_of(const struct slog_flash *f, uint32_t u, uint32_t off, uint32_t size) {
     uint8_t b[CHUNK];
     uint32_t crc = 0;
-    for (uint32_t pos = 0; pos < size - 4U;) {
-        uint32_t n = size - 4U - pos < CHUNK ? size - 4U - pos : CHUNK;
+    for (uint32_t pos = 0; pos < size;) {
+        uint32_t n = size - pos < CHUNK ? size - pos : CHUNK;
         rd(f, u, off + pos, b, n);
         crc = crc32(crc, b, n);
         pos += n;
     }
-    rd(f, u, off + size - 4U, b, 4);
-    return crc == rd32(b);
+    return crc;
+}
+
+// CRC-32 of the SIZE-4 bytes of the record at OFF, against the four after them
+static bool record_ok(const struct slog_flash *f, uint32_t u, uint32_t off, uint32_t size) {
+    uint8_t b[4];
+    rd(f, u, off + size - 4U, b, sizeof b);
+    return crc_of(f, u, off, size - 4U) == rd32(b);
 }
 
 // Walks one unit's records (a torn record with an intact header is skipped)
@@ -187,12 +192,12 @@ bool slog_read_any(const struct slog_flash *f, uint16_t version, void *out, uint
     return true;
 }
 
-bool slog_read_newest(const struct slog_flash *f, uint16_t *version, void *out, uint16_t cap, uint16_t *len) {
+bool slog_newest_sum(const struct slog_flash *f, uint16_t *version, uint16_t *len, uint32_t *crc) {
     struct newest n;
     if (!find_newest(f, &n)) return false;
-    payload(f, &n, out, n.len < cap ? n.len : cap);
     *version = n.version;
     *len = n.len;
+    *crc = crc_of(f, n.unit, n.off + SLOG_HEADER, n.len);
     return true;
 }
 
@@ -252,18 +257,34 @@ bool slog_write_erases(const struct slog_flash *f, uint16_t len) {
     return !blank;
 }
 
-static enum slog_result pair_write(const struct slog_flash *f, const struct scan *s, const uint8_t *rec, uint32_t size) {
+// A record in the pieces it is programmed in, so that none needs a buffer of SLOG_MAX on the stack. The header goes
+// first: a cut later leaves a torn record, which the scan skips by its length.
+struct rec {
+    uint8_t head[SLOG_HEADER];
+    const uint8_t *data;
+    uint32_t words;   // payload bytes in whole words, programmed from DATA
+    uint8_t tail[8];  // the rest padded to a word, then the CRC
+    uint32_t ntail;
+};
+
+static bool put(const struct slog_flash *f, uint32_t addr, const struct rec *r) {
+    return f->program(addr, r->head, SLOG_HEADER) &&
+           (!r->words || f->program(addr + SLOG_HEADER, r->data, r->words)) &&
+           f->program(addr + SLOG_HEADER + r->words, r->tail, r->ntail);
+}
+
+static enum slog_result pair_write(const struct slog_flash *f, const struct scan *s, const struct rec *rec, uint32_t size) {
     int act = s->best < 0 ? 0 : s->best, other = 1 - act;
     uint32_t act_addr = unit_addr(f, (uint32_t)act), other_addr = unit_addr(f, (uint32_t)other);
-    if (s->free_at[act] <= f->page - size && f->program(act_addr + s->free_at[act], rec, size)) return SLOG_OK;
+    if (s->free_at[act] <= f->page - size && put(f, act_addr + s->free_at[act], rec)) return SLOG_OK;
     // Full or damaged: the other page, erased first unless blank; the old page goes only after the new record
     if (s->free_at[other] != 0 && !f->erase(other_addr)) return SLOG_FAILED;
-    if (!f->program(other_addr, rec, size)) return SLOG_FAILED;
+    if (!put(f, other_addr, rec)) return SLOG_FAILED;
     f->erase(act_addr);  // a failure here costs only room: its records are older
     return SLOG_OK;
 }
 
-static enum slog_result ring_write(const struct slog_flash *f, const struct scan *s, const uint8_t *rec, uint32_t size) {
+static enum slog_result ring_write(const struct slog_flash *f, const struct scan *s, const struct rec *rec, uint32_t size) {
     uint32_t n = units_of(f), u, off;
     if (s->best >= 0 && s->free_at[s->best] <= f->page - size) {
         u = (uint32_t)s->best;
@@ -277,7 +298,7 @@ static enum slog_result ring_write(const struct slog_flash *f, const struct scan
             if (!f->erase(unit_addr(f, u))) return SLOG_FAILED;
         }
     }
-    if (!f->program(unit_addr(f, u) + off, rec, size)) return SLOG_FAILED;
+    if (!put(f, unit_addr(f, u) + off, rec)) return SLOG_FAILED;
     if (f->erase_start && erase_ahead && f->page - (off + size) < REC_MAX) {  // the next write may change unit: have it ready
         uint32_t nx = (u + 1U) % n;
         if (!region_erased(f, nx, 0)) f->erase_start(unit_addr(f, nx));  // a failure shows at the next write
@@ -288,20 +309,22 @@ static enum slog_result ring_write(const struct slog_flash *f, const struct scan
 // Builds the record and writes it where the scan says (a separate frame: the scan's buffers are gone by now)
 static __attribute__((noinline)) enum slog_result plan_write(const struct slog_flash *f, const struct scan *s,
                                                              uint16_t version, const void *data, uint16_t len) {
-    uint8_t rec[REC_MAX];
-    uint32_t size = rec_size(len);
-    memset(rec, 0, sizeof rec);
-    wr32(rec, SLOG_MAGIC);
+    struct rec r = {.data = data, .words = len & ~3U};
+    uint32_t size = rec_size(len), rest = len & 3U;
+    wr32(r.head, SLOG_MAGIC);
     // A ring numbers past every header it holds, a torn record's too: else a new record could tie with the first
     // record of an older unit and not be among the two newest
-    wr32(rec + 4, units_of(f) > 2U ? (s->any_hdr ? s->max_seq + 1U : 1U) : (s->best < 0 ? 1U : s->best_seq + 1U));
-    rec[8] = (uint8_t)version;
-    rec[9] = (uint8_t)(version >> 8);
-    rec[10] = (uint8_t)len;
-    rec[11] = (uint8_t)(len >> 8);
-    memcpy(rec + SLOG_HEADER, data, len);
-    wr32(rec + size - 4U, crc32(0, rec, size - 4U));
-    return units_of(f) <= 2U ? pair_write(f, s, rec, size) : ring_write(f, s, rec, size);
+    wr32(r.head + 4, units_of(f) > 2U ? (s->any_hdr ? s->max_seq + 1U : 1U) : (s->best < 0 ? 1U : s->best_seq + 1U));
+    r.head[8] = (uint8_t)version;
+    r.head[9] = (uint8_t)(version >> 8);
+    r.head[10] = (uint8_t)len;
+    r.head[11] = (uint8_t)(len >> 8);
+    if (rest) memcpy(r.tail, r.data + r.words, rest);
+    uint32_t pad = rest ? 4U : 0U;
+    uint32_t crc = crc32(crc32(0, r.head, SLOG_HEADER), r.data, r.words);
+    wr32(r.tail + pad, crc32(crc, r.tail, pad));
+    r.ntail = pad + 4U;
+    return units_of(f) <= 2U ? pair_write(f, s, &r, size) : ring_write(f, s, &r, size);
 }
 
 enum slog_result slog_try_write(const struct slog_flash *f, uint16_t version, const void *data, uint16_t len) {

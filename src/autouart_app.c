@@ -5,15 +5,10 @@
 #include "dlog_app.h"
 #include "usb.h"
 
-// Only differential decode needs the second record. No deep_buffer lease survives a main-loop pass.
-static union {
-    int8_t raw[DEEP_LEN];
+// The scan's working room: au_begin clears it. No deep_buffer lease survives a main-loop pass.
+static struct {
     struct au_work work;
 } storage;
-_Static_assert(sizeof(struct au_work) <= DEEP_LEN, "Auto UART workspace");
-int8_t *au_second_record(void) {
-    return storage.raw;
-}
 static struct au_session session;
 static struct scope_info initial;
 static struct scope_channel channel;

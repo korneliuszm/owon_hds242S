@@ -17,11 +17,11 @@ static int fails;
 
 #define BASE 0x0807B800U
 #define MAXPAGE 2048U
-// The ring's units: 512 bytes, so the largest record (SLOG_MAX: 272 bytes with header and CRC) fits; nine 56-byte
-// records to a unit, the next unit's erase started after the fifth (less room left than the largest record needs)
-#define RING_PAGE 512U
-#define RING_PER_UNIT 9U
-#define RING_AHEAD 5U
+// The ring's units: 1536 bytes, so the largest record (SLOG_MAX: 1040 bytes with header and CRC) fits; 27 56-byte
+// records to a unit, the next unit's erase started after the ninth (less room left than the largest record needs)
+#define RING_PAGE 1536U
+#define RING_PER_UNIT 27U
+#define RING_AHEAD 9U
 #define RING_LAP (16U * RING_PER_UNIT)
 static uint8_t mem[16 * RING_PAGE > 2 * MAXPAGE ? 16 * RING_PAGE : 2 * MAXPAGE];  // two pages, or a ring of 16 units
 static long budget = -1;  // steps left before the power cut; -1 unlimited
@@ -250,6 +250,49 @@ static void power_cuts(uint32_t page) {
     CHECK(cases > 100);
 }
 
+// Every length up to SLOG_MAX, not only whole words: it reads back, in place, with its checksum; two units and a ring
+static void lengths(void) {
+    static uint8_t big[SLOG_MAX], back[SLOG_MAX];
+    for (unsigned i = 0; i < sizeof big; i++) big[i] = (uint8_t)(i * 31U + (i >> 8) + 1U);
+    for (int ring = 0; ring < 2; ring++) {
+        for (uint16_t len = 1; len <= SLOG_MAX; len++) {
+            if (ring) reset_ring();
+            else reset(MAXPAGE);
+            uint16_t ver = 0, got = 0;
+            uint32_t crc = 0;
+            CHECK(write_n(1) && slog_write(&fl, 7, big, len));
+            CHECK(slog_read(&fl, 7, back, len) && memcmp(back, big, len) == 0);
+            CHECK(slog_newest_sum(&fl, &ver, &got, &crc) && ver == 7 && got == len && crc == crc32(0, big, len));
+            uint32_t pad = (len + 3U) & ~3U;  // zeros up to the word, the CRC over them too, blank flash after
+            for (uint32_t i = len; i < pad; i++) CHECK(mem[56 + SLOG_HEADER + i] == 0);
+            uint32_t want = crc32(0, mem + 56, SLOG_HEADER + pad);
+            CHECK(memcmp(mem + 56 + SLOG_HEADER + pad, &want, 4) == 0 && mem[56 + SLOG_HEADER + pad + 4] == 0xFF);
+            CHECK(write_n(2) && read_n() == 2);  // the next record starts at the right place
+        }
+    }
+}
+
+// The largest record cut at every step: the one before it or it reads back, and the log goes on
+static void big_cuts(void) {
+    static uint8_t big[SLOG_MAX], back[SLOG_MAX];
+    memset(big, 0x5A, sizeof big);
+    for (int ring = 0; ring < 2; ring++) {
+        for (long k = 0;; k++) {
+            if (ring) reset_ring();
+            else reset(MAXPAGE);
+            CHECK(write_n(1));
+            budget = k;
+            bool ok = slog_write(&fl, 1, big, sizeof big), was_cut = cut;
+            budget = -1;
+            cut = false;
+            bool is_new = slog_read(&fl, 1, back, sizeof back);
+            CHECK(is_new ? memcmp(back, big, sizeof big) == 0 : !ok && read_n() == 1);
+            CHECK(write_n(2) && read_n() == 2 && write_n(3) && read_n() == 3);
+            if (!was_cut) break;
+        }
+    }
+}
+
 // --- records of any length: blocks appended by later builds (settings.c's scheme, on a three-block struct) ---
 
 struct rec3 {
@@ -335,7 +378,7 @@ static void bad_block(void) {
 }
 
 
-// --- a ring of 16 units (the data flash's, at 256 bytes a unit so that it wraps often): 4 records of 56 bytes a unit ---
+// --- a ring of 16 units (the data flash's, at RING_PAGE bytes a unit so that it wraps often) ---
 
 static enum slog_result try_n(uint32_t n, unsigned *busy) {
     struct payload p = make(n);
@@ -351,19 +394,19 @@ static void ring_basics(void) {
     CHECK(read_n() == 0 && !slog_write_erases(&fl, sizeof(struct payload)));
     unsigned busy = 0;
     int e0 = erases;
-    for (uint32_t n = 1; n <= 400; n++) {
+    for (uint32_t n = 1; n <= 1200; n++) {
         CHECK(try_n(n, &busy) == SLOG_OK);
         CHECK(read_n() == n);
         busy_polls = 0;  // the erase of the next unit is long over before the next save, 3 s later
     }
     CHECK(busy == 0);  // every erase was done ahead of need
-    CHECK(erases - e0 >= (int)(400 / RING_PER_UNIT) - 16 && erases - e0 <= (int)(400 / RING_PER_UNIT) + 1);
+    CHECK(erases - e0 >= (int)(1200 / RING_PER_UNIT) - 16 && erases - e0 <= (int)(1200 / RING_PER_UNIT) + 1);
     // the same through the blocking call; and a write that finds its unit still erasing is told to wait
     reset_ring();
     for (uint32_t n = 1; n <= 70; n++) CHECK(write_n(n) && read_n() == n);
     CHECK(slog_write_erases(&fl, sizeof(struct payload)) || read_n() == 70);
     reset_ring();
-    const uint32_t trig = RING_LAP - RING_PER_UNIT + RING_AHEAD;  // unit 15's fifth record
+    const uint32_t trig = RING_LAP - RING_PER_UNIT + RING_AHEAD;  // unit 15's ninth record
     for (uint32_t n = 1; n < trig; n++) CHECK(try_n(n, NULL) == SLOG_OK);
     busy_polls = 0;
     // this record leaves unit 15 less room than a record can need: the erase of unit 0 starts, the chip is busy
@@ -375,10 +418,10 @@ static void ring_basics(void) {
     busy_polls = 0;
     for (uint32_t n = trig + 1; n <= RING_LAP; n++) CHECK(try_n(n, NULL) == SLOG_OK && read_n() == n);
     CHECK(try_n(RING_LAP + 1, NULL) == SLOG_OK && read_n() == RING_LAP + 1);  // to the erased unit 0
-    // records of other lengths: a 12-byte payload (24 bytes a record) fits 21 to a unit
+    // records of other lengths: a 12-byte payload (24 bytes a record) fits 64 to a unit
     reset_ring();
     uint8_t small[12] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}, back[12];
-    for (int i = 0; i < 300; i++) {
+    for (int i = 0; i < 1200; i++) {
         small[0] = (uint8_t)i;
         CHECK(slog_write(&fl, 1, small, sizeof small));
         CHECK(slog_read(&fl, 1, back, sizeof back) && memcmp(back, small, sizeof back) == 0);
@@ -417,23 +460,26 @@ static uint32_t old_build_record(uint32_t at, uint32_t seq, uint32_t n) {
     return at + (uint32_t)sizeof rec;
 }
 
-// Downgrade and back (review 2026-12-04): unit 0 holds short record 1 and long ones 2-4 (filling it); the older build
-// skips the long ones, loads 1 and writes 2-3 into unit 1. Back on this build, its 3 is the newest, not the long 4.
+// Downgrade and back (review 2026-12-04): unit 0 holds short record 1 and long ones 2-6 (filling it); the older build
+// skips the long ones, loads 1 and writes 2-3 into unit 1. Back on this build, its 3 is the newest, not the long 6.
 static void ring_downgrade(void) {
     reset_ring();
     CHECK(write_n(1));
-    uint8_t big[136] = {0};
-    for (int i = 0; i < 3; i++) CHECK(slog_write(&fl, 1, big, sizeof big));
+    uint8_t big[280] = {0};
+    for (int i = 0; i < 5; i++) CHECK(slog_write(&fl, 1, big, sizeof big));
     CHECK(slog_newest_len(&fl, 1) == sizeof big && mem[RING_PAGE] == 0xFF);
     old_build_record(old_build_record(RING_PAGE, 2, 40), 3, 41);
     CHECK(read_n() == 41);
-    CHECK(write_n(42) && read_n() == 42);  // numbered past the long ones (5), after 41 in unit 1
-    CHECK(mem[RING_PAGE + 2 * 56 + 4] == 5);
+    CHECK(write_n(42) && read_n() == 42);  // numbered past the long ones (7), after 41 in unit 1
+    CHECK(mem[RING_PAGE + 2 * 56 + 4] == 7);
 }
 
 static void ring_power_cuts(void) {
-    // unit edges, the erase ahead (after a unit's fifth), the lap's wrap and the second lap
-    uint32_t starts[] = {0, 1, 4, 5, 8, 9, 10, 139, 140, 141, 143, 144, 145, 287, 288, 289};
+    // unit edges, the erase ahead (after a unit's ninth), the lap's wrap and the second lap
+    uint32_t starts[] = {0, 1, RING_AHEAD - 1, RING_AHEAD, RING_PER_UNIT - 1, RING_PER_UNIT, RING_PER_UNIT + 1,
+                         RING_LAP - RING_PER_UNIT + RING_AHEAD - 1, RING_LAP - RING_PER_UNIT + RING_AHEAD,
+                         RING_LAP - RING_PER_UNIT + RING_AHEAD + 1, RING_LAP - 1, RING_LAP, RING_LAP + 1,
+                         2 * RING_LAP - 1, 2 * RING_LAP, 2 * RING_LAP + 1};
     int cases = 0;
     for (unsigned s = 0; s < sizeof starts / sizeof starts[0]; s++) {
         for (int tear = 0; tear < 2; tear++) {
@@ -470,6 +516,8 @@ int main(void) {
     corrupt();
     any_length();
     bad_block();
+    lengths();
+    big_cuts();
     power_cuts(256);
     power_cuts(MAXPAGE);
     ring_basics();

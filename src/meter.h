@@ -31,6 +31,7 @@ struct meter_stats {
 // meter waits suspended (U15 off) for meter_resume()
 void meter_init(bool start);
 void meter_poll(void);     // every main-loop pass, in every mode; never blocks for more than a byte time
+void meter_gateware_again(void);  // reg 0xAA as last written, after the FPGA lost its registers
 void meter_suspend(void);  // leaving the meter screen: volts, receive off; U15 off after stock's 300 s
 void meter_resume(void);   // entering it: restart U15 if it was switched off, else the function it left in (current too)
 // The function meter_resume() comes back to: the stored setting at boot. Current functions give DC V instead.

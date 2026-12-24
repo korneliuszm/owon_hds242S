@@ -8,15 +8,10 @@
 #include "genuser.h"
 
 uint8_t rec_image[0x674];  // zeroed: gen.c takes its fallback levels
-static uint16_t regs[256];
-static volatile uint16_t table_port;  // the last table entry written
+static uint16_t regs[256];  // 84: the last table entry written
 
 void fpga_write(uint8_t index, uint16_t value) { regs[index] = value; }
 uint16_t fpga_read(uint8_t index) { return regs[index]; }
-volatile uint16_t *fpga_reg(uint8_t index) {
-    (void)index;
-    return &table_port;
-}
 uint32_t board_millis(void) { return 0; }
 void board_watchdog_feed(void) {}
 void log_printf(const char *fmt, ...) { (void)fmt; }
@@ -62,7 +57,7 @@ int main(void) {
     upload(1024, 4095);
     CHECK(gen_user() && gen_shape_now() == GEN_ARB, "User selected by the upload");
     CHECK(r48(0x80) == dds(1000.0) && regs[0x8B] == 0, "1024 points at 1.024 MS/s repeat at 1 kHz, got %llX", r48(0x80));
-    CHECK(table_port == 0x3FFF, "the table's last entry is the last code, got %X", table_port);
+    CHECK(regs[0x84] == 0x3FFF, "the table's last entry is the last code, got %X", regs[0x84]);
     CHECK(gen_freq() == 5000 && gen_out_freq() == 1000.0, "gen_freq kept, the output at 1 kHz");
 
     CHECK(gen_set_srate(20e6) && r48(0x80) == dds(20e6 / 1024), "20 MS/s");
@@ -84,10 +79,17 @@ int main(void) {
     unsigned long long ramp_step = r48(0x80);
     upload(2, 0);
     CHECK(r48(0x80) == ramp_step && regs[0x8B] == 2, "the ramp plays on");
-    CHECK(gen_select_shape(GEN_ARB) && r48(0x80) == dds(1024000.0) && table_port == 0, "2 points at 2.048 MS/s");
+    CHECK(gen_select_shape(GEN_ARB) && r48(0x80) == dds(1024000.0) && regs[0x84] == 0, "2 points at 2.048 MS/s");
     CHECK(gen_shape(GEN_ARB) && gen_is_on(), "output on");
     gen_output(false);
     CHECK(!gen_is_on(), "output off");
+
+    // The UART source plays at its own repeat rate; the next shape gets the user's frequency back (session 4)
+    CHECK(gen_set_freq(1000) && gen_uart("FreeHDS 4", 9600) && r48(0x80) == dds(9600.0 / 102), "UART at 9600 / 102 bits");
+    CHECK(gen_freq() == 1000, "settings keep the user's frequency, not the UART's");
+    CHECK(gen_set_freq(2000) && r48(0x80) == dds(9600.0 / 102) && gen_set_freq(1000), "SOUR:FREQ leaves the UART's rate alone");
+    CHECK(gen_select_shape(GEN_TRI) && gen_freq() == 1000 && r48(0x80) == dds(1000), "the triangle at its 1 kHz again");
+    gen_output(false);
 
     // A model without the generator (no S): the output never goes on
     memcpy(rec_image + 0x3C, "HDS242_1", 9);

@@ -40,11 +40,11 @@ static bool save_n(uint32_t n) {
 // The newest record's number, -1 if none; checks its length and filler too
 static long newest_n(void) {
     uint8_t p[SLOG_MAX], want[SLOG_MAX];
-    uint16_t ver, len;
-    if (!slog_read_newest(df_ring(), &ver, p, sizeof p, &len)) return -1;
+    uint16_t len;
+    if (!slog_read_any(df_ring(), 1, p, sizeof p, &len)) return -1;
     uint32_t n = p[0] | p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
     mkpay(want, pay_len(n), n);
-    CHECK(ver == 1 && len == pay_len(n) && memcmp(p, want, len) == 0);
+    CHECK(len == pay_len(n) && memcmp(p, want, len) == 0);
     return (long)n;
 }
 
@@ -122,13 +122,14 @@ static void wrap(void) {
 // Records of the lengths builds have written (48, 112, 120, 128) and shorter or odd ones read back whole
 static void lengths(void) {
     fresh_chip();
-    unsigned lens[] = {48, 112, 120, 128, 1, 3, 4, 5, 47, 127, 12, 120};
+    unsigned lens[] = {48, 112, 120, 128, 1, 3, 4, 5, 47, 127, 12, 120, 144, 256, 257, 511, SLOG_MAX - 1, SLOG_MAX};
     for (unsigned i = 0; i < sizeof lens / sizeof lens[0]; i++) {
         uint8_t p[SLOG_MAX], q[SLOG_MAX];
         for (unsigned k = 0; k < lens[i]; k++) p[k] = (uint8_t)(i * 29U + k);
         CHECK(slog_write(df_ring(), 1, p, (uint16_t)lens[i]));
         uint16_t ver, len;
-        CHECK(slog_read_newest(df_ring(), &ver, q, sizeof q, &len) && len == lens[i] && memcmp(p, q, len) == 0);
+        uint32_t crc;
+        CHECK(slog_newest_sum(df_ring(), &ver, &len, &crc) && ver == 1 && len == lens[i] && crc == crc32(0, p, len));
         CHECK(slog_newest_len(df_ring(), 1) == lens[i]);
         CHECK(slog_read(df_ring(), 1, q, (uint16_t)lens[i]) && memcmp(p, q, lens[i]) == 0);
         uint16_t got = 0;

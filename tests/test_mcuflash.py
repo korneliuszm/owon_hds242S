@@ -1,14 +1,20 @@
 """Offline tests: mcuflash's check of what write-app may flash, on synthetic images in FreeHDS's layout V3
 (stage 0 with its version tag, the main image, loader slots A and B with headers, commit record), the refusal of the
-first layout's images, and write-stage0's page check and script order. Nothing touches a probe."""
+first layout's images, and write-stage0's page check, slot check and script order. Nothing touches a probe."""
+import argparse
+import contextlib
+import io
+import random
 import re
 import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 import unittest
 import zlib
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools" / "re"))
 import mcuflash as M  # noqa: E402
@@ -149,7 +155,8 @@ class Model(unittest.TestCase):
         for m in self.YES + self.NO:
             rec = " ".join(f"{b:#x}" for b in m.encode("latin-1").ljust(20, b"\0"))
             tcl = (f"proc read_memory {{a w n}} {{ return {{{rec}}} }}\nproc echo {{s}} {{ puts $s }}\n"
-                   "proc resume {} { puts RESUMED }\n" + M.CHECK_MODEL + "puts GOES-ON\n")
+                   "proc halt {} {}\n"
+                   "proc reading {b} { if {[catch {uplevel #0 $b} e]} { puts RESUMED; error $e } }\n" + M.CHECK_MODEL + "puts GOES-ON\n")
             p = subprocess.run(["tclsh"], input=f"if {{[catch {{{tcl}}} e]}} {{ puts $e }}\n", capture_output=True, text=True,
                                timeout=20, errors="replace")
             self.assertEqual("GOES-ON" in p.stdout, m in self.YES, (m, p.stdout, p.stderr))
@@ -187,9 +194,98 @@ class WriteStage0(unittest.TestCase):
         self.assertIn(f"page_erase {M.STAGE0_BASE:#x}", script)
         self.assertNotIn("flash write_bank", script)  # no ascending bulk write: the stack word must come last
         self.assertLess(script.index("hold_power\nreset halt"), script.index(f"page_erase {M.STAGE0_BASE:#x}"))
+        # the slots are judged first, with the core halted and nothing else touched yet
+        order = [script.index(x) for x in ("reading {\nhalt\nset a [slot_fault", "\nhold_power\nreset halt", "\nfmc_unlock\n")]
+        self.assertEqual(order, sorted(order))
         # the stack word is the last write, its high half the very last
         self.assertEqual(writes[-1], (M.STAGE0_BASE + 2, 0x2000))
         self.assertEqual(writes[-2], (M.STAGE0_BASE, 0xFFF0))
+
+    def test_a_later_stage0_needs_its_own_tool(self):
+        with tempfile.NamedTemporaryFile() as f, contextlib.redirect_stdout(io.StringIO()) as said, \
+                mock.patch.object(M, "openocd", side_effect=AssertionError("a session was opened")):
+            f.write(stage0_page(1200, M.STAGE0_VERSION + 1))
+            f.flush()
+            self.assertEqual(M.write_stage0(argparse.Namespace(image=f.name, interface="x", speed=500)), 2)
+        self.assertIn("later layout", said.getvalue())
+
+
+@unittest.skipUnless(shutil.which("tclsh"), "no tclsh")
+class SlotFault(unittest.TestCase):
+    """The slot check of write-stage0's session, run on simulated flash, against _slot_ok (slots.c's rules)."""
+
+    def judge(self, pairs: list[tuple[bytes, bytes]]) -> list[tuple[str, str]]:
+        """slot_fault of slots A and B in each simulated flash."""
+        with tempfile.TemporaryDirectory() as d:
+            tcl = "proc feed {} {}\n" + M.SLOT_PROCS + f"""proc read_memory {{a w n}} {{
+  global mem
+  binary scan [string range $mem [expr {{$a - {M.SLOT_A_BASE}}}] [expr {{$a - {M.SLOT_A_BASE} + 4 * $n - 1}}]] iu$n v
+  return $v
+}}
+"""
+            for i, (a, b) in enumerate(pairs):
+                (Path(d) / f"{i}").write_bytes(a + b)
+                tcl += (f"set f [open {{{d}/{i}}} rb]; set mem [read $f]; close $f\n"
+                        f"puts \"[slot_fault {M.SLOT_A_BASE:#x}]|[slot_fault {M.SLOT_B_BASE:#x}]\"\n")
+            p = subprocess.run(["tclsh"], input=tcl, capture_output=True, text=True, timeout=60)
+        self.assertEqual((p.returncode, p.stderr), (0, ""))
+        return [tuple(line.split("|")) for line in p.stdout.splitlines()]
+
+    @staticmethod
+    def header(s: bytearray, **over):
+        """S's header with fields changed and the check word made right again."""
+        f = dict(zip(("magic", "version", "length", "crc"), struct.unpack_from("<4I", s, M.SLOT_HEADER_OFF))) | over
+        struct.pack_into("<5I", s, M.SLOT_HEADER_OFF, *f.values(), ~(f["magic"] ^ f["version"] ^ f["length"] ^ f["crc"]) & 0xFFFFFFFF)
+
+    def test_named_faults(self):
+        good = slot(loader(0))
+        blank = b"\xff" * M.SLOT_SIZE
+
+        def changed(**over):
+            s = bytearray(good)
+            self.header(s, **over)
+            return bytes(s)
+
+        def poked(off, v):  # an image word changed, the header's CRC with it
+            img = bytearray(loader(0))
+            struct.pack_into("<I", img, off, v)
+            return slot(bytes(img))
+        flipped, check, body = bytearray(good), bytearray(good), bytearray(good)
+        flipped[M.SLOT_HEADER_OFF] ^= 1
+        check[M.SLOT_HEADER_OFF + 16] ^= 1
+        body[2999] ^= 0x80  # the image's last byte
+        cases = [(good, ""), (slot(loader(0, 27, 3001), 27), ""), (slot(loader(0, 1, M.SLOT_IMAGE_MAX), 1), ""),
+                 (blank, "no slot header"), (bytes(flipped), "no slot header"), (bytes(check), "damaged header"),
+                 (changed(version=0), "bad version or length"), (changed(length=0x107), "bad version or length"),
+                 (changed(length=M.SLOT_IMAGE_MAX + 1), "bad version or length"),
+                 (slot(loader(1)), "vectors not for this slot"),  # slot B's image, or one linked for another layout
+                 (slot(loader(0, bases=(M.V1_SLOT_A_BASE, 0))), "vectors not for this slot"),
+                 (poked(0, 0x20010000), "vectors not for this slot"), (poked(0, 0x2000FFEC), "vectors not for this slot"),
+                 (poked(4, M.SLOT_A_BASE + 0x40), "vectors not for this slot"),  # not Thumb
+                 (poked(M.LOADER_TAG_OFF, 0), "no matching loader tag"), (changed(version=5), "no matching loader tag"),
+                 (bytes(body), "damaged image"), (changed(length=2999), "damaged image")]
+        for (img, want), (got, b) in zip(cases, self.judge([(img, blank) for img, _ in cases]), strict=True):
+            self.assertEqual((got, b), (want, "no slot header"))
+            self.assertEqual(M._slot_ok(img, M.SLOT_A_BASE) is not None, want == "", want)
+
+    def test_agrees_with_slot_ok(self):
+        rnd = random.Random(20261221)
+        pairs = []
+        for _ in range(60):
+            pair = []
+            for i in (0, 1):
+                v = rnd.randrange(1, 40)
+                s = bytearray(slot(loader(i, v, rnd.randrange(M.LOADER_TAG_OFF + 8, 4000)), v))
+                for _ in range(rnd.randrange(3)):  # bits flipped anywhere that counts, or in the unused rest
+                    o = rnd.choice((rnd.randrange(8), rnd.randrange(0x100, 0x108), rnd.randrange(5000), M.SLOT_HEADER_OFF + rnd.randrange(24)))
+                    s[o] ^= 1 << rnd.randrange(8)
+                if rnd.random() < 0.3:
+                    self.header(s, magic=M.SLOT_MAGIC)
+                pair.append(bytes(s))
+            pairs.append(tuple(pair))
+        want = [(M._slot_ok(a, M.SLOT_A_BASE) is not None, M._slot_ok(b, M.SLOT_B_BASE) is not None) for a, b in pairs]
+        self.assertEqual([(a == "", b == "") for a, b in self.judge(pairs)], want)
+        self.assertTrue({(True, True), (True, False), (False, True), (False, False)} <= set(want))  # the cases mean something
 
 
 if __name__ == "__main__":

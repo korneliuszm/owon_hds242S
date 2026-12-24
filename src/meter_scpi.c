@@ -48,7 +48,17 @@ static int select_func(enum meter_func f) {
 
 static int s_conf(const scpi_req_t *req) {
     if (req->params[0]) return SCPI_ERR_PARAM_NOT_ALLOWED;
-    return select_func(conf[(intptr_t)req->ctx].f);
+    int e = select_func(conf[(intptr_t)req->ctx].f);
+    if (!e) meter_ui_set_loop(false);  // CONF:MCUR:DC from the loop: mA DC's own view
+    return e;
+}
+
+// CONF:LOOP (OpenOSC b8a6df53): the 4-20 mA loop, a view of mA DC; as CONF:MCUR, an explicit request for current
+static int s_conf_loop(const scpi_req_t *req) {
+    if (req->params[0]) return SCPI_ERR_PARAM_NOT_ALLOWED;
+    int e = select_func(METER_DCMA);
+    if (!e) meter_ui_set_loop(true);
+    return e;
 }
 
 // OpenOSC's function index (SYST:DMM:RES? field 1, zoyi_gui's DMM page): its dmm::Function order
@@ -58,6 +68,7 @@ static int func_code(enum meter_func f) {
         [METER_DCA] = 6, [METER_ACA] = 7, [METER_DCMV] = 8, [METER_ACMV] = 9, [METER_DCMA] = 10, [METER_ACMA] = 11,
         [METER_FREQ] = 1,
     };
+    if (f == METER_DCMA && meter_ui_loop()) return 14;  // OpenOSC's code for the loop
     return f < METER_FUNC_COUNT ? code[f] : 13;
 }
 
@@ -65,9 +76,9 @@ static int func_code(enum meter_func f) {
 static int q_func(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
     static const char *const names[] = {"VOLT", "VOLT AC", "RES", "CONT", "DIOD", "CAP", "CURR", "CURR AC",
-                                        "VOLT", "VOLT AC", "CURR", "CURR AC"};
+                                        "VOLT", "VOLT AC", "CURR", "CURR AC", "", "", "LOOP"};
     int c = func_code(meter_target());
-    if (c > 11) return nan_reply(out, ERR_NO_DATA);
+    if (c == 12 || c == 13) return nan_reply(out, ERR_NO_DATA);
     scpi_out_str(out, "\"");
     scpi_out_str(out, names[c]);
     scpi_out_str(out, "\"");
@@ -100,6 +111,9 @@ static enum meter_func range_table(enum meter_func t) {
 }
 
 #define has_ranges meterfmt_has_ranges
+
+// mV, mA and A have one range each, as functions of their own (RANG in mV still counts in the volts table)
+static bool one_range(enum meter_func f) { return f == METER_DCMV || f == METER_ACMV || meterfmt_is_current(f); }
 
 static int s_auto(const scpi_req_t *req) {
     bool on = true;
@@ -135,6 +149,7 @@ static int s_rang(const scpi_req_t *req) {
 
 static unsigned range_index(const struct meter_reading *r) {  // 1-based, 0 when not known
     enum meter_func f = r->d.func;
+    if (one_range(f)) return 1;  // whatever the frame's number: U15 sends 1 in A
     if (f >= METER_FUNC_COUNT || !meterfmt_range_label(range_table(f), r->d.range)) return 0;
     return r->d.range + 1U;
 }
@@ -161,12 +176,14 @@ static double full_scale(const char *label) {
     return v;
 }
 
-// SYST:DMM:RANG:LIST? -> <count>,<full scale 1>,... of the present function's ranges, SI
+// SYST:DMM:RANG:LIST? -> <count>,<full scale 1>,... of the present function's ranges, SI. As OpenOSC's, mV, mA and A list
+// their own only: its panel knows mV from V and mA from A by it, as FUNC? names both alike
 static int q_rang_list(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
     enum meter_func t = meter_target(), tab = range_table(t);
     unsigned n = 0;
-    while (has_ranges(t) && n < 8U && meterfmt_range_label(tab, (uint8_t)n)) n++;
+    if (one_range(t)) tab = t, n = 1;
+    else while (has_ranges(t) && n < 8U && meterfmt_range_label(tab, (uint8_t)n)) n++;
     scpi_out_int(out, (long)n);
     for (unsigned i = 0; i < n; i++) {
         scpi_out_str(out, ",");
@@ -384,10 +401,12 @@ static int q_meter_flag(const scpi_req_t *req, scpi_out_t *out) {
 
 #define CONF(i) {conf[i].pattern, s_conf, NULL, (void *)(i)}
 
-static const scpi_cmd_t cmds[] = {
+// Registered as they are and as DMM:<command> (OpenOSC's prefix, which its panel sends): one table, so both forms
+// take one path and one set of refusals
+static const scpi_cmd_t profile[] = {
     CONF(0), CONF(1), CONF(2), CONF(3), CONF(4), CONF(5), CONF(6), CONF(7), CONF(8), CONF(9), CONF(10), CONF(11),
+    {"CONFigure:LOOP", s_conf_loop, NULL, NULL},
     {"FUNCtion", NULL, q_func, NULL},
-    {"FUNC2", s_func2, q_func2, NULL},
     {"AUTO", s_auto, q_auto, NULL},  // registered before the scope's AUToscale: AUTO is a prefix of its long form
     {"RANGe", s_rang, q_rang, NULL},
     {"RATE", s_rate, NULL, (void *)"F"},
@@ -396,6 +415,12 @@ static const scpi_cmd_t cmds[] = {
     {"FETCh", NULL, q_meas, NULL},
     {"MEAS2", NULL, q_meas2, NULL},
     {"READ", NULL, q_read, NULL},
+};
+
+static const scpi_cmd_t cmds[] = {
+    // Not as DMM:FUNC2: the panel sends DMM:FUNC2 FREQ unasked at every config read, for OpenOSC's frequency beside the
+    // volts; ours replaces them, so AC volts would leave the screen
+    {"FUNC2", s_func2, q_func2, NULL},
     {":SYSTem:DMM:RESult", NULL, q_result, NULL},
     {":SYSTem:DMM:RANGe:LIST", NULL, q_rang_list, NULL},
     {":SYSTem:DMM:PACKet", NULL, q_packet, NULL},
@@ -409,4 +434,8 @@ static const scpi_cmd_t cmds[] = {
     {":SYSTem:DMM:DEBug", s_meter_flag, q_meter_flag, (void *)1},
 };
 
-void meter_scpi_register(void) { SCPI_REGISTER(cmds); }
+void meter_scpi_register(void) {
+    SCPI_REGISTER(profile);
+    scpi_register_prefixed("DMM:", profile, sizeof profile / sizeof profile[0]);
+    SCPI_REGISTER(cmds);
+}

@@ -50,7 +50,7 @@ static void fresh(void) {
     idle();
 }
 
-static struct ref_info info(uint8_t ch, uint8_t range) { return (struct ref_info){0, ch, range, 1, 13, -50, 7}; }
+static struct ref_info info(uint8_t ch, uint8_t range) { return (struct ref_info){0, ch, range, 1, 13, -50, 7, 0, 0}; }
 
 // Reference N holds the points of SEED and INFO's fields
 static bool holds(unsigned n, unsigned seed, uint8_t ch, uint8_t range) {
@@ -93,6 +93,15 @@ static void basics(void) {
     CHECK(save(1, 5, 2, 9) == REF_OK && holds(1, 5, 2, 9));
     struct ref_info a, b;
     CHECK(refs_info(1, &b) && refs_info(0, &a) && b.seq > a.seq);
+    // The fine timebase and V/div it was taken at, over a reboot
+    idle();
+    make(6);
+    a = info(1, 8), a.tb_fine = 0x8D5B, a.v_fine = 0x7E5;
+    CHECK(refs_save(2, &a, pts) == REF_OK);
+    boot();
+    CHECK(refs_info(2, &b) && b.tb_fine == 0x8D5B && b.v_fine == 0x7E5 && b.range == 8);
+    idle();
+    CHECK(save(2, 2, 2, 3) == REF_OK && refs_info(2, &b) && b.tb_fine == 0 && b.v_fine == 0 && refs_info(0, &a));
     // clear: an empty one at once, a full one through its spare, and it stays cleared after a reboot
     idle();
     CHECK(refs_clear(3) == REF_OK && refs_clear(1) == REF_OK && !refs_valid(1) && !refs_read(1, 0, got, 1));

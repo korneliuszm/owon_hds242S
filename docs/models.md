@@ -1,21 +1,39 @@
 # The HDS200 family: which models FreeHDS can run on
 
 What Owon's firmware packages, their emulation and the EEVblog HDS200 thread say about the HDS25's sister models
-(2026-12-12). **Nothing here has been tried on a scope other than the owner's HDS25S.** The packages (V1.4.1 to V8.8.2)
+(2026-12-12). **FreeHDS runs on the owner's HDS25S and, since 2026-12-19, on an HDS242S;** nothing here has been tried on another model. The packages (V1.4.1 to V8.8.2)
 are in `out/firmware/upp/` on the Mac they were fetched on; Owon code and bitstreams stay out of git.
 
 ## Summary
 
-| | HDS25, 242, 252, 272 (with or without S) | 100 MHz, early (`HDS2102x_1`) | 100 MHz (`HDS2102x_LS`) | 200 MHz (`HDS2202x_LS`) |
+The HDS252 (50 MHz) is known only from Owon's firmware, which has limits for a "52" model; it isn't sold (owner,
+2026-12-21), so the docs leave it out while `src/model.c` still knows the string.
+
+| | HDS25, 242, 272 (with or without S) | 100 MHz, early (`HDS2102x_1`) | 100 MHz (`HDS2102x_LS`) | 200 MHz (`HDS2202x_LS`) |
 |---|---|---|---|---|
 | ADC | MXT2088 | HMCAD1511 | LS08D1500 | LS08D1500, clocked by an IDT 8V97051 (OpenHDS) |
 | Top rate, one channel | 250 MS/s | 500 MS/s | 500 MS/s | 1 GS/s |
 | ADC and clock setup at boot (`FE`/`FF` writes) | none | 34 | 44 | 44 |
 | FPGA | EG4X20, the same image on all with V8 firmware | same chip ID, another image | same chip ID, another image | same chip ID (OpenHDS), not seen by us |
-| FreeHDS | HDS25S; the others prepared, untested | no | no | no |
+| FreeHDS | HDS25S, HDS242S; the others prepared, untested | no | no | no |
 
 The S is the generator. Every package carries the same FPGA IDCODE (`00014C35`), so the chip type is one; the images are
 not interchangeable, as the pins may be wired differently.
+
+## The 1 MB boards
+
+Owon sells a newer board under the same names, and FreeHDS can't run on it (from [OpenHDS](https://github.com/FromAtotheZ/OpenHDS),
+2026-12-21, whose author read one owner's flash backup; none seen by us):
+
+- Known with it: an HDS242S whose About page says V11.0.0, and the HDS320S on V6.1.0. Known with 512 KB: V2.5.1, V4.7.1 and V8.8.2. The
+  version alone doesn't tell: the HDS242's V6.1.0 is for the 512 KB board, and OpenHDS's notes differ on the HDS272S with V7.
+- The MCU has 1 MB of flash and 96 KB of RAM. Owon's app starts at `0x0800D000`, not `0x0800C800`, and the settings and the calibration are at
+  `0x080FC000` and `0x080FD000`, not `0x0807D000`. So FreeHDS's stage 0 would land in the bootloader's room, and no record would be found.
+- **The model string is the same**, `HDS242S_1`, so it can't tell them apart: the flash size (`0x1FFFF7E0`) and the device ID do. Both SWD
+  installers refuse any MCU but device ID `0x414` with 512 KB before anything is halted or written: the browser flasher (`identify`) and every session of
+  the command-line tools but `resume`'s (`swd_guard.tcl` `right_chip`), `restore-app`, the SPI flashes and the backup included, which would have
+  read half of such an MCU.
+- Its FPGA image and the wiring behind it are unknown: a port would start with a unit and its backup.
 
 ## Why the 242/272 should work
 
@@ -38,21 +56,39 @@ owner measured a rise time of 5 ns or less (70 MHz). The parts are under the shi
 
 `src/model.c` reads the model string; a string it doesn't know leaves everything as on the HDS25S.
 
-- `*IDN?` and `INFO.TXT` name the model (`FreeHDS,HDS272S,...`). The loader and the USB product string still say HDS25S,
-  and `SYST:CAP?` keeps `MODEL=HDS25S`: there it names the panel's board profile. The panel fork takes
+- `*IDN?` and `INFO.TXT` name the model (`FreeHDS,HDS272S,...`). The loader's `*IDN?` still says HDS25S (the USB
+  product string is `FreeHDS` on every model since 0.21.1), and `SYST:CAP?` keeps `MODEL=HDS25S`: there it names the panel's board profile. The panel fork takes
   any `FreeHDS,...` as an HDS25S board; on a model without the S its Generator view stays, and turning the output on fails.
 - Without the S the generator's output never goes on: no Generator row in Settings, Mode held says "No generator",
   `OUTP ON` and `SOUR:UART` are -241, and Self calibration's image step, which needs the generator, is refused.
 - The data flash may be GigaDevice (`C84017`) or Macronix (`C22017`, the ID stock's driver names). Command `35h` goes to
   GigaDevice only: it is another command on other makers' chips.
-- Both SWD installers refuse a unit whose record names another board (`MODEL_RE`), before anything is written.
+- Both SWD installers refuse a unit whose record names another board (`MODEL_RE`), and one with another MCU ([above](#the-1-mb-boards)), before
+  anything is written.
 
-## To check on the first 242/272
+## Checked on the HDS242S, and still open
 
-1. Back up the flash first (`docs/install-recovery.md`), and note the record's model and version strings.
-2. `:DEBug:DFLASH?`: the chip's ID and `state=ready`. `region not ours` means stock's files reach into our region.
-   That the clusters above `0x100000` are free is known from the owner's HDS25S only: on another unit look in stock's FAT
-   (the dump) for user files there before the first log.
+Installed by probe on 2026-12-19: board type known, calibration record accepted, panel type 0, data flash `C84017`, ready
+([gateware-bench.md](gateware-bench.md#log), where its bench sessions are). Stock's FPGA image is the HDS25S's file. It has no
+BLE bridge.
+
+Open on it:
+
+- V/div and offset against a known voltage: a battery measured on the meter, then probed on each channel at several V/div, in
+  both relay ranges (200 mV and 500 mV/div) and positions.
+- The bandwidth limit on each channel with a 25 MHz sine and a 10X probe (about 5 dB down); bit 1 for CH2 is still assumed.
+  70 MHz can't be measured with the generator.
+- Stock in the emulator with this unit's record, its FPGA writes against ours (`scope_boot_check.py` on its dump): expected
+  to differ in `2E` (bandwidth limit) and the 20 MHz sine only.
+- USB updates without a bridge: the loaders leave PA10 floating (the main image pulls it up), so watch one for stalls.
+
+On the next model (272, or one without the S), first:
+
+0. The version on its About page: V11 is a [1 MB board](#the-1-mb-boards), stop there. The tools check the MCU themselves.
+1. Back up everything (`tools/re/backup.py`, or the browser flasher's **Back up**, [web-flasher.md](web-flasher.md)), and note the record's model and version strings. V1.7 lacks 13 of the
+   FPGA's registers: stop there.
+2. `:DEBug:DFLASH?`: the chip's ID and `state=ready`. `region not ours` means stock's files reach into our region: look in stock's FAT
+   (the dump) for user files above `0x100000` before the first log (`0x200000` up). Storing an FPGA image looks by itself and refuses.
    For a Macronix chip, compare the timings and commands in its datasheet first.
 3. The boot log: the panel type (record +0x7C, +0x7D), and whether the calibration record passed. A part that fails takes
    the values of the owner's HDS25S, which would be wrong on another unit.

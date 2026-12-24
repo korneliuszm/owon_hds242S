@@ -16,11 +16,23 @@ struct timebase_acq {
     double rate_msps;                              // 125 x mul / div, as cal_tdelay() takes it
 };
 
-const char *timebase_name(unsigned i);  // stock's names: "5.0ns", "20us", "1.0ms", "10s"; "?" out of range
+// A timebase t is an index of the list, or (our gateware only) a fine one: TIMEBASE_FINE | e << 10 | m, m 100-999,
+// m x 10^e / 100 whole ns per division, 5 ns to 10 s, made only by timebase_of_ns, so a value has one t
+#define TIMEBASE_FINE 0x8000U
+#define TIMEBASE_NS_MIN 5U
+#define TIMEBASE_NS_MAX 10000000000ULL
+bool timebase_valid(unsigned t);
+bool timebase_is_fine(unsigned t);
+unsigned timebase_of_ns(uint64_t ns);         // to 3 significant digits and whole ns, within the limits; a list step's index
+unsigned timebase_nearest(unsigned t);        // the list's index nearest by ratio
+unsigned timebase_fine_step(unsigned t, bool up);  // the next on the 1.0, 1.1 ... 9.9 grid, within the limits
+
+const char *timebase_name(unsigned i);  // stock's names: "5.0ns", "20us", "1.0ms", "10s", fine "3.47us"; "?" invalid
 uint64_t timebase_ns(unsigned i);       // per division
 double timebase_seconds(unsigned i);
 bool timebase_fast(unsigned i);      // 2 us/div and faster: 250 MS/s with one channel on
 bool timebase_roll(unsigned i);      // 100 ms/div and slower
+bool timebase_forced_roll(unsigned i);  // Timebase > Mode Roll rolls it: TIMEBASE_ROLL_FORCE_FIRST's and slower
 double timebase_rate(unsigned i, bool one_channel);  // nominal Sa/s, as stock shows it (50 at 10 s)
 void timebase_acq(unsigned i, bool one_channel, struct timebase_acq *a);
 // The same with roll decided by the caller (the scope's Timebase > Mode); roll forced on is tested from 20 ms/div

@@ -8,7 +8,7 @@
 
 #include "widgets.h"
 
-enum { UI_GEN_SINE, UI_GEN_SQUARE, UI_GEN_RAMP, UI_GEN_PULSE, UI_GEN_ARB, UI_GEN_SHAPES };  // gen.h's enum gen_shape
+enum { UI_GEN_SINE, UI_GEN_SQUARE, UI_GEN_RAMP, UI_GEN_PULSE, UI_GEN_TRI, UI_GEN_ARB, UI_GEN_SHAPES };  // gen.h's enum gen_shape
 enum { UI_GEN_ROW_SHAPE, UI_GEN_ROW_FREQ, UI_GEN_ROW_AMP, UI_GEN_ROW_OFFSET, UI_GEN_ROW_DUTY, UI_GEN_ROW_SYM,
        UI_GEN_ROW_OUTPUT, UI_GEN_ROW_LOAD, UI_GEN_ROW_WAVE, UI_GEN_ROW_RATE };
 #define UI_GEN_ROWS_MAX 7
@@ -30,6 +30,7 @@ typedef struct {
     uint32_t rate;          // their samples a second; freq_hz is then what the table repeats at
     uint32_t codes_rev;     // moves with every table loaded, so the view's hash sees a new one
     bool levels_fixed;      // amplitude and offset can't change (fallback calibration)
+    uint16_t lent_mv;       // Gen Out plays the trigger's pulse, 0 V to this; 0: the generator
     bool load50;            // the figures are at a 50 ohm load (else High-Z)
     uint8_t sel;            // selected row, an index into ui_gen_rows()
     bool editing;

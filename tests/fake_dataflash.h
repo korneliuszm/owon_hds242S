@@ -36,7 +36,7 @@ static struct {
     long corrupt_prog;            // the Nth program (1-based) gets one bit flipped after it: a chip that lies; 0 none
     // what happened
     unsigned long steps, progs, erases;
-    unsigned violations, feeds, polls, stray, low_touched, shot_touched, ref_touched, mlog_touched, wave_touched, dlog_touched;
+    unsigned violations, feeds, polls, stray, low_touched, shot_touched, ref_touched, mlog_touched, wave_touched, dlog_touched, gw_touched;
     unsigned erase_count[FD_SIZE / DF_SECTOR];  // finished erases per sector
     bool cmd_seen[256];
     // the command in progress
@@ -66,6 +66,7 @@ static inline void fd_mark(uint32_t a) {
     if (a >= DF_DLOG_BASE && a < DF_DLOG_END) fd.dlog_touched++;
     else if (a >= DF_MLOG_BASE && a < DF_MLOG_END) fd.mlog_touched++;
     else if (a >= DF_WAVE_BASE && a < DF_WAVE_END) fd.wave_touched++;
+    else if (a >= DF_GW_BASE && a < DF_GW_END) fd.gw_touched++;
     else if (a < DF_RAW_BASE) fd.low_touched++;
     else if (a >= DF_SHOT_BASE && a < DF_SHOT_END) fd.shot_touched++;
     else if (a >= DF_REF_BASE && a < DF_REF_END) fd.ref_touched++;
@@ -100,6 +101,48 @@ static inline void fd_reset(void) {
     fd.prog_us = 700;
     fd.erase_us = 45000;
     fd.budget = -1;
+}
+
+// A FAT volume as stock's, made here: partition at 0x3F000 to the chip's end, two FATs, 512 root entries and two clusters
+// in use. BPS 4096 and SPC 1: stock's own, FAT12 of 1985 sectors. The FAT's type follows from the cluster count
+static struct { uint32_t fat, data, cluster, n; bool fat16; } fd_vol;
+static inline void fd_poke_n(uint32_t a, uint32_t v, int n) {
+    for (int i = 0; i < n; i++) fd_poke(a + (uint32_t)i, (uint8_t)(v >> (8 * i)));
+}
+static inline void fd_fat_set(uint32_t c, uint32_t v) {
+    uint32_t a = fd_vol.fat + (fd_vol.fat16 ? 2U * c : c + c / 2U), old = fd_mem[a] | (uint32_t)fd_mem[a + 1U] << 8;
+    fd_poke_n(a, fd_vol.fat16 ? v & 0xFFFFU : c & 1U ? (old & 0xFU) | v << 4 : (old & 0xF000U) | (v & 0xFFFU), 2);
+}
+static inline uint32_t fd_cluster_at(uint32_t addr) { return 2U + (addr - fd_vol.data) / fd_vol.cluster; }
+static inline void fd_stock_volume(uint32_t bps, uint32_t spc) {
+    const uint32_t base = 0x3F000U;
+    uint32_t total = (FD_SIZE - base) / bps, root = (512U * 32U + bps - 1U) / bps, fat_len = 1U;
+    for (;; fat_len++) {  // until the FAT holds its clusters
+        fd_vol.n = (total - 1U - 2U * fat_len - root) / spc;
+        fd_vol.fat16 = fd_vol.n >= 4085U;
+        if ((fd_vol.n + 2U) * (fd_vol.fat16 ? 4U : 3U) <= fat_len * bps * 2U) break;
+    }
+    fd_vol.fat = base + bps;
+    fd_vol.data = base + (1U + 2U * fat_len + root) * bps;
+    fd_vol.cluster = spc * bps;
+    for (uint32_t i = 0; i < DF_SECTOR; i++) fd_poke(i, 0), fd_poke(base + i, 0);
+    for (uint32_t i = base + bps; i < fd_vol.data; i++) fd_poke(i, 0);
+    fd_poke_n(446U + 4U, 1, 1);
+    fd_poke_n(446U + 8U, base / DF_SECTOR, 4);
+    fd_poke_n(510U, 0xAA55U, 2);
+    fd_poke_n(base + 11U, bps, 2);
+    fd_poke_n(base + 13U, spc, 1);
+    fd_poke_n(base + 14U, 1, 2);
+    fd_poke_n(base + 16U, 2, 1);
+    fd_poke_n(base + 17U, 512, 2);
+    fd_poke_n(base + 19U, total, 2);
+    fd_poke_n(base + 22U, fat_len, 2);
+    fd_poke_n(base + 54U, 0x544146U, 3);  // "FAT"
+    fd_poke_n(base + 510U, 0xAA55U, 2);
+    fd_fat_set(0, 0xFFF8U);
+    fd_fat_set(1, 0xFFFFU);
+    fd_fat_set(2, 0xFFFFU);  // SYSTEM
+    fd_fat_set(3, 0xFFFFU);  // its file
 }
 
 // Power returns: the memory stays, everything volatile is forgotten
@@ -261,11 +304,12 @@ static inline bool fd_only_known_commands(void) {
 
 // Nothing outside the superblock, the ring, the test sector, the screenshot slots and the references was written, stock's
 // volume included
-static inline bool fd_clean_any(void) { return fd.violations == 0 && fd.stray == 0 && fd.low_touched == 0 && fd_only_known_commands(); }
-static inline bool fd_clean_shots(void) { return fd_clean_any() && fd.ref_touched == 0 && fd.mlog_touched == 0 && fd.wave_touched == 0 && fd.dlog_touched == 0; }  // the screenshots' own test
-static inline bool fd_clean_refs(void) { return fd_clean_any() && fd.shot_touched == 0 && fd.mlog_touched == 0 && fd.wave_touched == 0 && fd.dlog_touched == 0; }  // the references' own test
-static inline bool fd_clean_mlog(void) { return fd_clean_any() && fd.shot_touched == 0 && fd.ref_touched == 0 && fd.wave_touched == 0 && fd.dlog_touched == 0; }  // the meter log's own test
-static inline bool fd_clean_waves(void) { return fd_clean_any() && fd.shot_touched == 0 && fd.ref_touched == 0 && fd.mlog_touched == 0 && fd.dlog_touched == 0; }  // the waveform records' own test
-static inline bool fd_clean(void) { return fd_clean_any() && fd.shot_touched == 0 && fd.ref_touched == 0 && fd.mlog_touched == 0 && fd.wave_touched == 0 && fd.dlog_touched == 0; }  // every other test
+static inline bool fd_clean_gw(void) { return fd.violations == 0 && fd.stray == 0 && fd.low_touched == 0 && fd_only_known_commands(); }  // the FPGA image's own test
+static inline bool fd_clean_any(void) { return fd.gw_touched == 0 && fd.violations == 0 && fd.stray == 0 && fd.low_touched == 0 && fd_only_known_commands(); }
+static inline bool fd_clean_shots(void) { return fd_clean_any() && fd.dlog_touched == 0 && fd.ref_touched == 0 && fd.mlog_touched == 0 && fd.wave_touched == 0; }  // the screenshots' own test
+static inline bool fd_clean_refs(void) { return fd_clean_any() && fd.dlog_touched == 0 && fd.shot_touched == 0 && fd.mlog_touched == 0 && fd.wave_touched == 0; }  // the references' own test
+static inline bool fd_clean_mlog(void) { return fd_clean_any() && fd.dlog_touched == 0 && fd.shot_touched == 0 && fd.ref_touched == 0 && fd.wave_touched == 0; }  // the meter log's own test
+static inline bool fd_clean_waves(void) { return fd_clean_any() && fd.dlog_touched == 0 && fd.shot_touched == 0 && fd.ref_touched == 0 && fd.mlog_touched == 0; }  // the waveform records' own test
+static inline bool fd_clean(void) { return fd_clean_any() && fd.dlog_touched == 0 && fd.shot_touched == 0 && fd.ref_touched == 0 && fd.mlog_touched == 0 && fd.wave_touched == 0; }  // every other test
 
 #endif

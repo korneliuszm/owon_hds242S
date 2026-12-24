@@ -11,6 +11,7 @@
 #include <stdint.h>
 
 #define REPLYWAIT_MS 10000U       // awake this long at most after the last query line or reply line
+#define REPLYWAIT_ALL_MS 20000U   // and after the oldest owed line, once replies come: room for two slow ones in turn
 #define REPLYWAIT_LINE_MAX 256U   // the scope's SCPI_LINE_MAX: a longer line is dropped whole, unanswered
 
 // The host's line being read (the host task's alone)
@@ -26,6 +27,8 @@ struct replywait_line {
 struct replywait {
   uint32_t pending;   // query lines sent whose reply line has not come
   uint32_t since_ms;  // the last query line out or reply line in
+  uint32_t owed_ms;   // when pending last left 0: the oldest one's age, as a reply doesn't say which line it answers
+  bool heard;         // since_ms is a reply line's
   uint32_t expired;   // waits that ran out with replies owed
 };
 
@@ -67,24 +70,28 @@ static inline unsigned replywait_scan(struct replywait_line *l, const uint8_t *p
   return lines;
 }
 
-// Ms the bridge should still stay awake for the replies owed; 0 when none (a wait that ran out is given up)
+// Ms the bridge should still stay awake for the replies owed; 0 when none (a wait that ran out is given up). A line never
+// answered leaves one owed behind every later reply, so after a reply the oldest one's age counts too
 static inline uint32_t replywait_left(struct replywait *w, uint32_t now_ms) {
   if (!w->pending) return 0;
-  uint32_t gone = now_ms - w->since_ms;
-  if (gone >= REPLYWAIT_MS) {
+  uint32_t gone = now_ms - w->since_ms, age = now_ms - w->owed_ms;
+  if (gone >= REPLYWAIT_MS || (w->heard && age >= REPLYWAIT_ALL_MS)) {
     w->pending = 0;
     w->expired++;
     return 0;
   }
-  return REPLYWAIT_MS - gone;
+  uint32_t left = REPLYWAIT_MS - gone;
+  return w->heard && REPLYWAIT_ALL_MS - age < left ? REPLYWAIT_ALL_MS - age : left;
 }
 
 // LINES query lines went to the scope
 static inline void replywait_sent(struct replywait *w, unsigned lines, uint32_t now_ms) {
   if (!lines) return;
   replywait_left(w, now_ms);  // an old wait that ran out is not carried on
+  if (!w->pending) w->owed_ms = now_ms;
   w->pending += lines;
   w->since_ms = now_ms;
+  w->heard = false;
 }
 
 // LINES reply lines came back (each '\n' the scope sent toward the host)
@@ -93,6 +100,7 @@ static inline void replywait_replied(struct replywait *w, unsigned lines, uint32
   replywait_left(w, now_ms);
   w->pending = lines < w->pending ? w->pending - lines : 0;
   w->since_ms = now_ms;
+  w->heard = true;
 }
 
 #endif

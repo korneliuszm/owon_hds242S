@@ -38,8 +38,7 @@ int i2c_decode(const struct dig *sda, const struct dig *scl, struct dec_result *
         uint8_t flags = (uint8_t)(d ? 0 : DEC_F_ACK);  // ninth clock
         if (started) flags |= DEC_F_START;
         if (first) flags |= (uint8_t)(DEC_F_ADDR | (v & 1U ? DEC_F_READ : 0));
-        dec_push(r, byte_start, i, (uint8_t)v, flags);
-        if (r->n && !r->overflow) open = r->n - 1;
+        if (dec_push(r, byte_start, i, (uint8_t)v, flags)) open = r->n - 1;
         started = first = false;
         nbits = 0;
         v = 0;

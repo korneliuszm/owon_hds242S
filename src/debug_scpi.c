@@ -10,13 +10,16 @@
 #include "dflash_etest.h"
 #include "fault.h"
 #include "fpga.h"
+#include "fpga_bench_scpi.h"
 #include "gen.h"
+#include "hot.h"
 #include "ilv.h"
 #include "keyev.h"
 #include "log.h"
 #include "meterfmt.h"
 #include "modes.h"
 #include "scope.h"
+#include "scope_hw.h"
 #include "scpi.h"
 #include "scrpng.h"
 #include "settings.h"
@@ -34,7 +37,7 @@ static size_t status_len;
 static volatile uint32_t *inject;
 
 // Decimal or 0x hex, whole token
-static bool parse_u32(const char *tok, uint32_t *v) {
+SLOW static bool parse_u32(const char *tok, uint32_t *v) {
     unsigned base = 10;
     if (tok[0] == '0' && (tok[1] == 'x' || tok[1] == 'X')) {
         base = 16;
@@ -58,7 +61,7 @@ static bool parse_u32(const char *tok, uint32_t *v) {
 // (default 100, 30-10000) through the real key path, so holds (1 s) and auto-repeat (arrows, 0.4 s) can be tested.
 // The value is main.c's inject word: key in the low byte, ms above it (0 = default), as the SWD write to it.
 
-static int s_key(const scpi_req_t *req) {
+SLOW static int s_key(const scpi_req_t *req) {
     char tok[12];
     const char *p = req->params;
     uint32_t k, ms = 0;
@@ -76,7 +79,7 @@ static int s_key(const scpi_req_t *req) {
 
 // --- :DEBug:STATus?: main.c's status block as an IEEE block (tools/host/oscm.py decodes it) ---
 
-static int q_status(const scpi_req_t *req, scpi_out_t *out) {
+SLOW static int q_status(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
     char head[8];
     size_t n = 0, len = status_len;
@@ -92,7 +95,7 @@ static int q_status(const scpi_req_t *req, scpi_out_t *out) {
 
 // --- :DEBug:LOG?: the log lines waiting, then "LOG END <bytes> <dropped lines>" as over the UART ---------------
 
-static int q_log(const scpi_req_t *req, scpi_out_t *out) {
+SLOW static int q_log(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
     char *b = (char *)deep_buffer();
     uint32_t lost;
@@ -205,6 +208,13 @@ _Static_assert(SCRBMP_BYTES >= 10000U && SCRBMP_BYTES < 100000U, "the block's le
 // the screenshot's read-back (A0-A5); the backlight (AD) only up to stock's 1000.
 
 static bool write_allowed(uint32_t reg, uint32_t v) {
+    // Ours (gateware-registers.md): reload, the lock, our reset, the ADC clock and phase, the generator's 0 V code, the
+    // front end's lines, the panel's reset. The ADC phase, edges and positions only through :DEBug:ADC (fpga_bench.c), which gives them back
+    if (scope_hw == &scope_hw_fh && ((reg >= 0x0BU && reg <= 0x0EU) || reg == 0x50U || reg == 0x53U || reg == 0x57U ||
+                                     (reg >= 0x60U && reg <= 0x63U) || reg == 0xF8U)) return false;
+#if BENCH_E6
+    if (reg == 0xB8U) return v <= 1U;  // bench build only: E6 alone, for gateware-bench.md's E6 test
+#endif
     switch (reg) {
         case 0x2A: case 0x7F: case 0xAE: case 0xAA: case 0x90: case 0xB8: case 0xFC: return false;
 #ifdef BOARD_HDS242S_V12
@@ -215,7 +225,7 @@ static bool write_allowed(uint32_t reg, uint32_t v) {
     }
 }
 
-static int s_fpga(const scpi_req_t *req) {
+SLOW static int s_fpga(const scpi_req_t *req) {
     const char *p = req->params;
     char tok[16];
     uint32_t reg, v;
@@ -227,7 +237,7 @@ static int s_fpga(const scpi_req_t *req) {
     return SCPI_OK;
 }
 
-static int q_fpga(const scpi_req_t *req, scpi_out_t *out) {
+SLOW static int q_fpga(const scpi_req_t *req, scpi_out_t *out) {
     uint32_t reg;
     if (!parse_u32(req->params, &reg)) return SCPI_ERR_MISSING_PARAM;
     if (reg > 0xFFU) return SCPI_ERR_ILLEGAL_VALUE;
@@ -235,9 +245,9 @@ static int q_fpga(const scpi_req_t *req, scpi_out_t *out) {
     return SCPI_OK;
 }
 
-// The screen's window into the record as scope.c sets it (1C-26 are write-only): start,shift,step,columns,len,roll,
-// then the capture's pre, post, fine delay 24 and the trigger's record sample in tenths
-static int q_window(const scpi_req_t *req, scpi_out_t *out) {
+// The screen's window into the record as the scope backend gives it (stock's 1C-26 are write-only): start,shift,
+// step,columns,len,roll, then the capture's pre, post, fine delay 24 and the trigger's record sample in tenths
+SLOW static int q_window(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
     struct scope_window w;
     scope_window(&w);
@@ -252,7 +262,7 @@ static int q_window(const scpi_req_t *req, scpi_out_t *out) {
 
 // The sine past the generator's 10 MHz limit, for finding where the DDS and the scope's input stop following it:
 // not in the menus, not saved, gone at power-up; any normal frequency or shape change ends it
-static int s_gen_freq(const scpi_req_t *req) {
+SLOW static int s_gen_freq(const scpi_req_t *req) {
     double hz;
     if (!scpi_param_number(req->params, &hz, NULL)) return SCPI_ERR_DATA_TYPE;
     log_printf("debug: generator sine %lu Hz", (unsigned long)hz);
@@ -273,7 +283,7 @@ static int ilv_set(const struct ilv_cal *c) {
     return scope_set_ilv(c) ? SCPI_OK : SCPI_ERR_ILLEGAL_VALUE;
 }
 
-static int s_ilv(const scpi_req_t *req) {
+SLOW static int s_ilv(const scpi_req_t *req) {
     const char *p = req->params;
     char tok[16];
     long v[3];
@@ -289,7 +299,7 @@ static int s_ilv(const scpi_req_t *req) {
     return ilv_set(&c);
 }
 
-static int q_ilv(const scpi_req_t *req, scpi_out_t *out) {
+SLOW static int q_ilv(const scpi_req_t *req, scpi_out_t *out) {
     long r;
     if (!scpi_param_long(req->params, &r)) return SCPI_ERR_MISSING_PARAM;
     if (r < 0 || r >= ILV_RANGES) return SCPI_ERR_ILLEGAL_VALUE;
@@ -300,7 +310,7 @@ static int q_ilv(const scpi_req_t *req, scpi_out_t *out) {
     return SCPI_OK;
 }
 
-static int s_ilv_d0(const scpi_req_t *req) {
+SLOW static int s_ilv_d0(const scpi_req_t *req) {
     long d;
     if (!scpi_param_long(req->params, &d)) return SCPI_ERR_MISSING_PARAM;
     if (d < -127 || d > 127) return SCPI_ERR_ILLEGAL_VALUE;
@@ -347,13 +357,28 @@ static int q_etest(const scpi_req_t *req, scpi_out_t *out) {
 }
 
 // :DEBug:PC3?: PC3's average, "<counts>,<mV>" (mV on a 3.3 V VDDA): a board temperature, raw (battery.h)
-static int q_pc3(const scpi_req_t *req, scpi_out_t *out) {
+SLOW static int q_pc3(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
     int c = battery_pc3_raw();
     if (c < 0) return SCPI_ERR_EXEC;
     scpi_out_int(out, c);
     scpi_out_str(out, ",");
     scpi_out_int(out, (c * 3300 + 2047) / 4095);
+    return SCPI_OK;
+}
+
+// :DEBug:TEMPerature?: the MCU's own sensor, "<degC>,<counts>" (battery.h: typical constants, so only differences count)
+SLOW static int q_temp(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    uint32_t sum = battery_mcu_sum();
+    if (!sum) return SCPI_ERR_EXEC;
+    int t = battery_mcu_tenths(sum), a = t < 0 ? -t : t;
+    if (t < 0) scpi_out_str(out, "-");
+    scpi_out_int(out, a / 10);
+    scpi_out_str(out, ".");
+    scpi_out_int(out, a % 10);
+    scpi_out_str(out, ",");
+    scpi_out_int(out, (long)((sum + BATTERY_AVG_N / 2) / BATTERY_AVG_N));
     return SCPI_OK;
 }
 
@@ -373,6 +398,7 @@ static const scpi_cmd_t cmds[] = {
     {":DISPlay:DATA", NULL, q_screen, NULL},
     {":DEBug:DFLASH:ETEST", s_etest, q_etest, NULL},
     {":DEBug:DFLASH", NULL, q_dflash, NULL},
+    FPGA_BENCH_SCPI_CMDS,
     {":DEBug:FPGA", s_fpga, q_fpga, NULL},
     {":DEBug:WINDow", NULL, q_window, NULL},
     {":DEBug:GEN:FREQuency", s_gen_freq, q_gen_freq, NULL},
@@ -380,6 +406,7 @@ static const scpi_cmd_t cmds[] = {
     {":DEBug:ILV:CLEar", s_ilv_clear, NULL, NULL},
     {":DEBug:ILV", s_ilv, q_ilv, NULL},
     {":DEBug:PC3", NULL, q_pc3, NULL},
+    {":DEBug:TEMPerature", NULL, q_temp, NULL},
 };
 
 void debug_scpi_register(const volatile void *status, size_t len, volatile uint32_t *inject_key) {

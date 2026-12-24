@@ -1,14 +1,15 @@
 name: Flasher on GitHub Pages
 
-# The browser flasher (flasher/, docs/web-flasher.md) as a project page. Runs only once the repository is public:
-# it is private for now, and a skipped build skips the deploy.
+# The browser flasher (flasher/, docs/web-flasher.md) as a project page, with the latest release's files beside it
+# (release/: app.bin, install.bin, the FPGA image if any, release.json with their sizes and SHA-256). Runs only
+# while the repository is public: a skipped build skips the deploy.
 on:
   push:
     branches: [main]
     paths:
       - 'flasher/**'
       - '.github/workflows/flasher-pages.yml'
-  workflow_dispatch:
+  workflow_dispatch: # after a release: `gh workflow run flasher-pages.yml --ref main` (docs/releasing.md); only main may deploy
 
 permissions:
   contents: read
@@ -38,6 +39,16 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm run check
       - run: npm run build -- --base "/${{ github.event.repository.name }}/"
+      # Same origin as the page: no CORS. Tried only by hand (2026-12-21), not in CI. A release with no FPGA image is
+      # fine: gh skips a pattern that matches nothing
+      - name: The latest release's files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir dist/release \
+            --pattern app.bin --pattern install.bin --pattern 'freehds-fpga-*.fpga'
+          npm run release:files -- dist/release "$tag"
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:

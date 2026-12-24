@@ -35,12 +35,17 @@ static void panel_init(void) {
                    CAL_REC[0x7D]);
         return;
     }
+    uint8_t port = FPGA_PANEL;
+#ifdef BOARD_HDS242S_V12
+    // Our gateware (ID registers "FH", "DS") drives the panel's setup port at the V8 boards' index, not at V12's 0xFD
+    if (fpga_read(0x00) == 0x4648U && fpga_read(0x04) == 0x4453U) port = 0xFC;
+#endif
     for (unsigned i = 0; i < sizeof panel_setup / sizeof panel_setup[0]; i++) {
         uint8_t reg = panel_setup[i][0], value = panel_setup[i][1];
         if (type == 1 && reg >= 0x11 && reg <= 0x16) {
             value = reg == 0x11 ? 0x60 : reg == 0x15 ? 0x20 : reg == 0x16 ? 0x30 : value;
         }
-        fpga_write(FPGA_PANEL, (uint16_t)(reg << 8 | value));
+        fpga_write(port, (uint16_t)(reg << 8 | value));
         for (uint32_t t0 = board_millis(); board_millis() - t0 <= 5U;) {  // stock waits 5 ms after each
             board_watchdog_feed();
         }

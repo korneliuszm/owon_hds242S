@@ -183,13 +183,13 @@ static void shared(void) {
         unsigned t = 5000 + i * 100 + (i >= 8 ? 5100 : 0);
         buf[i] = (struct dec_item){t, t + 99, raw[i], 0};
     }
-    struct dec_result r = {buf, 17, 17, false};
+    struct dec_result r = {.item = buf, .cap = 17, .n = 17};
     modbus_frames_meta(&r, 20000, 10, &c.fmt, 9600, 1, extra);
     CHECK(r.n == 15 && !extra[6] && !extra[14]);
     // Test the side channel independently of DLOG's legacy parity/CRC combination.
     struct dec_item raw_crc[] = {
         {1000, 1099, 1, 0}, {1100, 1199, 3, 0}, {1400, 1499, 0, DEC_F_PARITY}, {1500, 1599, 0, 0}};
-    struct dec_result check = {raw_crc, 4, 4, false};
+    struct dec_result check = {.item = raw_crc, .cap = 4, .n = 4};
     uint8_t meta[4] = {0};
     modbus_frames_meta(&check, 2200, 10, &c.fmt, 9600, 1, meta);
     CHECK(check.n == 3 && meta[2] == (MB_CRC_PARITY | MB_CRC_GAP));

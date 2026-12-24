@@ -19,7 +19,6 @@ void au_poll(uint32_t now);
 bool au_active(void);
 unsigned au_source(void);
 void decode_apply_uart(unsigned ch, const struct au_match *m);
-int8_t *au_second_record(void);
 int au_scpi_set(const scpi_req_t *req);
 int au_scpi_query(const scpi_req_t *req, scpi_out_t *out);
 #endif

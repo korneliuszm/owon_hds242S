@@ -3,19 +3,20 @@
    the per-unit pages from OWON_PAGES_BASE are never ours. Preprocessed with layout.h. */
 #include "layout.h"
 /* Cold code (rare or on user action: self calibration, loader updater, thermocouples, meter, generator, menu and power
-   SCPI, Auto Setup, settings; single SLOW functions) comes after every constant, the least rare first, and may run past the fast flash. Code on a data path stays hot:
-   the data flash's reads (dataflash, spi_hw), the logs (mlog, waves: polled every pass, read by the USB drive), CSV text. */
+   SCPI, Auto Setup, settings, the generator and the meter but for what docs/development.md keeps fast; single SLOW functions) comes after every constant, the least rare first, and may run past the fast flash. Code on a data path stays hot:
+   the data flash's reads (dataflash, spi_hw), the pin mapping (pinmap, gateware: its codes have a time limit), the logs (mlog, waves: polled every pass, read by the USB drive), CSV text. */
 #define OBJ(f) */f.c.obj
 #define OBJ_TEXT(f) */f.c.obj(.text*)
-#ifdef BOARD_HDS242S_V12
-/* Infrequent controls and diagnostic screens. The capture callback and frame analysis stay hot. */
-#define V12_COLD(X) X(mbdiag_view) X(mbdiag_scpi) X(debug_scpi) X(shots_scpi) X(sysmenu) X(gen_ui) X(scope_keys)
-#else
-#define V12_COLD(X)
-#endif
-#define COLD_FILES(X) X(settings) X(settings_record) X(settings_log) X(dataflash_policy) X(dflash_report) X(dflash_etest) \
-  X(settings_level) X(autoset) X(meter_scpi) X(tcmeter) X(tc) X(selfcal_scpi) X(selfcal_hw) X(selfcal) X(loader_mgr) X(loader_update) \
-  X(refs) X(refs_app) X(clock_scpi) X(genwave) X(gen_scpi) X(power_scpi) X(menu_scpi) X(selfcal_ui) X(usb_info) X(autouart) X(autouart_app) X(autouart_screen) X(table) V12_COLD(X)
+/* Infrequent controls, menus, diagnostic screens and our extra tools (FFT, decode log, Modbus statistics), past
+   the fast flash since the gateware support took it: the capture path, decoders and command tables stay hot. */
+#define FORK_COLD(X) X(mbdiag_view) X(mbdiag_scpi) X(debug_scpi) X(shots_scpi) X(sysmenu) X(scope_keys) \
+  X(menu_scope) X(menu) X(shots) X(msc) X(mbdiag) X(dlog) X(dlog_app) X(fft_app)
+#define COLD_FILES(X) X(trigout) X(sertrig) X(settings) X(settings_record) X(settings_log) X(dataflash_policy) X(dflash_report) X(dflash_etest) \
+  X(settings_level) X(autoset) X(meter_scpi) X(meterloop) X(meterclamp) X(meteralarm) X(tcmeter) X(tc) X(selfcal_scpi) X(selfcal_hw) X(selfcal) X(loader_mgr) X(loader_update) \
+  X(refs) X(refs_app) X(clock_scpi) X(genwave) X(gen_scpi) X(power_scpi) X(menu_scpi) X(selfcal_ui) X(usb_info) \
+  X(gateware_scpi) X(gwinstall) X(gwstore) X(stockfat) X(gwauto) X(gateware_ui) X(fpgaflash) X(spi1_hw) \
+  X(gen) X(gen_ui) X(meter_ui) X(meter_screen) X(meterfmt) \
+  X(autouart) X(autouart_app) X(autouart_screen) X(table) FORK_COLD(X)
 /* Constants the hot code reads per frame, poll or sample: the UI files' own, the fonts, and the timebase, V/div,
    calibration, CRC, decoder, trim and meter tables (string literals are merged across files: every constant is fast) */
 #define UI_FILES(X) X(widgets) X(scope_screen) X(meter_screen) X(gen_screen) X(menu) X(scope_ui) X(meter_ui) X(gen_ui) \
@@ -26,12 +27,8 @@
   */cal.c.obj(.rodata.bands*) */crc32.c.obj(.rodata.nibble*) */uart.c.obj(.rodata.std*) */ilv.c.obj(.rodata.zero*) \
   */meter.c.obj(.rodata.patterns*)
 
-/* Files whose constants also go past the fast flash: the V12's diagnostic pages, painted only while one is open */
-#ifdef BOARD_HDS242S_V12
-#define SLOW_RODATA */mbdiag_view.c.obj
-#else
-#define SLOW_RODATA
-#endif
+/* Files whose constants also go past the fast flash: diagnostic pages and menu tables, read only while one is open */
+#define SLOW_RODATA */mbdiag_view.c.obj */menu_scope.c.obj
 
 MEMORY
 {
@@ -57,7 +54,7 @@ SECTIONS
     HOT_RODATA
     . = ALIGN(4);
     _hot_end = .;
-    *(EXCLUDE_FILE(*/loader_blobs.c.obj SLOW_RODATA) .rodata*)
+    *(EXCLUDE_FILE(*/loader_blobs.c.obj */sinc.c.obj SLOW_RODATA) .rodata*)  /* sinc: a 1 KB table, rarely read */
     . = ALIGN(4);
     _fast_end = .;  /* past here cold code, the loader copy and .data's initial values */
     COLD_FILES(OBJ_TEXT)
@@ -81,7 +78,8 @@ SECTIONS
   _image_end = LOADADDR(.data) + SIZEOF(.data);
   /* Hot code and every constant in fast flash; cold code and the loader copy (read only to rewrite a slot) may run past */
   ASSERT(_fast_end <= FLASH_ZERO_WAIT_END, "hot code and constants no longer fit the zero-wait flash: make a file cold (COLD_FILES)")
-  /* Worst-case stack 2016 B (autoset's measure logging, tools/stack_depth.py, 2026-12-10) and 384 B of nested IRQs */
+  /* Worst-case stack 2636 B (Span Record: deep_measure to topbase, 512 B of it wav_acc's histogram; tools/stack_depth.py,
+     2026-12-20) and 272 B of USB interrupt, 376 B if every IRQ nests */
   _min_stack = 0x1000;
   ASSERT(_edata + _min_stack <= _estack, "static RAM has grown into the 4 KB stack reservation")
 }

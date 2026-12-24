@@ -12,6 +12,7 @@
 #include "log.h"
 #include "logs_app.h"
 #include "meter.h"
+#include "meter_ui.h"
 #include "mlog.h"
 #include "res.h"
 #include "scope.h"
@@ -34,10 +35,17 @@ static bool sc_running, shot_busy, shot_ok = true, buf_free = true;
 static uint32_t sc_stops = 1, shot_seq = 7;
 
 int8_t *deep_buffer(void) { return record; }
-int deep_read(int ch, int8_t *dst, unsigned n) {
+// A record of 32768 values, 6500 of them taken every 5th from 100 on (deepread.c's choice: test_scope_hw)
+static struct deep_cut taken;
+void deep_cut_shown(struct deep_cut *c, unsigned n) {
+    CHECK(n == DEEP_LEN);
+    *c = (struct deep_cut){.first = 100, .stride = 5, .n = 6500};
+}
+int deep_read_cut(int ch, int8_t *dst, const struct deep_cut *c) {
     reads++;
-    for (unsigned i = 0; i < n; i++) dst[i] = (int8_t)(i * (unsigned)ch);
-    return (int)n;
+    taken = *c;
+    for (unsigned i = 0; i < c->n; i++) dst[i] = (int8_t)(i * (unsigned)ch);
+    return (int)c->n;
 }
 void log_printf(const char *fmt, ...) { (void)fmt; }
 bool res_wave_may_read(void) { return buf_free; }
@@ -49,15 +57,16 @@ void scope_info(struct scope_info *s) {
 void scope_window(struct scope_window *w) {
     memset(w, 0, sizeof *w);
     w->rate_hz = 1e6;
-    w->len = 8000;
-    w->trig = 4000;
+    w->len = 32768;
+    w->trig = 16384;
 }
 void scope_channel(int ch, struct scope_channel *c) {
     memset(c, 0, sizeof *c);
     c->on = true;
     c->rec_range = 5;
     c->probe = 1;
-    c->pos = (int16_t)(ch * 10);
+    c->rec_pos = (int16_t)(ch * 10);  // moved since on the screen
+    c->pos = 0;
 }
 uint32_t scope_range_mv(int r) { return (uint32_t)r * 100U; }
 bool shots_busy(void) { return shot_busy; }
@@ -66,10 +75,14 @@ void shots_request_id(uint32_t *seq, uint32_t *ms) {
     *ms = 1000U + shot_seq;
 }
 bool shots_has(uint32_t seq) { return shot_ok && seq == shot_seq; }
+static bool clamp_ac;
+static int32_t clamp;  // meter_ui.c's clamp on the volts, 0 none
+int32_t meter_ui_clamp_in(enum meter_func f) { return f == METER_DCV ? clamp : 0; }
 bool meter_latest(struct meter_reading *r) {
     memset(r, 0, sizeof *r);
     r->d.func = METER_DCV;
     r->d.value = 1.5;
+    r->d.ac = clamp_ac;
     return true;
 }
 enum meter_link meter_link(void) { return METER_LINK_OK; }
@@ -118,6 +131,10 @@ int main(void) {
     buf_free = true;
     run(2000, true, false);
     CHECK(reads == 2 && !waves_busy() && stored());
+    struct wave_meta m;  // the file's time axis is of the values kept
+    unsigned slot;
+    CHECK(taken.stride == 5 && waves_find(shot_seq, 1000U + shot_seq, &m, &slot) && m.len == 6500);
+    CHECK(m.rate == 2e5f && m.trig == 3256.8f);
 
     // the scope screen left while the shot is stored: dropped at once, never read (the meter's trend is in the buffer)
     reads = 0;
@@ -164,6 +181,19 @@ int main(void) {
     struct mlog_view v;
     mlog_view(&v);
     CHECK(v.rows >= 2U);
+    uint32_t tenths, rows = v.rows;
+    enum meter_func f;
+    float x;
+    CHECK(mlog_row(v.session, rows - 1U, &tenths, &f, &x) && f == METER_DCV && x == 1.5f);
+    for (int ac = 0; ac < 2; ac++) {  // a clamp: amperes, 1.5 V at 100 mV/A, with codes of their own
+        clamp = 10000, clamp_ac = ac;
+        run(1100, false, true);
+        mlog_view(&v);
+        CHECK(v.rows > rows && mlog_row(v.session, v.rows - 1U, &tenths, &f, &x) && x == 15.0f);
+        CHECK((unsigned)f == (ac ? METER_LOG_CLAMP_AC : METER_LOG_CLAMP_DC));
+        rows = v.rows;
+    }
+    clamp = 0;
     pass(true, false);
     CHECK(!logs_app_meter_log());
     CHECK(fd.violations == 0);

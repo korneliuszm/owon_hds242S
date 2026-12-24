@@ -1,7 +1,9 @@
 #include "selfcal_scpi.h"
 
 #include "board.h"
+#include "ilv.h"
 #include "modes.h"
+#include "oscfmt.h"
 #include "scope.h"
 #include "scope_ui.h"
 #include "scpi.h"
@@ -48,6 +50,50 @@ static int s_abort(const scpi_req_t *req) {
 static int s_none(const scpi_req_t *req) {
     (void)req;
     return ERR_HARDWARE;
+}
+
+// A query that fails answers NAN and queues the error, as OpenOSC's error(code, true)
+static int nan_error(scpi_out_t *out, int code) {
+    scpi_out_str(out, "NAN");
+    scpi_error_push(code);
+    return SCPI_OK;
+}
+
+// SYST:CAL:ZERO? (OpenOSC 33ca6f70): the zero in force, HARD, SOFT or FACT. Ours is the position DAC's trims, a hardware
+// zero: HARD while any zero trim is in use (the unit's own tag, applied at boot), else FACT. There is no software zero, so
+// never SOFT.
+static int q_cal_zero(const scpi_req_t *req, scpi_out_t *out) {
+    if (req->params[0]) return nan_error(out, SCPI_ERR_PARAM_NOT_ALLOWED);
+    const struct ilv_cal *t = scope_ilv();
+    bool trimmed = false;
+    for (int r = 0; r < ILV_RANGES; r++) trimmed = trimmed || t->r[r].zero[0] || t->r[r].zero[1];
+    scpi_out_str(out, trimmed ? "HARD" : "FACT");
+    return SCPI_OK;
+}
+
+// SYST:CAL:GAIN? <ch>,<V/div at the input> (OpenOSC 33ca6f70): the stored gain factor and whether it is in use. We keep no
+// gain profile and never write calibration, so every range of the two channels answers OpenOSC's unmeasured, unused
+// `1.00000000,0`. The ranges are this model's (10 mV to 10 V/div, `scope_range_mv`), as `500mV` or `0.5`; another
+// channel or range is NAN and -222, a missing or extra field -109 or -108, a field that is no number -104.
+static int q_cal_gain(const scpi_req_t *req, scpi_out_t *out) {
+    unsigned fields = 1;
+    for (const char *p = req->params; *p; p++) fields += *p == ',';
+    if (fields != 2) return nan_error(out, fields < 2 ? SCPI_ERR_MISSING_PARAM : SCPI_ERR_PARAM_NOT_ALLOWED);
+    const char *p = req->params;
+    char tok[24];
+    double ch = 0, volts = 0;
+    for (int i = 0; i < 2; i++) {  // as OpenOSC: an empty field is missing, one that is no number -104
+        if (!scpi_param_next(&p, tok, sizeof tok) || !tok[0]) return nan_error(out, SCPI_ERR_MISSING_PARAM);
+        if (!(i ? oscfmt_parse(tok, "V", &volts) : scpi_param_number(tok, &ch, NULL))) return nan_error(out, SCPI_ERR_DATA_TYPE);
+    }
+    bool range = false;
+    long mv = oscfmt_round(volts * 1000.0);
+    double off = volts * 1000.0 - (double)mv;  // a whole number of mV, as OpenOSC's voltageRange
+    for (int r = 0; r < ILV_RANGES; r++) range = range || (mv > 0 && (uint32_t)mv == scope_range_mv(r));
+    range = range && off <= 1e-6 && off >= -1e-6;
+    if ((ch != 1.0 && ch != 2.0) || !range) return nan_error(out, -222);
+    scpi_out_str(out, "1.00000000,0");
+    return SCPI_OK;
 }
 
 // SYST:CAL:STAT? kind,state,result,percent,run as OpenOSC; kind IMAGE (ours) for the image step
@@ -135,10 +181,10 @@ static int q_unit(const scpi_req_t *req, scpi_out_t *out) {
 }
 
 static const scpi_cmd_t cmds[] = {
-    {":SYSTem:CALibration:ZERO", s_cal_zero, NULL, NULL},
+    {":SYSTem:CALibration:ZERO", s_cal_zero, q_cal_zero, NULL},
     {":SYSTem:CALibration:ABORt", s_abort, NULL, NULL},
     {":SYSTem:CALibration:STATe", NULL, q_cal_state, NULL},
-    {":SYSTem:CALibration:GAIN", s_none, NULL, NULL},
+    {":SYSTem:CALibration:GAIN", s_none, q_cal_gain, NULL},
     {":SYSTem:CALibration:GAIN:PROCeed", s_none, NULL, NULL},
     {":SYSTem:CALibration:GAIN:SAVE", s_none, NULL, NULL},
     {":SYSTem:CALibration:INTerleave", s_none, NULL, NULL},

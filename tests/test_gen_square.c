@@ -8,14 +8,9 @@
 
 uint8_t rec_image[0x674];  // zeroed: gen.c takes its fallback levels
 static uint16_t regs[256];
-static volatile uint16_t table_port;
 
 void fpga_write(uint8_t index, uint16_t value) { regs[index] = value; }
 uint16_t fpga_read(uint8_t index) { return regs[index]; }
-volatile uint16_t *fpga_reg(uint8_t index) {
-    (void)index;
-    return &table_port;
-}
 uint32_t board_millis(void) { return 0; }
 void board_watchdog_feed(void) {}
 void log_printf(const char *fmt, ...) { (void)fmt; }
@@ -68,6 +63,11 @@ int main(void) {
 
     CHECK(gen_load(GEN_PULSE, false) && regs[0x8B] == 3, "pulse at 100 Hz: pulse engine");
     CHECK(gen_freq_max(GEN_PULSE) == 25e6 && gen_freq_max(GEN_RAMP) == 25e6, "pulse and ramp 25 MHz");
+    // The triangle: the ramp engine, its own 50 %; the ramp keeps its symmetry
+    CHECK(gen_set_symmetry(80) && gen_load(GEN_TRI, false) && regs[0x8B] == 2, "triangle: ramp engine");
+    CHECK(gen_shape_now() == GEN_TRI && gen_symmetry() == 80 && gen_freq_max(GEN_TRI) == 25e6, "symmetry kept, 25 MHz");
+    CHECK(gen_set_symmetry(10) && gen_shape_now() == GEN_TRI, "a symmetry set meanwhile is the ramp's");
+    CHECK(gen_load(GEN_RAMP, false) && regs[0x8B] == 2 && gen_shape_now() == GEN_RAMP && gen_symmetry() == 10, "ramp again");
     CHECK(gen_load(GEN_SINE, false) && regs[0x8B] == 0, "sine: table engine");
     CHECK(gen_set_freq(1e6) && regs[0x8B] == 0, "sine frequency change leaves the engine alone");
 

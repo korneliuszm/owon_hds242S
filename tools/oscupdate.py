@@ -3,6 +3,9 @@
 
     python tools/oscupdate.py build/app.bin
     python tools/oscupdate.py --ble build/app.bin   # through the C3 bridge
+    python tools/oscupdate.py [--ble] build/app.bin fpga.bin   # both, the firmware first
+    python tools/oscupdate.py [--ble] fpga.bin      # the FPGA image alone, which the scope then installs by itself
+    python tools/oscupdate.py [--ble] --fpga-stock  # stock's FPGA image back from the scope's own copy, and it stays
     python tools/oscupdate.py --status [--ble]      # which side answers (main image or loader) and the loader's state
 
 Run with this repo's .venv (pyusb, bleak); the hds25s library is tools/host/.
@@ -12,6 +15,10 @@ page by page, checks the CRC over the flash and commits it last, then starts it.
 commit, so the loader stays in charge (LED blinking) and this can simply be run again, over either link. Holding
 F1 at power-on also keeps the scope in the loader. The first install is over SWD:
 tools/re/mcuflash.py write-app build/install.bin. BLE needs loader 0.2 or later (the first loader listens on USB only).
+
+An FPGA image (packed by tools/gateware.py pack) goes to the running main image, which keeps it in its data flash and
+installs it by itself once that is safe (docs/gateware.md "By itself"). It is sent in windows of lines as below; cut short, the
+scope holds no image and this is run again. --fpga-stock needs no screen: it is the way back if one of ours leaves it dark. Given with a firmware, both must be for the same FPGA register map, or nothing is sent.
 
 The loader says where the main image goes with :LOADer:LAYout? (layout V3: linked at 0x0800D000, up to 382 KB,
 loader V21 and later), and the image is checked against it before anything is sent. A loader of layout V2 (48 KB
@@ -29,6 +36,7 @@ its CRC-32, so a damaged, lost or repeated line is simply sent again from that c
 import argparse
 import base64
 import os
+import re
 import sys
 import time
 import zlib
@@ -66,7 +74,6 @@ BRIDGE_AWAKE_MS = 2000
 PAGE_WORST_MS = 800
 WINDOW_MAX = max(1, BRIDGE_AWAKE_MS // PAGE_WORST_MS) * FLASH_PAGE
 RUN_WAIT_S = 15.0 # after :LOADer:RUN: how long to wait for something other than the loader to answer
-PING = ":LOAD:PUT?"  # asks where the loader stands, writing any complete pages
 # After the last line of a window: the rest of its UART time (up to ~0.5 s), then one erase and program per
 # page (45 ms typ, 800 ms max each: 1.7 s for 4 KB), then the reply.
 BLE_ACK_MS = 8000
@@ -78,7 +85,7 @@ def connect(timeout_s: float = 10.0) -> hds25s.HDS25S:
     while True:
         try:
             return hds25s.HDS25S()
-        except hds25s.HDS25SError:
+        except (hds25s.HDS25SError, OSError):  # OSError: pyusb's, from a device caught leaving or just arriving
             if time.time() > end:
                 raise
             time.sleep(0.3)
@@ -109,7 +116,7 @@ def is_loader(s: hds25s.HDS25S) -> bool:
 
 def wait_running(get_idn, wait_s: float = RUN_WAIT_S, sleep=time.sleep, clock=time.monotonic) -> str:
     """The identity of what answers after :LOADer:RUN, once it is not the loader. get_idn() returns it or raises
-    HDS25SError/TimeoutError (the link is still coming back). The loader still answering at the end means RUN did not
+    HDS25SError/OSError, TimeoutError included (the link is still coming back). The loader still answering at the end means RUN did not
     start the image: exit with that, nonzero."""
     end, last = clock() + wait_s, "no answer"
     while True:
@@ -118,7 +125,7 @@ def wait_running(get_idn, wait_s: float = RUN_WAIT_S, sleep=time.sleep, clock=ti
             last = idn
             if not idn_is_loader(idn):
                 return idn
-        except (hds25s.HDS25SError, TimeoutError) as e:
+        except (hds25s.HDS25SError, OSError) as e:
             last = f"no answer ({e})"
         if clock() >= end:
             raise SystemExit(f"the image did not start after :LOADer:RUN: {last}. The loader is still in charge: "
@@ -229,6 +236,142 @@ def check_image(img: bytes, layout: Layout) -> str | None:
     return f"not a main image linked at {layout.base:#x} ({len(img)} bytes): an old build of the first layout?"
 
 
+FPGA_MAGIC, FPGA_FORMAT, FPGA_HEAD = b"OSGW", 1, 64   # src/gwstore.h: the header, then the image
+FPGA_PUT = ":SYST:GATE:STOR:PUT"
+FPGA_LINE = 160           # image bytes a line
+FPGA_INSTALL_S = 600.0    # the scope's own install of an earlier image, waited for
+FPGA_ERASE_S = 180.0      # 157 sectors, 800 ms each at worst, 45 ms typical
+
+
+def fpga_package(data: bytes) -> tuple[bytes, int, int]:
+    """(image, BUILD, VERSION) of a file made by gateware.py pack; SystemExit if it is damaged."""
+    w = [int.from_bytes(data[i:i + 4], "little") for i in range(0, FPGA_HEAD, 4)]
+    img = data[FPGA_HEAD:]
+    if len(data) <= FPGA_HEAD or w[1] != FPGA_FORMAT or w[15] != zlib.crc32(data[:60]) or \
+            w[2] != len(img) or w[3] != zlib.crc32(img):
+        raise SystemExit("a damaged FPGA image file: download or pack it again")
+    return img, w[4], w[5]
+
+
+def firmware_map(app: bytes) -> int | None:
+    """The FPGA register map a main image drives (src/gwinstall.h GWI_MAP_TEXT); None: it takes no FPGA image."""
+    m = re.search(rb"FPGA-MAP:(\d+)\0", app)
+    return int(m[1]) if m else None
+
+
+def sort_files(paths: list[Path]) -> list[Path]:
+    """The files in the order they are sent, the firmware first; SystemExit unless they belong together."""
+    if len(paths) < 2:
+        return paths
+    data = [p.read_bytes() for p in paths]
+    fpga = [d.startswith(FPGA_MAGIC) for d in data]
+    if len(paths) > 2 or sum(fpga) != 1:
+        raise SystemExit("give one firmware (app.bin), one FPGA image (fpga.bin), or one of each")
+    app, image = data[fpga.index(False)], data[fpga.index(True)]
+    drives, version = firmware_map(app), fpga_package(image)[2]
+    if drives is None:
+        raise SystemExit("this firmware takes no FPGA image: nothing sent")
+    if drives != version:
+        raise SystemExit(f"the firmware drives FPGA map {drives}, the FPGA image has map {version}: nothing sent. "
+                         "Take both from the same release")
+    return [paths[fpga.index(False)], paths[fpga.index(True)]]
+
+
+def store_fpga(s, data: bytes, window: int = WINDOW, say=print, sleep=time.sleep):
+    """Sends a packed FPGA image to the main image S is connected to."""
+    img, build, version = fpga_package(data)
+    crc = zlib.crc32(img)
+    if idn_is_loader(idn_retry(s)):
+        raise SystemExit("the loader runs: the FPGA image goes to the main image, start that first (power off and on)")
+    try:
+        held = s.query(":SYST:GATE:STOR?")
+    except hds25s.HDS25SError:
+        raise SystemExit("this firmware takes no FPGA image: update it first (app.bin)") from None
+    if held == f"{len(img)},{crc:08X},{build:08X},{version}":
+        say(f"FPGA image {build:08X} is on the scope already")
+        return
+    end = time.monotonic() + FPGA_INSTALL_S
+    while s.query(":SYST:GATE:INST?").startswith("busy"):
+        if time.monotonic() > end:
+            raise SystemExit("the scope is still installing its stored FPGA image")
+        sleep(1.0)
+    clear_errors(s)
+
+    def state() -> list[str]:
+        return s.query(":SYST:GATE:STOR:STAT?").split(",", 4)
+
+    def wait(until: str):
+        end = time.monotonic() + FPGA_ERASE_S
+        while (st := state())[0] == "busy":
+            if time.monotonic() > end:
+                raise SystemExit("the scope is still busy with its data flash")
+            sleep(0.2)
+        if st[0] != until:
+            again = "" if "stock's" in st[4] else ". Run again"  # nothing was erased: the same next time
+            raise SystemExit(f"FPGA image: {st[0]}, {st[4]}{again}")
+
+    def order(cmd: str):
+        s.write(cmd)
+        err = s.query(":SYST:ERR?")
+        if not err.startswith("0"):
+            raise SystemExit(f"the scope refused {cmd.split(' ')[0]}: {err} (an install running, or no usable data flash)")
+
+    order(f":SYST:GATE:STOR:BEG {len(img)},{crc:08X},{build:08X},{version}")
+    say("erasing")
+    wait("receiving")
+    shown = [-1]
+
+    def progress(off: int):
+        if 10 * off // len(img) > shown[0]:
+            shown[0] = 10 * off // len(img)
+            say(f"  {shown[0] * 10} %")
+
+    def ask(lines: list[str]) -> str:
+        s.burst(lines)
+        return s.reply(BLE_REPLY_MS).decode("ascii", "replace")
+
+    try:
+        send_windowed(ask, img, window, FPGA_LINE, progress, put=FPGA_PUT)
+    except RuntimeError as e:
+        raise SystemExit(f"{e}; {','.join(state())}. Run again") from None
+    order(":SYST:GATE:STOR:END")
+    wait("done")
+    say(f"FPGA image {build:08X} is on the scope, which installs it by itself within minutes and says when it is done")
+
+
+def fpga_stock(s, say=print, sleep=time.sleep):
+    """Has the main image S is connected to put stock's FPGA image back, and waits for it."""
+    if idn_is_loader(idn_retry(s)):
+        raise SystemExit("the loader runs: the main image does this, start that first (power off and on)")
+
+    def state() -> list[str]:
+        return s.query(":SYST:GATE:INST?").split(",", 3)
+
+    end = time.monotonic() + FPGA_INSTALL_S
+
+    def wait(what: str) -> list[str]:
+        while (st := state())[0] == "busy":
+            if time.monotonic() > end:
+                raise SystemExit(f"{what} still runs after {FPGA_INSTALL_S:.0f} s")
+            sleep(1.0)
+        return st
+
+    try:
+        wait("an install")
+    except hds25s.HDS25SError:
+        raise SystemExit("this firmware can't put stock's FPGA image back: update it first (app.bin)") from None
+    clear_errors(s)
+    s.write(":SYST:GATE:INST STOC")
+    err = s.query(":SYST:ERR?")
+    if not err.startswith("0"):
+        raise SystemExit(f"the scope refused: {state()[3]} ({err})")
+    say("putting stock's FPGA image back: leave the scope on")
+    st = wait("the restore")
+    if st[0] != "done" or st[1] != "stock":
+        raise SystemExit(f"stock's FPGA image is not back: {st[3]}")
+    say(f"{st[3]}. Switch the scope off and on")
+
+
 def data_line(img: bytes, off: int) -> str:
     """The acknowledged form: offset, hex bytes, CRC-32 of those bytes."""
     part = img[off:off + CHUNK]
@@ -265,33 +408,34 @@ def send_acked(ask, img: bytes, progress=None, tries: int = BLE_TRIES) -> dict:
     return stats
 
 
-def put_line(img: bytes, off: int, n: int, ack: bool) -> str:
+def put_line(img: bytes, off: int, n: int, ack: bool, put: str = ":LOAD:PUT") -> str:
     """Window form: offset, unpadded base64, CRC-32 of the bytes; PUT? (answered) or PUT (silent)."""
     part = img[off:off + n]
     b64 = base64.b64encode(part).decode().rstrip("=")
-    return f":LOAD:PUT{'?' if ack else ''} {off},{b64},{zlib.crc32(part):08X}"
+    return f"{put}{'?' if ack else ''} {off},{b64},{zlib.crc32(part):08X}"
 
 
-def window_lines(img: bytes, off: int, end: int, line_bytes: int) -> list[str]:
+def window_lines(img: bytes, off: int, end: int, line_bytes: int, put: str = ":LOAD:PUT") -> list[str]:
     """Lines for img[off:end]: silent PUT lines, then the last as PUT?."""
     starts = range(off, end, line_bytes)
-    return [put_line(img, o, min(line_bytes, end - o), o + line_bytes >= end) for o in starts]
+    return [put_line(img, o, min(line_bytes, end - o), o + line_bytes >= end, put) for o in starts]
 
 
-def send_windowed(ask, img: bytes, window: int, line_bytes: int, progress=None, tries: int = BLE_TRIES) -> dict:
+def send_windowed(ask, img: bytes, window: int, line_bytes: int, progress=None, tries: int = BLE_TRIES,
+                  put: str = ":LOAD:PUT") -> dict:
     """Sends img a window at a time. ask(lines) writes them back to back and returns the reply to the last one
-    (the loader's count), or raises TimeoutError; ask([PING]) just asks. After a timeout it asks where the loader
+    (the loader's count), or raises TimeoutError; ask([put + "?"]) just asks. After a timeout it asks where the loader
     stands, then goes on from whatever count it reports; stops after `tries` replies in a row without progress.
     A window ends on a multiple of `window`, so a resend after a lost line stays inside the same window."""
     off, stalls = 0, 0
     stats = {"lines": 0, "resent": 0, "timeouts": 0, "windows": 0}
     while off < len(img):
         end = min(len(img), (off // window + 1) * window)
-        lines = window_lines(img, off, end, line_bytes)
+        lines = window_lines(img, off, end, line_bytes, put)
         stats["lines"] += len(lines)
         stats["windows"] += 1
         reply = None
-        for attempt in (lines, [PING]):
+        for attempt in (lines, [put + "?"]):
             try:
                 reply = ask(attempt).strip()
                 break
@@ -399,6 +543,13 @@ def update_ble(img: bytes, crc: int, name: str, window: int = WINDOW, hex_mode: 
 
 def update(path: Path, ble: str | None = None, window: int = WINDOW, hex_mode: bool = False):
     img = path.read_bytes()
+    if img.startswith(FPGA_MAGIC):
+        s = hds25s.HDS25S(ble=ble, timeout_ms=BLE_REPLY_MS) if ble else connect()
+        try:  # over USB a line at a time, each answered
+            store_fpga(s, img, effective_window(window, WINDOW) if ble else FPGA_LINE)
+        finally:
+            s.close()
+        return
     crc = zlib.crc32(img)
     if ble:
         update_ble(img, crc, ble, window, hex_mode)
@@ -456,8 +607,10 @@ def status(ble: str | None = None):
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("image", nargs="?", type=Path, help="build/app.bin of FreeHDS")
+    ap.add_argument("image", nargs="*", type=Path, help="build/app.bin of FreeHDS, a packed FPGA image, or both (the "
+                    "firmware goes first)")
     ap.add_argument("--status", action="store_true")
+    ap.add_argument("--fpga-stock", action="store_true", help="put stock's FPGA image back (no file)")
     ap.add_argument("--ble", action="store_true", help="through the BLE bridge inside the scope")
     ap.add_argument("--ble-name", default=BLE_NAME, help=f"the bridge's BLE name (default {BLE_NAME})")
     ap.add_argument("--window", type=int, default=WINDOW, help=f"BLE: image bytes between acks (default {WINDOW}, "
@@ -465,10 +618,19 @@ def main() -> int:
     ap.add_argument("--hex", action="store_true", help="BLE: one hex :LOADer:DATA? line at a time (any loader)")
     args = ap.parse_args()
     ble = args.ble_name if args.ble else None
-    if args.status or not args.image:
+    if args.fpga_stock:
+        if args.image or args.status:
+            ap.error("--fpga-stock goes alone")
+        s = hds25s.HDS25S(ble=ble, timeout_ms=BLE_REPLY_MS) if ble else connect()
+        try:
+            fpga_stock(s)
+        finally:
+            s.close()
+    elif args.status or not args.image:
         status(ble)
     else:
-        update(args.image, ble, args.window, args.hex)
+        for path in sort_files(args.image):
+            update(path, ble, args.window, args.hex)
     return 0
 
 

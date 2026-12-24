@@ -6,6 +6,7 @@
 #include "scope_keys.h"
 #include "ui/menu_scope.h"
 #include "ui/widgets.h"
+#include "vdiv.h"
 
 #define MIN_PP_COUNTS 5     // less swing than this (0.2 div) is no signal: 1 V/div read 2-3 counts of noise on the scope
 #define SETTLE_MIN_MS 300U  // after a change: at least this, or the window's time twice over, at most 2.5 s
@@ -44,9 +45,13 @@ static struct {
     uint32_t round_start, ready_at, start, extra;  // extra: blocking time of this round's changes, not in `now`
     int progress;
     struct {
-        uint8_t tb, range[2];
+        uint16_t tb;
+        uint32_t uv[2];  // V/div
         enum scope_sweep sweep;
         bool running;
+        enum scope_edge edge;
+        uint8_t kind;  // enum scope_trig_kind
+        bool segs;     // off meanwhile: they wait for triggers
     } was;
 } st;
 
@@ -100,7 +105,7 @@ static void read_sig(int ch, struct sig *s) {
     s->lo = lo;
     s->pp = hi - lo;
     s->clipped = f1 || f2;
-    s->valid = m.max - m.min >= MIN_PP_COUNTS;
+    s->valid = m.swing >= MIN_PP_COUNTS;
     log_printf("auto setup: CH%d raw max %d min %d, V/div %lu mV, %s", ch, m.max, m.min, (unsigned long)m.mv,
                s->valid ? "signal" : "none");
     s->has_hz = s->valid && oscfmt_measure_value(OSCFMT_FREQ, &m, &hz, &f3);
@@ -109,11 +114,11 @@ static void read_sig(int ch, struct sig *s) {
 }
 
 // True when it moved a channel (and the timebase back) to look again
-static void range_to(int ch, int r) {  // a V/div change, counting the relay's wait
+static void vdiv_to(int ch, uint32_t uv) {  // a V/div change, counting the relay's wait
     struct scope_channel c;
     scope_channel(ch, &c);
-    if ((c.range >= 5) != (r >= 5)) st.extra += RELAY_MS;
-    scope_set_range_ch(ch, r);
+    if ((c.range >= 5) != (vdiv_range(uv) >= 5)) st.extra += RELAY_MS;
+    scope_set_vdiv_uv(ch, uv);
 }
 
 static bool search_down(uint32_t now) {
@@ -123,7 +128,7 @@ static bool search_down(uint32_t now) {
             struct scope_channel c;
             scope_channel(ch, &c);
             if (c.on && c.range > search[st.search]) {
-                range_to(ch, search[st.search]);
+                vdiv_to(ch, vdiv_step_uv(search[st.search]));
                 moved = true;
             }
         }
@@ -138,16 +143,21 @@ static bool search_down(uint32_t now) {
 }
 
 static void restore(void) {
+    if (st.was.kind != SCOPE_TK_EDGE || st.was.edge == SCOPE_EDGE_EITHER) {  // what Auto Setup replaced
+        scope_set_trig_kind((enum scope_trig_kind)st.was.kind);
+        if (st.was.edge != SCOPE_EDGE_RISE) scope_set_edge(st.was.edge);
+    }
     struct scope_info si;
     scope_info(&si);
     if (si.timebase != st.was.tb) scope_set_timebase(st.was.tb);
     for (int ch = 1; ch <= 2; ch++) {
         struct scope_channel c;
         scope_channel(ch, &c);
-        if (c.on && c.range != st.was.range[ch - 1]) scope_set_range_ch(ch, st.was.range[ch - 1]);
+        if (c.on && c.uv != st.was.uv[ch - 1]) scope_set_vdiv_uv(ch, st.was.uv[ch - 1]);
     }
+    if (st.was.segs) scope_set_segments(true);
     scope_set_sweep(st.was.sweep);
-    if (!st.was.running) scope_run(false);
+    if (!st.was.running) scope_stop_now();  // stopped (or stopping) before: at once, no fresh record awaited
 }
 
 void autoset_start(uint32_t now) {
@@ -155,14 +165,24 @@ void autoset_start(uint32_t now) {
     struct scope_trigger t;
     scope_info(&si);
     scope_trigger(&t);
+    st.was.segs = scope_segments_on();
+    scope_set_segments(false);
     st.was.tb = si.timebase;
-    st.was.running = si.running;
+    st.was.running = si.running && !si.stopping;
     st.was.sweep = t.sweep;
+    st.was.kind = (uint8_t)t.kind;
+    st.was.edge = t.edge;
     st.source = (uint8_t)t.source;
+    // As OpenOSC's auto_setup.cpp: Edge, rising for a qualified kind, kept at the end; for Either too, which would draw
+    // the signal both ways round
+    if (t.kind != SCOPE_TK_EDGE || t.edge == SCOPE_EDGE_EITHER) {
+        scope_set_trig_kind(SCOPE_TK_EDGE);
+        if (t.edge != SCOPE_EDGE_RISE) scope_set_edge(SCOPE_EDGE_RISE);
+    }
     for (int ch = 1; ch <= 2; ch++) {
         struct scope_channel c;
         scope_channel(ch, &c);
-        st.was.range[ch - 1] = c.range;
+        st.was.uv[ch - 1] = c.uv;
     }
     scope_set_sweep(SCOPE_SWEEP_AUTO);  // also runs: a Normal or Single sweep without a trigger measures nothing
     scope_set_timebase(survey[0]);
@@ -200,9 +220,10 @@ static void finish(const struct sig sg[2], int lead, char *toast, size_t n) {
     struct scope_channel c;
     scope_trigger(&tr);
     scope_set_source(lead);
-    double mid = tr.ac ? 0 : (sg[lead - 1].hi + sg[lead - 1].lo) / 2 * 1e6;
+    double mid = tr.coupling != SCOPE_TC_DC ? 0 : (sg[lead - 1].hi + sg[lead - 1].lo) / 2 * 1e6;
     scope_set_trigger_uv((int64_t)(mid < 0 ? mid - 0.5 : mid + 0.5));
-    scope_set_hoff(0);
+    scope_hoff_home();
+    if (st.was.segs) scope_set_segments(true);
     st.active = false;
     scope_channel(lead, &c);
     struct scope_info si;
@@ -215,7 +236,7 @@ static void finish(const struct sig sg[2], int lead, char *toast, size_t n) {
         ui_fmt_si_short(f + 1, sg[lead - 1].hz, "Hz");
     }
     char mid2[12];
-    cat(mid2, sizeof mid2, " ", ui_timebase_names[si.timebase], 0);
+    cat(mid2, sizeof mid2, " ", sk_timebase_name(si.timebase), 0);
     char tail[28];
     cat(tail, sizeof tail, mid2, f, 0);
     cat(toast, n, head, tail, 0);
@@ -229,16 +250,16 @@ static int step_ranges(const struct sig sg[2]) {  // returns the number of V/div
         struct scope_channel c;
         scope_channel(ch, &c);
         if (s->valid) st.seen |= (uint8_t)(1U << (ch - 1));
-        if (s->on && !s->valid && !(st.seen >> (ch - 1) & 1U) && c.range != st.was.range[ch - 1]) {
-            range_to(ch, st.was.range[ch - 1]);  // the search lowered it and found nothing here: back to what it was
+        if (s->on && !s->valid && !(st.seen >> (ch - 1) & 1U) && c.uv != st.was.uv[ch - 1]) {
+            vdiv_to(ch, st.was.uv[ch - 1]);  // the search lowered it and found nothing here: back to what it was
             changed++;
         }
         if (!s->on || !s->valid) continue;
         int want = autoset_pick_range(s->hi, s->lo, c.pos / 25.0, s->probe);
         if (s->clipped && want <= c.range) want = c.range + 1;  // the extremes are only lower bounds
         if (want > c.range && !scope_range_settable(want)) continue;
-        if (want != c.range && scope_range_settable(want)) {
-            range_to(ch, want);
+        if (scope_range_settable(want) && vdiv_step_uv((unsigned)want) != c.uv) {  // a fine V/div gives way to a step
+            vdiv_to(ch, vdiv_step_uv((unsigned)want));
             changed++;
         }
     }

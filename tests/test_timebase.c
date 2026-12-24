@@ -163,6 +163,55 @@ static void test_menu(void) {
     }
 }
 
+// Fine timebases: 3 digits and whole ns, the list's own values as their indexes, names, the grid's steps, limits
+static void test_fine(void) {
+    for (unsigned i = 0; i < TIMEBASE_COUNT; i++) {
+        CHECK(timebase_of_ns(timebase_ns(i)) == i && timebase_valid(i) && !timebase_is_fine(i), "list %u", i);
+        CHECK(timebase_nearest(i) == i, "nearest of list %u", i);
+    }
+    static const struct {
+        uint64_t in, ns;
+        const char *name;
+    } cases[] = {
+        {3470, 3470, "3.47us"},  {3474, 3470, "3.47us"}, {3475, 3480, "3.48us"}, {6, 6, "6.0ns"},
+        {55, 55, "55ns"},        {347, 347, "347ns"},    {1100000, 1100000, "1.1ms"}, {1050000, 1050000, "1.05ms"},
+        {99950, 100000, "100us"},  {9995, 10000, "10us"}, {3000000000ULL, 3000000000ULL, "3.0s"},
+        {1, 5, "5.0ns"},         {99999999999ULL, 10000000000ULL, "10s"}, {7340000000ULL, 7340000000ULL, "7.34s"},
+    };
+    for (unsigned k = 0; k < sizeof cases / sizeof cases[0]; k++) {
+        unsigned t = timebase_of_ns(cases[k].in);
+        CHECK(timebase_valid(t) && timebase_ns(t) == cases[k].ns && !strcmp(timebase_name(t), cases[k].name),
+              "%llu ns: %llu, %s", (unsigned long long)cases[k].in, (unsigned long long)timebase_ns(t), timebase_name(t));
+    }
+    CHECK(!timebase_valid(TIMEBASE_FINE | 50U) && !timebase_valid(TIMEBASE_FINE | 11U << 10 | 100U) &&
+              !timebase_valid(TIMEBASE_FINE | 200U) && timebase_ns(TIMEBASE_FINE | 50U) == 0,
+          "invalid fine ones");  // m below 100; e past 10; 2 ns below the limit
+    // Nearest by ratio: 3.47 us is 1.44 from 5 us and 1.74 from 2 us; 3.16 us (under the mean 3.162) is 2 us's
+    CHECK(timebase_nearest(timebase_of_ns(3470)) == 9 && timebase_nearest(timebase_of_ns(3160)) == 8, "nearest");
+    // The grid: 1.0, 1.1 ... 9.9 of each decade, and whole ns below 100
+    static const uint64_t up[][2] = {{3470, 3500}, {990, 1000}, {1000, 1100}, {99, 100}, {9, 10}, {5, 6},
+                                     {9900000000ULL, 10000000000ULL}, {10000000000ULL, 10000000000ULL}};
+    for (unsigned k = 0; k < sizeof up / sizeof up[0]; k++) {
+        uint64_t got = timebase_ns(timebase_fine_step(timebase_of_ns(up[k][0]), true));
+        CHECK(got == up[k][1], "up from %llu: %llu", (unsigned long long)up[k][0], (unsigned long long)got);
+    }
+    static const uint64_t down[][2] = {{3470, 3400}, {3400, 3300}, {1000, 990}, {100, 99}, {10, 9}, {6, 5}, {5, 5}};
+    for (unsigned k = 0; k < sizeof down / sizeof down[0]; k++) {
+        uint64_t got = timebase_ns(timebase_fine_step(timebase_of_ns(down[k][0]), false));
+        CHECK(got == down[k][1], "down from %llu: %llu", (unsigned long long)down[k][0], (unsigned long long)got);
+    }
+    // A fine one's window: its divider spans 16 divisions or more; rolls by time, as the list's
+    struct timebase_acq a;
+    timebase_acq(timebase_of_ns(1300000), true, &a);
+    CHECK(a.div == 325 && a.mul == 1 && !a.roll, "1.3 ms: div %u mul %u", (unsigned)a.div, a.mul);
+    timebase_acq(timebase_of_ns(3470), true, &a);
+    CHECK(a.div == 1 && a.mul == 1, "3.47 us: div %u mul %u", (unsigned)a.div, a.mul);
+    timebase_acq(timebase_of_ns(1500), true, &a);
+    CHECK(a.div == 1 && a.mul == 2, "1.5 us: 250 MS/s");
+    CHECK(timebase_roll(timebase_of_ns(110000000)) && !timebase_roll(timebase_of_ns(99000000)), "roll from 100 ms");
+    CHECK(timebase_forced_roll(timebase_of_ns(21000000)) && !timebase_forced_roll(timebase_of_ns(19000000)), "forced roll");
+}
+
 // The trigger delay cal.c computes from this unit's record for each window equals stock's (needs the dump)
 static void test_tdelay(const char *path) {
     static uint8_t rec[CAL_REC_LEN];
@@ -261,6 +310,7 @@ int main(int argc, char **argv) {
     test_two_channels();
     test_rate_strings();
     test_menu();
+    test_fine();
     const char *path = argc > 1 ? argv[1] : FLASH_DUMP;
     test_tdelay(path);
     static uint8_t rec[CAL_REC_LEN];

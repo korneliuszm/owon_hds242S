@@ -13,7 +13,11 @@ enum page { HOME, DEVICE, TIMING, MAP, REG, ERRORS, FRAMES, EVENT, OPTIONS, CONF
 static enum page page, parent, history;
 static unsigned row, selected, reg_index, option;
 static bool frozen;
-static struct mb_event detail, snapshot[MB_ERRORS];
+static struct mb_event detail;
+#if defined(__arm__) && defined(BOARD_HDS242S_V12)
+__attribute__((section(".mbdiag")))  // the chip's upper 32 KB, not cleared at start: only the first `saved` are read
+#endif
+static struct mb_event snapshot[MB_ERRORS];
 static unsigned saved;
 bool mb_visible;
 

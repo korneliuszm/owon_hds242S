@@ -44,6 +44,7 @@ struct selfcal_ops {
     bool (*set_trims)(void *ctx, const struct ilv_cal *t);  // live at once
     float (*dac_per_count)(void *ctx, int ch, int r);
     bool (*gen_amp)(void *ctx, int mv);  // the sine's amplitude (Vpp; the image step sets High-Z), output on
+    uint32_t (*settle)(void *ctx, uint32_t ms);  // MS, or longer where a record begun after a change takes longer
 };
 
 // One range's outcome; the trims themselves are in the settings (ilv.h)

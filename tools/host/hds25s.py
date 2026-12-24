@@ -1,8 +1,10 @@
-"""Owon HDS25S over USB (raw bulk SCPI, no USBTMC) or the internal BLE bridge. Commands: docs/scpi.md."""
+"""Owon's HDS25, HDS242 and HDS272 over USB (raw bulk SCPI, no USBTMC) or the internal BLE bridge. Commands: docs/scpi.md."""
 from __future__ import annotations
 
+import contextlib
 import datetime
 import fcntl
+import math
 import os
 import pathlib
 import re
@@ -12,6 +14,11 @@ import numpy as np
 import usb.backend.libusb1
 import usb.core
 import usb.util
+
+if __package__:
+    from .memdepth import depth_back
+else:
+    from memdepth import depth_back
 
 VID, PID = 0x5345, 0x1234  # stock firmware
 # FreeHDS: main image and loaders on a pid.codes test ID, shared with other devices, so the product string must match
@@ -24,7 +31,7 @@ LIBUSB = ["/opt/homebrew/lib/libusb-1.0.dylib", "/usr/local/lib/libusb-1.0.dylib
 DIVS_H = 12          # horizontal divisions on screen
 COUNTS_PER_DIV = 25  # vertical: int8 sample counts per division
 SI = {"n": 1e-9, "u": 1e-6, "µ": 1e-6, "m": 1e-3, "": 1.0, "k": 1e3, "K": 1e3, "M": 1e6, "G": 1e9}
-AWG_MODES = ["SIN", "SQU", "RAMP", "PULS"]  # SOURce:FUNCtion words (OpenOSC's, PULSe ours)
+AWG_MODES = ["SIN", "SQU", "RAMP", "PULS", "TRI"]  # SOURce:FUNCtion words (OpenOSC's, PULSe ours)
 # FUNC? replies -> our short names; and the CONF command for each
 DMM_NAMES = {"VOLT": "DCV", "VOLT AC": "ACV", "CURR": "DCA", "CURR AC": "ACA", "RES": "RES", "CONT": "CONT",
              "DIOD": "DIOD", "CAP": "CAP"}
@@ -33,6 +40,11 @@ DMM_CONF = {"DCV": "CONF:VOLT:DC", "ACV": "CONF:VOLT:AC", "DCMV": "CONF:MVOL:DC"
             "RES": "CONF:RES", "CONT": "CONF:CONT", "DIOD": "CONF:DIOD", "CAP": "CONF:CAP",
             "FREQ": "CONF:VOLT:AC"}
 DMM_UNITS = {"DCV": "V", "ACV": "V", "DCA": "A", "ACA": "A", "RES": "Ω", "CAP": "F"}
+
+
+# kept(): what decides another setting's unit or limit goes back first. Volts are at the probe tip, the generator's
+# largest Vpp hangs on its load, an offset and the trigger level on the V/div; TRIG:SWE SING ends the run
+GIVE_BACK = {"PROB": 0, "LOAD": 0, "SCAL": 1, "FUNC": 1, "SOUR": 1, "SLOP": 3, "MDEP": 3, "LEV": 3, "SWE": 4, "OUTP": 5}
 
 
 LOCK_PATH = pathlib.Path.home() / ".cache" / "hds25s.lock"
@@ -61,7 +73,7 @@ def _lock():
         f.seek(0)
         who = f.read().strip() or "unknown"
         f.close()
-        raise BusyError(f"HDS25S in use by another process ({who})") from None
+        raise BusyError(f"the scope is in use by another process ({who})") from None
     f.truncate(0)
     f.write(f"pid {os.getpid()}")
     f.flush()
@@ -74,6 +86,14 @@ def parse_si(text: str) -> float:
     if not m:
         raise ValueError(f"can't parse {text!r}")
     return float(m.group(1)) * SI[m.group(2)]
+
+
+def _same(a: str, b: str) -> bool:
+    """Two replies for the same setting: the same text, or numbers within 1 %."""
+    try:
+        return a == b or math.isclose(float(a), float(b), rel_tol=0.01, abs_tol=1e-12)
+    except ValueError:
+        return False
 
 
 def _range_label(full: float, unit: str) -> str:
@@ -104,7 +124,7 @@ def _find(backend):
     for vid, pid in OPEN_IDS:
         for d in usb.core.find(find_all=True, idVendor=vid, idProduct=pid, backend=backend) or []:
             try:
-                if d.product in (f"{n} HDS25S" for n in OPEN_NAMES):
+                if d.product in OPEN_NAMES or d.product in (f"{n} HDS25S" for n in OPEN_NAMES):  # "FreeHDS" from 0.21.1
                     return d
             except (ValueError, usb.core.USBError, NotImplementedError):
                 continue
@@ -315,6 +335,63 @@ class HDS25S:
     def idn(self) -> str:
         return self.query("*IDN?")
 
+    @contextlib.contextmanager
+    def kept(self, *keys: str):
+        """Around a check: the scope screen is shown, and these settings, the screen and run or stop are given back on
+        every exit, then read again. HDS25SError names what was not taken (printed instead when the check itself failed)."""
+        mode = self.query("SYST:MODE?")
+        if mode != "SCOP":
+            self.write("SYST:MODE SCOP")
+            time.sleep(0.3)
+        stopped = self.query("TRIG:STAT?") == "STOP"
+        was = {k: self.query(k + "?") for k in keys}
+        # A WAV:STOP never set answers the record's length: given back as that, it would cut every longer record after
+        depth = self.query("ACQ:MDEP?") if "WAV:STOP" in was else ""
+        # ours: a power of two below its 64K (stock's 8000 is its whole); one set to the depth on purpose ends there anyway
+        whole = depth.isdigit() and was["WAV:STOP"] == depth and int(depth) < 65536 and int(depth) & (int(depth) - 1) == 0
+        if stopped and "ACQ:MDEP" in was:  # the shown record's length: the next one's, as its settings have it
+            self.write("RUN")
+            was["ACQ:MDEP"] = self.query("ACQ:MDEP?")
+        try:
+            yield was
+        except BaseException:
+            try:
+                self.link.drain()  # a reply the check no longer waited for
+                left = self._give_back(was, mode, stopped)
+                self._stop_whole(whole)
+            except (HDS25SError, OSError) as e:
+                left = [str(e)]
+            if left:
+                print("not given back: " + "; ".join(left))
+            raise
+        left = self._give_back(was, mode, stopped)
+        self._stop_whole(whole)
+        if left:
+            raise HDS25SError("not given back: " + "; ".join(left))
+
+    def _stop_whole(self, whole: bool) -> None:
+        """WAV:STOP at our gateware's longest record, which every shorter one takes as its own end."""
+        if whole:
+            self.write("WAV:STOP 65536")
+
+    def _give_back(self, was: dict[str, str], mode: str, stopped: bool) -> list[str]:
+        if "OUTP" in was:
+            self.write("OUTP OFF")  # until its settings are back
+        if self.query("SYST:MODE?") != "SCOP":
+            self.write("SYST:MODE SCOP")
+            time.sleep(0.3)
+        self.write("RUN")           # a stopped scope takes no V/div or position
+        order = sorted(was, key=lambda k: GIVE_BACK.get(k.split(":")[-1], 2))
+        whole = depth_back(was)
+        for cmd in whole + [f"{k} {was[k]}" for k in order if not (whole and k == "ACQ:MDEP")]:
+            self.write(cmd)
+        left = [f"{k} is {now}, was {was[k]}" for k in order if not _same(now := self.query(k + "?"), was[k])]
+        if stopped:
+            self.write("STOP")
+        if mode != "SCOP":
+            self.write(f"SYST:MODE {mode}")
+        return left
+
     def settings(self) -> dict:
         """The scope's settings, one query each: timebase (s/div), offset (s), rate (Sa/s), run state,
         channels (on, V/div and offset at the probe tip, probe, coupling) and trigger."""
@@ -373,8 +450,8 @@ class HDS25S:
                 "yinc": float(p[7]), "yorg": float(p[8]), "yref": float(p[9])}
 
     def record(self, ch: int, points: int = 0) -> tuple[dict, np.ndarray]:
-        """One channel's record (WAV:DATA?): the preamble and the raw bytes; points 0 the whole record (8000),
-        else 100-8000 points spread over it."""
+        """One channel's record (WAV:DATA?): the preamble and the raw bytes; points 0 the whole window (8000
+        values, under our gateware to 65536), else 100 or more points spread over it."""
         self.write(f"WAV:SOUR CHAN{ch}")
         self.write(f"WAV:POIN {points}")
         pre = self.preamble()
@@ -420,7 +497,8 @@ class HDS25S:
 
     def set_trigger(self, slope: str | None = None, level: float | None = None, source: int | None = None,
                     sweep: str | None = None, coupling: str | None = None):
-        """slope POS|NEG, level in volts, source 1|2, sweep AUTO|NORM|SING, coupling DC|AC."""
+        """slope POS|NEG|EITH (EITH our gateware only), level in volts, source 1|2, sweep AUTO|NORM|SING
+        (a stopped scope takes it at RUN; SING arms), coupling DC|AC|LFR (LFR our gateware only)."""
         if source is not None:
             self.write(f"TRIG:EDGE:SOUR CHAN{source}")
         if slope is not None:
@@ -588,9 +666,12 @@ class HDS25S:
         if rng.isdigit():
             self.write(f"RANG {rng}")
             return
-        unit = DMM_UNITS.get(self.dmm_function(), "")
+        func = self.dmm_function()
+        unit, want = DMM_UNITS.get(func, ""), rng.upper().replace("Ω", "OHM")
         labels = [_range_label(v, unit).upper().replace("Ω", "OHM") for v in self.dmm_ranges()]
-        want = rng.upper().replace("Ω", "OHM")
+        if want not in labels and unit == "V" and len(labels) == 1:  # in mV, which lists its own range only
+            self.write(DMM_CONF[func])
+            labels = [_range_label(v, unit).upper() for v in self.dmm_ranges()]
         if want not in labels:
             raise HDS25SError(f"range {rng!r} not among {labels}")
         self.write(f"RANG {labels.index(want) + 1}")

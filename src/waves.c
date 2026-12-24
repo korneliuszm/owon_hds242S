@@ -4,6 +4,7 @@
 
 #include "crc32.h"
 #include "dataflash.h"
+#include "hot.h"
 
 #define SLOTS DF_WAVE_SLOTS
 #define HDR_MAGIC 0x5657534FU  // "OSWV"
@@ -138,7 +139,7 @@ static int prep_step(void) {
     return W.sec == DF_WAVE_SLOT_SECTORS ? 1 : 0;
 }
 
-void waves_init(int (*read)(int ch, int8_t *dst, unsigned n), int8_t *buf) {
+SLOW void waves_init(int (*read)(int ch, int8_t *dst, unsigned n), int8_t *buf) {
     memset(&W, 0, sizeof W);
     W.read = read;
     W.buf = buf;

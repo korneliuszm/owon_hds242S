@@ -70,6 +70,7 @@ void scope_ui_redraw(void) { scope_redraws++; }
 void meter_ui_redraw(void) { meter_redraws++; }
 
 bool gen_is_on(void) { return false; }
+int gen_lent(void) { return 0; }
 bool gen_present(void) { return true; }
 enum gen_shape gen_shape_now(void) { return GEN_SINE; }
 double gen_freq(void) { return freq; }

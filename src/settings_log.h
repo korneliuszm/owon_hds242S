@@ -14,7 +14,7 @@
 
 #define SLOG_MAGIC 0x5453534FU  // "OSST"
 #define SLOG_HEADER 12U         // magic, sequence, version, length
-#define SLOG_MAX 256U           // payload bytes at most (128 until 2026-12-04: older builds skip a longer record)
+#define SLOG_MAX 1024U          // payload bytes at most (256 up to 0.19.0, 128 until 2026-12-04: those skip a longer record)
 #define SLOG_UNITS_MAX 16U
 
 struct slog_flash {
@@ -36,8 +36,8 @@ bool slog_read(const struct slog_flash *f, uint16_t version, void *out, uint16_t
 // As slog_read, whatever the record's length: its first CAP bytes (at most) go to OUT and its stored length to *LEN, so
 // a build reads the fields of a shorter record (older build) or a longer one (newer build) that it knows
 bool slog_read_any(const struct slog_flash *f, uint16_t version, void *out, uint16_t cap, uint16_t *len);
-// The newest valid record whatever its version (for copying it to another log): version, length (at most CAP bytes)
-bool slog_read_newest(const struct slog_flash *f, uint16_t *version, void *out, uint16_t cap, uint16_t *len);
+// The newest valid record whatever its version: version, length and the CRC-32 of its payload
+bool slog_newest_sum(const struct slog_flash *f, uint16_t *version, uint16_t *len, uint32_t *crc);
 
 // A payload is a run of blocks (the first is the core, the rest added by later builds, each only ever appended). A block
 // is [previous end, end) of the struct and may have a check of its own.

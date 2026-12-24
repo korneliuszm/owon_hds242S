@@ -12,7 +12,7 @@ scope layout has changed since. Decisions owed by the owner are at the end.
 |---|---|---|
 | Colours | Any colour per pixel; fonts antialiased at 4 bpp, cards blended | Our layer is 4 bits per pixel over the FPGA's: 13 palette colours, all in use, three of them (C2, C3, C7) fixed by the FPGA; no blending (`internals.md` "UI toolkit") |
 | Plot area | Drawn by the MCU, so it shrinks to fit: 164 rows between a readout row and the cards | The FPGA draws the graticule at y 19-220, fixed; cards taller than our 19-row footer cover its bottom rows (as our menus' cards already do) |
-| Colour changes per row | No limit | The FPGA *likely* run-length codes our layer: rows with many colour changes came back garbled (a checkerboard, 2026-12-02) |
+| Colour changes | No limit | Stock's FPGA *likely* run-length codes our layer, 8,192 runs a frame: past that the frame's top shows again at the bottom ([internals.md](internals.md#run-limit)) |
 | Fast flash | n/a | About 24 KB free below `0x08040000` (`_fast_end` `0x08039F18`, 2026-12-05); fonts are hot constants and must fit there. Our three fonts take 8.4 KB |
 | Shared files | n/a | `gfx.c`, `fonts.c` and `widgets.c` are also built into the loader: a change to them changes the loader unless the new parts are app-only |
 
@@ -41,7 +41,7 @@ edge move to the status bar, as in OpenOSC. Two things don't carry over directly
   we show the selected channel's only, as its cards do (owner, 2026-12-05).
 - The trigger point (our F2 value) has no card in OpenOSC; its record map in the status bar shows it. We keep the
   marker over the grid (in the trigger source's colour since 2026-12-06), show the time in a toast while Left/Right move it, and since 2026-12-06 have the record
-  map too (no size caption: our record is always 8000 samples).
+  map too (no size caption: the record's length is never a choice).
 
 Cards 32 rows high cover the grid's bottom 13 rows (y 208-220), about half a division, so the measurement strip moves up
 above them, and the scope shows the cards only for 4 s after an F-key or arrow, the values on one line under the grid

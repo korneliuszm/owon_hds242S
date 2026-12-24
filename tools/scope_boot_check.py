@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Host check of scope_init(): builds src/scope.c against stub headers, runs it with this unit's calibration
-record, and compares its FPGA writes with stock's boot logged over SWD (out/firmware, git-ignored).
+"""Host check of scope_init(): builds src/scope.c and its backends (stock's chosen) against stub headers, runs
+it with this unit's calibration record, and compares its FPGA writes with stock's boot logged over SWD (out/firmware,
+git-ignored).
 
     tools/scope_boot_check.py [--dumps out/firmware]
 
@@ -23,6 +24,7 @@ STUBS = {
 #include <stdio.h>
 static inline void fpga_write(uint8_t i, uint16_t v) { printf("W %02X %04X\\n", i, v); }
 static inline uint16_t fpga_read(uint8_t i) { (void)i; return 0; }
+enum { FPGA_READY = 0x49 };
 """,
     "board.h": """#include <stdint.h>
 static inline uint32_t board_millis(void) { static uint32_t t; return t++; }
@@ -74,18 +76,25 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dumps", type=pathlib.Path, default=ROOT / "out" / "firmware")
     args = ap.parse_args()
+    dump = args.dumps / "gd32f303-flash-a.bin"
+    if not dump.is_file():
+        print(f"scope_boot_check: no MCU flash dump at {dump} (the HDS25S's, docs/hardware/README.md)", file=sys.stderr)
+        return 1
     with tempfile.TemporaryDirectory() as tmp:
         t = pathlib.Path(tmp)
         for name, text in STUBS.items():
             (t / name).write_text(text)
-        for name in ("scope.c", "scope.h", "scope_priv.h", "cal.c", "cal.h", "timebase.c", "timebase.h", "screenfreq.c", "screenfreq.h", "ilv.c", "ilv.h", "ctrfilter.c", "ctrfilter.h", "hot.h"):
+        srcs = ("scope.c", "scope_hw.c", "scope_hw_fh.c", "scope_hw_stock.c", "cal.c", "timebase.c", "vdiv.c", "screenfreq.c",
+                "ilv.c", "ctrfilter.c", "topbase.c", "sinc.c")
+        for name in srcs + ("scope.h", "scope_priv.h", "scope_hw.h", "deepread.h", "cal.h", "timebase.h", "vdiv.h", "screenfreq.h",
+                            "ilv.h", "ctrfilter.h", "topbase.h", "sinc.h", "sinc_coef.h", "hot.h"):
             (t / name).write_text((ROOT / "src" / name).read_text())
         (t / "rec.h").write_text("#include <stdint.h>\nextern uint8_t rec_image[];\n")
         exe = t / "host"
         subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-ffp-contract=off", "-include",
-                        str(t / "rec.h"), "-DREC_BASE=((uintptr_t)rec_image)", f"-I{t}", str(t / "scope.c"),
-                        str(t / "cal.c"), str(t / "timebase.c"), str(t / "screenfreq.c"), str(t / "ilv.c"), str(t / "ctrfilter.c"), str(t / "host.c"), "-o", str(exe)], check=True)
-        run = subprocess.run([str(exe), str(args.dumps / "gd32f303-flash-a.bin")], capture_output=True,
+                        str(t / "rec.h"), "-DREC_BASE=((uintptr_t)rec_image)", f"-I{t}",
+                        *(str(t / n) for n in srcs), str(t / "host.c"), "-o", str(exe)], check=True)
+        run = subprocess.run([str(exe), str(dump)], capture_output=True,
                              text=True, check=True)
     ours, notes = [], []
     for line in run.stdout.splitlines():

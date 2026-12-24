@@ -187,7 +187,7 @@ static void capture(void) {
         tw_ready = true;
     }
     c.range = c.rec_range;  // the record's V/div
-    float kv = (float)sk_tip_mv(&c) / 25000.0f;  // V per count at the probe tip
+    float kv = (float)sk_tip_uv(&c) / 25e6f;  // V per count at the probe tip
     res.kv2 = kv * kv * 0.5f;                    // rms of a sine of amplitude A counts is A kv / sqrt 2
     res.n = (uint16_t)n;
     res.rate = (float)w.rate_hz;

@@ -19,7 +19,7 @@ def saves(h) -> int:
 
 
 def single(h, wait: float) -> None:
-    h.write("TRIG:SWE SING")  # also starts the acquisition
+    h.write("SING")
     time.sleep(0.5)
     h.write("TRIG:FORC")
     time.sleep(wait)
@@ -32,10 +32,7 @@ def main() -> int:
     ok = True
     with hds25s.HDS25S(timeout_ms=5000, ble="HDS25S" if args.ble else None) as h:
         print(h.idn())
-        mode, sweep, was = h.query("SYST:MODE?"), h.query("TRIG:SWE?"), h.query(":SAVe:SHOT:SINGle?")
-        try:
-            h.write("SYST:MODE SCOP")
-            time.sleep(0.5)
+        with h.kept("TRIG:SWE", ":SAVe:SHOT:SINGle"):
             for on, want in (("ON", 1), ("OFF", 0)):
                 h.write(f":SAVe:SHOT:SINGle {on}")
                 n = saves(h)
@@ -44,10 +41,6 @@ def main() -> int:
                 print(f"Save on Single {on}: {got} shot(s) saved, expected {want}  "
                       f"({h.query('TRIG:STAT?')}, {h.query(':SAVe:SHOT:SINGle?')})")
                 ok &= got == want
-        finally:
-            h.write(f":SAVe:SHOT:SINGle {was}")
-            h.write(f"TRIG:SWE {sweep}")
-            h.write(f"SYST:MODE {mode}")
         print(f"put back: screen {h.query('SYST:MODE?')}, sweep {h.query('TRIG:SWE?')}, "
               f"Save on Single {h.query(':SAVe:SHOT:SINGle?')}")
     print("ok" if ok else "FAILED")

@@ -1,4 +1,4 @@
-// MDIO / MDC (IEEE 802.3 clause 22, and clause 45 frames by position): MDIO latched on MDC's rising edge (decode.h)
+// MDIO / MDC (IEEE 802.3 clause 22, and clause 45 frames by position): MDIO as it was before MDC's rising edge (decode.h)
 #include "decode.h"
 
 int mdio_decode(const struct dig *mdc, const struct dig *mdio, struct dec_result *r) {
@@ -15,7 +15,9 @@ int mdio_decode(const struct dig *mdc, const struct dig *mdio, struct dec_result
     uint32_t shift = 0, first = 0, mid = 0;
     uint32_t rise = dig_at(mdc, 0) ? dig_find(mdc, dig_find(mdc, 0, 0), 1) : dig_find(mdc, 0, 1);
     for (; rise < n; rise = dig_find(mdc, dig_find(mdc, rise, 0), 1)) {
-        unsigned b = dig_at(mdio, rise);
+        // The last low sample: a PHY may change MDIO right after the edge, which a slow one shows late. A record that
+        // begins high waits for the next rise, so there always is one (rise >= 1)
+        unsigned b = dig_at(mdio, rise - 1U);
         if (!bits) {  // outside a frame: a 0 after an idle 1 is the start's first bit
             if (b) {
                 idle = true;

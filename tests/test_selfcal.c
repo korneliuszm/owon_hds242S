@@ -159,8 +159,9 @@ static const int8_t *op_read(void *c, int ch) {
     return rec;
 }
 
+static uint32_t op_settle(void *c, uint32_t ms) { return (void)c, ms; }
 static const struct selfcal_ops OPS = {NULL, op_begin, op_end, op_mv, op_name, op_set_range, op_ready, op_read, op_trims,
-                                       op_set_trims, op_dpc, op_gen};
+                                       op_set_trims, op_dpc, op_gen, op_settle};
 
 // this unit's measured offsets at 0 V (mV at the BNC) as counts, and gain trims 13/13/13/12/14/10/8/30/30/30
 static void model_reset(unsigned long long seed) {

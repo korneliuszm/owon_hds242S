@@ -6,6 +6,8 @@
 #include "deepread.h"
 #include "log.h"
 #include "meter.h"
+#include "meter_ui.h"
+#include "meterclamp.h"
 #include "mlog.h"
 #include "res.h"
 #include "scope.h"
@@ -16,9 +18,16 @@ static unsigned interval;
 static bool told;            // the log's own end reported
 static uint32_t saved_stops;  // the capture a requested record belongs to (scope_info.stops at the Save)
 
+static struct deep_cut cut;   // its values of a record longer than a slot: those that cover the screen
+
+static int cut_read(int ch, int8_t *dst, unsigned n) {
+    int got = deep_read_cut(ch, dst, &cut);
+    return got == (int)n ? got : -1;
+}
+
 void logs_app_init(void) {
     mlog_init();
-    waves_init(deep_read, deep_buffer());
+    waves_init(cut_read, deep_buffer());
 }
 
 static bool running(uint32_t *stops) {
@@ -35,9 +44,10 @@ void logs_app_saved(bool scope, uint32_t now) {
     struct wave_meta m;
     memset(&m, 0, sizeof m);
     shots_request_id(&m.seq, &m.ms);
-    m.len = w.len < DEEP_LEN ? w.len : DEEP_LEN;
-    m.rate = (float)w.rate_hz;
-    m.trig = (float)w.trig;
+    deep_cut_shown(&cut, DEEP_LEN);
+    m.len = cut.n;
+    m.rate = (float)w.rate_hz / (float)cut.stride;
+    m.trig = (float)((w.trig - cut.first) / cut.stride);
     m.when = clock_local_now(now);
     for (int ch = 1; ch <= 2; ch++) {
         struct scope_channel c;
@@ -45,7 +55,7 @@ void logs_app_saved(bool scope, uint32_t now) {
         if (!c.on) continue;
         m.chmask |= (uint8_t)(1U << (ch - 1));
         m.vdiv[ch - 1] = (float)scope_range_mv(c.rec_range) * (float)c.probe * 1e-3f;  // the record's V/div
-        m.pos[ch - 1] = c.pos;
+        m.pos[ch - 1] = c.rec_pos;
     }
     if (!waves_request(&m)) log_printf("waveform record not taken");
 }
@@ -53,12 +63,17 @@ void logs_app_saved(bool scope, uint32_t now) {
 static void meter_sample(struct mlog_sample *s) {
     struct meter_reading r;
     memset(s, 0, sizeof *s);
-    s->func = meter_target();
+    s->func = (uint8_t)meter_target();
     if (!meter_latest(&r) || meter_link() != METER_LINK_OK || meter_busy()) return;
     s->have = true;
-    s->func = r.d.func;
+    s->func = (uint8_t)r.d.func;
     s->ol = r.d.count == 0xFFFFU;
     s->value = (float)r.d.value;
+    int32_t clamp = meter_ui_clamp_in(r.d.func);
+    if (clamp) {  // in amperes, as shown
+        s->func = r.d.ac ? METER_LOG_CLAMP_AC : METER_LOG_CLAMP_DC;
+        s->value *= (float)meterclamp_per_volt(clamp);
+    }
 }
 
 void logs_app_poll(uint32_t now, bool scope_shown, bool meter_shown) {

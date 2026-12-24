@@ -1,0 +1,113 @@
+# The board's balls for fh_top's ports, made from balls.csv by tools/gw_build.py (pin_file); tests/test_gw_pins.py holds
+# the two together. The bus's 27 balls and the 10 MHz clock (T7) are confirmed on the board (stage 1, 2026-12-19). Every
+# other ball counts as confirmed by the trace of the unit's own image (owner, 2026-12-19), so an image may drive only
+# the groups its bench stage allows (tools/gw_build.py TOPS; docs/gateware-plan.md "Owner's decisions").
+set_pin_assignment { clk_10m } { LOCATION = T7; IOSTANDARD = LVCMOS33; PULLTYPE = PULLUP; }
+set_pin_assignment { bus_a[0] } { LOCATION = E11; IOSTANDARD = LVCMOS33; PULLTYPE = PULLUP; }
+set_pin_assignment { bus_a[1] } { LOCATION = D11; IOSTANDARD = LVCMOS33; PULLTYPE = PULLUP; }
+set_pin_assignment { bus_a[2] } { LOCATION = D12; IOSTANDARD = LVCMOS33; PULLTYPE = PULLUP; }
+set_pin_assignment { bus_a[3] } { LOCATION = G14; IOSTANDARD = LVCMOS33; PULLTYPE = PULLUP; }
+set_pin_assignment { bus_a[4] } { LOCATION = F14; IOSTANDARD = LVCMOS33; PULLTYPE = PULLUP; }
+set_pin_assignment { bus_a[5] } { LOCATION = F13; IOSTANDARD = LVCMOS33; PULLTYPE = PULLUP; }
+set_pin_assignment { bus_a[6] } { LOCATION = E13; IOSTANDARD = LVCMOS33; PULLTYPE = PULLUP; }
+set_pin_assignment { bus_a[7] } { LOCATION = H13; IOSTANDARD = LVCMOS33; PULLTYPE = PULLUP; }
+set_pin_assignment { bus_d[0] } { LOCATION = C15; IOSTANDARD = LVCMOS33; PULLTYPE = PULLUP; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
+set_pin_assignment { bus_d[1] } { LOCATION = C16; IOSTANDARD = LVCMOS33; PULLTYPE = PULLUP; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
+set_pin_assignment { bus_d[2] } { LOCATION = E16; IOSTANDARD = LVCMOS33; PULLTYPE = PULLUP; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
+set_pin_assignment { bus_d[3] } { LOCATION = F15; IOSTANDARD = LVCMOS33; PULLTYPE = PULLUP; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
+set_pin_assignment { bus_d[4] } { LOCATION = C11; IOSTANDARD = LVCMOS33; PULLTYPE = PULLUP; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
+set_pin_assignment { bus_d[5] } { LOCATION = A11; IOSTANDARD = LVCMOS33; PULLTYPE = PULLUP; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
+set_pin_assignment { bus_d[6] } { LOCATION = B12; IOSTANDARD = LVCMOS33; PULLTYPE = PULLUP; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
+set_pin_assignment { bus_d[7] } { LOCATION = A12; IOSTANDARD = LVCMOS33; PULLTYPE = PULLUP; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
+set_pin_assignment { bus_d[8] } { LOCATION = C13; IOSTANDARD = LVCMOS33; PULLTYPE = PULLUP; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
+set_pin_assignment { bus_d[9] } { LOCATION = A13; IOSTANDARD = LVCMOS33; PULLTYPE = PULLUP; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
+set_pin_assignment { bus_d[10] } { LOCATION = B14; IOSTANDARD = LVCMOS33; PULLTYPE = PULLUP; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
+set_pin_assignment { bus_d[11] } { LOCATION = C10; IOSTANDARD = LVCMOS33; PULLTYPE = PULLUP; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
+set_pin_assignment { bus_d[12] } { LOCATION = E10; IOSTANDARD = LVCMOS33; PULLTYPE = PULLUP; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
+set_pin_assignment { bus_d[13] } { LOCATION = A14; IOSTANDARD = LVCMOS33; PULLTYPE = PULLUP; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
+set_pin_assignment { bus_d[14] } { LOCATION = B15; IOSTANDARD = LVCMOS33; PULLTYPE = PULLUP; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
+set_pin_assignment { bus_d[15] } { LOCATION = B16; IOSTANDARD = LVCMOS33; PULLTYPE = PULLUP; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
+set_pin_assignment { bus_ne } { LOCATION = D14; IOSTANDARD = LVCMOS33; PULLTYPE = PULLUP; }
+set_pin_assignment { bus_noe } { LOCATION = E15; IOSTANDARD = LVCMOS33; PULLTYPE = PULLUP; }
+set_pin_assignment { bus_nwe } { LOCATION = D16; IOSTANDARD = LVCMOS33; PULLTYPE = PULLUP; }
+set_pin_assignment { adc_a[0] } { LOCATION = H1; IOSTANDARD = LVCMOS33; PULLTYPE = PULLUP; }
+set_pin_assignment { adc_a[1] } { LOCATION = H2; IOSTANDARD = LVCMOS33; PULLTYPE = PULLUP; }
+set_pin_assignment { adc_a[2] } { LOCATION = J1; IOSTANDARD = LVCMOS33; PULLTYPE = PULLUP; }
+set_pin_assignment { adc_a[3] } { LOCATION = J3; IOSTANDARD = LVCMOS33; PULLTYPE = PULLUP; }
+set_pin_assignment { adc_a[4] } { LOCATION = K1; IOSTANDARD = LVCMOS33; PULLTYPE = PULLUP; }
+set_pin_assignment { adc_a[5] } { LOCATION = K2; IOSTANDARD = LVCMOS33; PULLTYPE = PULLUP; }
+set_pin_assignment { adc_a[6] } { LOCATION = L1; IOSTANDARD = LVCMOS33; PULLTYPE = PULLUP; }
+set_pin_assignment { adc_a[7] } { LOCATION = M2; IOSTANDARD = LVCMOS33; PULLTYPE = PULLUP; }
+set_pin_assignment { adc_b[0] } { LOCATION = E1; IOSTANDARD = LVCMOS33; PULLTYPE = PULLUP; }
+set_pin_assignment { adc_b[1] } { LOCATION = D1; IOSTANDARD = LVCMOS33; PULLTYPE = PULLUP; }
+set_pin_assignment { adc_b[2] } { LOCATION = C2; IOSTANDARD = LVCMOS33; PULLTYPE = PULLUP; }
+set_pin_assignment { adc_b[3] } { LOCATION = C1; IOSTANDARD = LVCMOS33; PULLTYPE = PULLUP; }
+set_pin_assignment { adc_b[4] } { LOCATION = B2; IOSTANDARD = LVCMOS33; PULLTYPE = PULLUP; }
+set_pin_assignment { adc_b[5] } { LOCATION = B1; IOSTANDARD = LVCMOS33; PULLTYPE = PULLUP; }
+set_pin_assignment { adc_b[6] } { LOCATION = A2; IOSTANDARD = LVCMOS33; PULLTYPE = PULLUP; }
+set_pin_assignment { adc_b[7] } { LOCATION = A3; IOSTANDARD = LVCMOS33; PULLTYPE = PULLUP; }
+set_pin_assignment { adc_clk_a } { LOCATION = H3; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = FAST; }
+set_pin_assignment { adc_clk_b } { LOCATION = F1; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = FAST; }
+set_pin_assignment { adc_route[0] } { LOCATION = J4; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
+set_pin_assignment { adc_route[1] } { LOCATION = G3; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
+set_pin_assignment { fe_att[0] } { LOCATION = K3; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
+set_pin_assignment { fe_att[1] } { LOCATION = C3; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
+set_pin_assignment { fe_gain[0] } { LOCATION = L4; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
+set_pin_assignment { fe_gain[1] } { LOCATION = L3; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
+set_pin_assignment { fe_gain[2] } { LOCATION = M4; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
+set_pin_assignment { fe_gain[3] } { LOCATION = F4; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
+set_pin_assignment { fe_gain[4] } { LOCATION = F3; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
+set_pin_assignment { fe_gain[5] } { LOCATION = E3; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
+set_pin_assignment { fe_dc[0] } { LOCATION = N1; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
+set_pin_assignment { fe_dc[1] } { LOCATION = B3; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
+set_pin_assignment { fe_bwl[0] } { LOCATION = M3; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
+set_pin_assignment { fe_bwl[1] } { LOCATION = D3; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
+set_pin_assignment { fe_pos[0] } { LOCATION = N5; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
+set_pin_assignment { fe_pos[1] } { LOCATION = P4; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
+set_pin_assignment { dac_d[0] } { LOCATION = A10; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = FAST; }
+set_pin_assignment { dac_d[1] } { LOCATION = B10; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = FAST; }
+set_pin_assignment { dac_d[2] } { LOCATION = A9; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = FAST; }
+set_pin_assignment { dac_d[3] } { LOCATION = C9; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = FAST; }
+set_pin_assignment { dac_d[4] } { LOCATION = A8; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = FAST; }
+set_pin_assignment { dac_d[5] } { LOCATION = B8; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = FAST; }
+set_pin_assignment { dac_d[6] } { LOCATION = A7; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = FAST; }
+set_pin_assignment { dac_d[7] } { LOCATION = C7; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = FAST; }
+set_pin_assignment { dac_d[8] } { LOCATION = A6; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = FAST; }
+set_pin_assignment { dac_d[9] } { LOCATION = B6; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = FAST; }
+set_pin_assignment { dac_d[10] } { LOCATION = A5; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = FAST; }
+set_pin_assignment { dac_d[11] } { LOCATION = B5; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = FAST; }
+set_pin_assignment { dac_d[12] } { LOCATION = A4; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = FAST; }
+set_pin_assignment { dac_d[13] } { LOCATION = C4; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = FAST; }
+set_pin_assignment { dac_clk } { LOCATION = E7; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = FAST; }
+set_pin_assignment { gen_off } { LOCATION = E6; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
+set_pin_assignment { gen_range } { LOCATION = C5; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
+set_pin_assignment { gen_offset } { LOCATION = D5; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
+set_pin_assignment { lcd_clk } { LOCATION = N16; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
+set_pin_assignment { lcd_hsync } { LOCATION = P16; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
+set_pin_assignment { lcd_vsync } { LOCATION = N14; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
+set_pin_assignment { lcd_de } { LOCATION = R14; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
+set_pin_assignment { lcd_rgb[0] } { LOCATION = L12; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
+set_pin_assignment { lcd_rgb[1] } { LOCATION = L13; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
+set_pin_assignment { lcd_rgb[2] } { LOCATION = M14; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
+set_pin_assignment { lcd_rgb[3] } { LOCATION = M13; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
+set_pin_assignment { lcd_rgb[4] } { LOCATION = G16; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
+set_pin_assignment { lcd_rgb[5] } { LOCATION = H14; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
+set_pin_assignment { lcd_rgb[6] } { LOCATION = H16; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
+set_pin_assignment { lcd_rgb[7] } { LOCATION = H15; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
+set_pin_assignment { lcd_rgb[8] } { LOCATION = J16; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
+set_pin_assignment { lcd_rgb[9] } { LOCATION = K14; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
+set_pin_assignment { lcd_rgb[10] } { LOCATION = K16; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
+set_pin_assignment { lcd_rgb[11] } { LOCATION = K15; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
+set_pin_assignment { lcd_rgb[12] } { LOCATION = L16; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
+set_pin_assignment { lcd_rgb[13] } { LOCATION = L14; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
+set_pin_assignment { lcd_rgb[14] } { LOCATION = M16; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
+set_pin_assignment { lcd_rgb[15] } { LOCATION = M15; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
+set_pin_assignment { lcd_reset } { LOCATION = J12; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
+set_pin_assignment { lcd_cs } { LOCATION = J13; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
+set_pin_assignment { lcd_scl } { LOCATION = J14; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
+set_pin_assignment { lcd_sda } { LOCATION = K12; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
+set_pin_assignment { backlight } { LOCATION = F16; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
+set_pin_assignment { buzzer } { LOCATION = R12; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
+set_pin_assignment { probe_comp } { LOCATION = E4; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
+set_pin_assignment { meter[0] } { LOCATION = T13; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }
+set_pin_assignment { meter[1] } { LOCATION = T14; IOSTANDARD = LVCMOS33; PULLTYPE = NONE; DRIVESTRENGTH = 8; SLEWRATE = SLOW; }

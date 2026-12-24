@@ -8,7 +8,8 @@
 
 #include "decode/decode.h"
 
-#define DECODE_MAX 200U  // frames kept per capture (UART at 4 samples per bit fits at most 200 in 8000)
+// Frames kept per capture, from the record's start (UART at 4 samples a bit fits 200 in 8000; a longer record more)
+#define DECODE_MAX 200U
 
 // The order is the menu's and the settings record's: append only. RS-232 is UART decoded inverted (TIA-232);
 // RS-485 is UART on CH1 - CH2, or on a receiver's output on the UART source channel. LIN shares UART's source and baud.
@@ -36,9 +37,11 @@ struct decode_status {
     enum decode_proto proto;
     enum decode_state state;
     double rate_hz;          // record's sample rate
+    uint32_t len;            // and length
     int32_t trig;            // the trigger's record sample, when TRIG_KNOWN (not in roll mode)
     bool trig_known;
     uint32_t baud;           // UART baud used (detected or set)
+    bool inverted;           // CAN: read with the input the other way round (run_can)
     struct dig_level lv[2];  // per decoded channel, in the order the protocol takes them
     uint32_t captures;
 };
@@ -94,5 +97,12 @@ void decode_uart_format(struct uart_fmt *f);  // the UART data format in use (Mo
 bool decode_modbus_inv(void);
 bool decode_rx(void);  // RS-485, CAN or Modbus from one channel (an RO or RXD pin, decode_source()); else CH1 - CH2
 void decode_set_rx(bool rx);
+// Both inputs and both rates as at power-on: the settings record, and so its defaults, holds the chosen protocol's only
+void decode_defaults(void);
+// UART's line as the UART trigger takes it (scope.h), seen on trigger source CH: the rate set, or with Auto the one last
+// detected (0: none yet). RS-232 idles low; RS-485 and Modbus have their own polarity, LIN is 8N1
+struct scope_serial_line;
+void decode_serial_line(struct scope_serial_line *l, int ch);
+bool decode_serial_auto(void);  // its rate is Auto's
 
 #endif

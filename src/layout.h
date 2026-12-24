@@ -57,7 +57,7 @@
 #define STAGE0_VERSION 3  // the layout it serves: the main image writes loader slots only under a stage 0 this new
 #define LAYOUT_NUMBER 3  // :LOADer:LAYout? tells which layout a loader serves
 
-#define LOADER_VERSION_DEFAULT 26 // cmake -DLOADER_VERSION=n overrides; bump with every loader change
+#define LOADER_VERSION_DEFAULT 28 // cmake -DLOADER_VERSION=n overrides; bump with every loader change
 
 #ifndef LINKER_SCRIPT
 

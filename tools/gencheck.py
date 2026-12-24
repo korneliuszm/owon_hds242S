@@ -48,19 +48,23 @@ def genwave_tables():
 
 
 def fit(t, v, table):
-    """Least-squares v = a * shape(p + shift) + b over every shift (and the period run backwards): the residual's RMS
-    as a share of the fitted swing, the gain a and the offset b."""
+    """Least-squares v = a * shape(p + shift) + b over every shift: the residual's RMS as a share of the fitted swing, the
+    gain a and the offset b. Never backwards nor with a <= 0: a rising staircase is a falling one so (2026-12-19)."""
     p = (t * FREQ) % 1.0
     best = (np.inf, 0.0, 0.0)
-    for tab in (table, table[::-1]):
-        for k in range(0, N, 4):
-            x = tab[((p * N).astype(int) + k) % N]
-            A = np.column_stack([x, np.ones_like(x)])
-            (a, b), *_ = np.linalg.lstsq(A, v, rcond=None)
-            r = np.sqrt(np.mean((v - A @ (a, b)) ** 2)) / max(abs(a), 1e-9)
-            if r < best[0]:
-                best = (r, a, b)
+    for k in range(0, N, 4):
+        x = table[((p * N).astype(int) + k) % N]
+        A = np.column_stack([x, np.ones_like(x)])
+        (a, b), *_ = np.linalg.lstsq(A, v, rcond=None)
+        r = np.sqrt(np.mean((v - A @ (a, b)) ** 2)) / max(a, 1e-9)
+        if a > 0 and r < best[0]:
+            best = (r, a, b)
     return best
+
+
+def ours(s) -> bool:
+    """FreeHDS's own gateware runs: its Pk-pk holds every capture of a frame, so a square's overshoot too."""
+    return (s.query(":SYST:GATE:INFO?").split(",") + [""])[1] == "freehds"
 
 
 def upload(s, codes, rate):
@@ -86,10 +90,7 @@ def main():
     sys.path.append(str(HERE / "host"))
     import hds25s  # noqa: E402
     s = hds25s.HDS25S(ble=a.ble) if a.ble else hds25s.HDS25S()
-    s.write("SYST:MODE SCOP")
-    time.sleep(0.3)
-    was = {k: s.query(k + "?") for k in KEYS}
-    try:
+    with s.kept(*KEYS):
         for c in (f"OUTP:LOAD {a.load}", "SOUR:FUNC SIN", f"SOUR:FREQ {FREQ}", f"SOUR:VOLT {AMP}", "SOUR:VOLT:OFFS 0",
                   "OUTP ON", "CHAN2:DISP OFF", "CHAN1:PROB 1", "CHAN1:COUP DC", f"CHAN1:SCAL {VDIV}", "CHAN1:OFFS 0",
                   "TIM:SCAL 0.0002", "TIM:OFFS 0", "TRIG:EDGE:SOUR CHAN1", "TRIG:EDGE:SLOP POS", "TRIG:EDGE:LEV 0",
@@ -98,13 +99,16 @@ def main():
         time.sleep(1.0)
         err = s.query("SYST:ERR?")
         check("generator settings taken", err.startswith("0"), err)
-        # Amplitude (top minus base) against Pk-pk: equal on a sine, the set figure on a square
+        # Amplitude (top minus base) against Pk-pk: equal on a sine, the set figure on a square. Under ours a square's
+        # overshoot counts in Pk-pk, which is then only shown
+        fh = ours(s)
         for shape in ("SIN", "SQU"):
             s.write(f"SOUR:FUNC {shape}")
             time.sleep(1.0)
             pk = np.median([s.measure(1, "PKPK") for _ in range(3)])
             amp = np.median([s.measure(1, "VAMP") for _ in range(3)])
-            check(f"{shape}: Pk-pk {AMP} V set", abs(pk - AMP) <= 0.06 * AMP, f"{pk:.3f} V")
+            if not (fh and shape == "SQU"):
+                check(f"{shape}: Pk-pk {AMP} V set", abs(pk - AMP) <= 0.06 * AMP, f"{pk:.3f} V")
             check(f"{shape}: Amplitude", abs(amp - AMP) <= 0.06 * AMP and amp <= pk * 1.01, f"{amp:.3f} V (Pk-pk {pk:.3f})")
         s.write("SOUR:FUNC ARB")
         for w, name in enumerate(SHAPES):
@@ -115,7 +119,7 @@ def main():
             lo, hi = sorted((off, off + gain))  # from the fit: some shapes reach an end only in a spike a sample can miss
             check(f"{name}: levels -{AMP / 2} .. +{AMP / 2} V", abs(lo + AMP / 2) <= 0.035 * AMP and abs(hi - AMP / 2) <= 0.035 * AMP,
                   f"{lo:+.3f} .. {hi:+.3f} V")
-            check(f"{name}: form as genwave.c", r <= 0.03 and abs(abs(gain) - AMP) <= 0.06 * AMP,
+            check(f"{name}: form as genwave.c", r <= 0.03 and abs(gain - AMP) <= 0.06 * AMP,
                   f"residual {100 * r:.1f} % of the swing, gain {gain:+.3f} V, offset {off:+.3f} V")
         if not a.ble:  # the block is USB only
             steps = (0, 4095, 1365, 2730, 1365)  # no symmetry: a reversed or shifted table can't pass as this one
@@ -133,11 +137,6 @@ def main():
             time.sleep(1.0)
             f = float(np.median([s.measure(1, "FREQ") for _ in range(3)]))
             check("uploaded table, 20 points at 20 MS/s: 1 MHz", abs(f - 1e6) <= 5e3, f"{f:.0f} Hz")
-    finally:
-        for k, v in was.items():
-            if k != "OUTP":
-                s.write(f"{k} {v}")
-        s.write(f"OUTP {was['OUTP']}")
     print(f"{fails} check(s) failed" if fails else "all checks passed")
     sys.exit(1 if fails else 0)
 
