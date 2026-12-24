@@ -10,6 +10,7 @@
 #include "meteralarm.h"
 #include "meterclamp.h"
 #include "meterloop.h"
+#include "scope.h"
 #include "timebase.h"
 #include "ui/fonts.h"
 #include "ui/gen_screen.h"
@@ -1291,6 +1292,40 @@ static void test_prof(void) {
     CHECK(fake_ticks == before);
 }
 
+// The scope's settings by id: two rows with one id read and set each other's (Trigger > UART's and FFT's did, 2026-12-24)
+static const char *by_id[0x200];  // their names: Trigger's rows are rebuilt in place
+static unsigned ids;
+static void walk_ids(const ui_page_t *p) {
+    for (int i = 0; i < p->count; i++) {
+        const ui_item_t *it = &p->items[i];
+        if (it->kind == UI_ITEM_MENU) {
+            walk_ids(it->ref);
+            continue;
+        }
+        CHECK(it->id && it->id < 0x200);
+        if (!it->id || it->id >= 0x200) continue;
+        const char *was = by_id[it->id];
+        if (was && strcmp(was, it->name)) printf("id 0x%X: %s and %s\n", it->id, was, it->name);
+        CHECK(!was || !strcmp(was, it->name));
+        by_id[it->id] = it->name;
+        ids += !was;
+    }
+}
+static void test_ids(void) {
+    ui_acq_offer(true, true, true);
+    ui_disp_offer(true);
+    ui_trigout_offer(true);
+    ui_serial_offer(true);
+    for (unsigned k = 0; k < UI_TRIG_KINDS; k++) {
+        ui_trig_rows(true, k);  // a kind gives its rows names of its own
+        memset(by_id, 0, sizeof by_id);
+        ids = 0;
+        walk_ids(&ui_settings_menu);
+        walk_ids(&ui_analyze_menu);
+        CHECK(ids > 80 && by_id[UI_TRGOUT] && !by_id[UI_SER_EVENT] == (k != SCOPE_TK_SERIAL));
+    }
+}
+
 int main(void) {
     gfx_init(frame);
     test_prof();
@@ -1322,6 +1357,7 @@ int main(void) {
     test_grid();
     test_menu_jump();
     test_progress();
+    test_ids();
     if (failures) {
         printf("%d failures\n", failures);
         return 1;
