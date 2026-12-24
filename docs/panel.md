@@ -61,6 +61,11 @@ version where it matters (the triangle from 0.20.0). The profile comes from `SYS
 and stepped from, scope to meter and back in place. Not tried: with a signal, a Bode sweep, over BLE. The meter's 4-20 mA loop and `WAV:POIN:MODE MEAN` are ours too but
 off in the adapter: the panel's HD mean also wants the Display menu's `REDUCTION` row, which we lack, and the loop is untried.
 
+**Panel 0.56.0** (merged into the fork on 2026-12-24; its own checks pass, not yet tried on a scope): it offers every decoder protocol to every
+device, so the adapter lists ours (`decoder.protocols`) and the fork's Decoder tab shows only those. New for FreeHDS: GND coupling, either edge
+(only with our gateware, told by `SEGM` in `SYST:CAP?`), no Temperature button. Since 0.55.2 upstream's own panel also takes other firmware that
+follows its draft `COMMANDS.md`; FreeHDS stays on the fork for now ([porting.md](upstream/porting.md#decided-dont-propose-again), 2026-12-24).
+
 What the panel asks and FreeHDS doesn't answer yet (it copes: single queries, hidden or default controls). These are the
 work the upstream job's panel reviews port:
 
@@ -72,12 +77,15 @@ work the upstream job's panel reviews port:
   `TRIG:LEV:LOW|HIGH` are `-241`. Under our gateware all of them are answered, with pulse, runt, slope and ours
   (window, timeout, Nth edge, UART as `SBUS1`; [scpi.md](scpi.md)). Our runt has no width condition: `TRIG:MODE RUNT` is taken
   whatever `TRIG:WHEN` holds, and only a `TRIG:WHEN` other than `ANY` sent while Runt is set answers `-221`
-- either edge under our gateware (`TRIG:EDGE:SLOP?` answers `EITH`): the panel knows `POS` and `NEG` and takes any
-  other word as `POS` (`src/io/scopeSettings.ts`), so it shows rising
-- `SYST:DMM:TEMP:*` and `DMM:CONF:TEMP`: there is no thermocouple function (removed 2026-12-01). The panel still offers Temperature:
-  a click gives `-113` and it goes back to the function in force
+- either edge under our gateware (`TRIG:EDGE:SLOP?` answers `EITH`): the panel's word is `RFAL`, which the fork translates both ways since
+  0.56.0; upstream's panel takes `EITH` as `POS` and shows rising
+- `SYST:DMM:TEMP:*` and `DMM:CONF:TEMP`: there is no thermocouple function (removed 2026-12-01). The fork offers no Temperature
+  since 0.56.0; before, a click gave `-113` and it went back to the function in force
 - `DMM:FUNC2 FREQ`, which the panel sends by itself with every read of the meter's settings, for OpenOSC's frequency beside
   AC volts: refused (`-113`, not shown), as our `FUNC2` puts the frequency in the volts' place
+- decoder settings we don't have: `DEC:UART:BITO`, `DEC:RS232:THR`, `DEC:RS485:THR`, `DEC:CAN:THR`, `DEC:SPI:BITS|WORD|PAUS|POIN`,
+  `DEC:THR:CHAN<n>`, `DEC:HYST*`, and 9 data bits, Mark or Space parity and 1.5 stop bits. The fork's adapter lists them (`decoder.lacks`)
+  since 2026-12-24, so they are neither shown nor sent; a decoder command added here comes off that list
 - an unknown query is answered `error`; OpenOSC raises `-113` and sends nothing
 
 **Answered since (after v0.21.1; checked with the panel fork on an HDS242S over USB, 2026-12-21: every function button, a range and Auto,

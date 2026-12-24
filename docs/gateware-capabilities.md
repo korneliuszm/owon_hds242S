@@ -147,7 +147,7 @@ and likely past the LUTs. Ways out, in order of preference:
 ## Several images
 
 The 2 MB configuration flash holds two full images in the dual-boot layout (the golden one stock's), with about
-480 KB free after them; bitgen's compression may make room for a third. Multi boot reloads in a fraction of a second (*likely*;
+450 KB free after them: no room for a third, as TD can't compress for this chip (2026-12-23; [plan for several images](gateware-images.md)). Multi boot reloads in a fraction of a second (*likely*;
 configuration time not measured), so modes could get their own images: a deep-memory scope, a persistence
 scope, or a tiny image for the meter screen that saves battery. Only if one image can't do it all.
 

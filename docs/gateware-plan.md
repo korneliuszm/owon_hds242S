@@ -210,7 +210,7 @@ without a soak run (owner). What an HDS25S might show differently: the ADC clock
 - **Segments, averaging, trigger out** (owner, 2026-12-20): Single fills the memory once, Run keeps the newest; a segment spans 16 divisions; averages 2x to 32x;
   trigger out on the compensation terminal or Gen Out, as the user picks; the generator as trigger source with 8 ns of jitter.
 - **The generator's sweep and burst: maybe, later** (owner, 2026-12-20).
-- **Serial triggers, UART first** (owner, 2026-12-23: on hardware I2C waits for a second signal source; both 2026-12-20), in an image of their own; UART is [built and run on an HDS242S](gateware-design.md#serial-triggers-uart): a byte, a framing or
+- **Serial triggers, UART first** (owner, 2026-12-23: on hardware I2C waits for a second signal source; both 2026-12-20), in an image of their own ([plan](gateware-images.md)); UART, in the one image so far, is [built and run on an HDS242S](gateware-design.md#serial-triggers-uart): a byte, a framing or
   parity error; an address, a data byte, a missing acknowledge. SPI and CAN if there is room. Live decoding stays out (the MCU decodes the record).
 - **Owon's gateware stays supported** (provisional, 2026-12-19): it is what the FPGA falls back on and what refused units keep; dropping it would
   save about 5 KB of fast flash for `scope_hw_stock.c`, which can move to the slow flash instead once ours is the normal one.

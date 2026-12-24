@@ -331,8 +331,9 @@ static const struct cont disp_rows[] = {
     {"GRID", UI_DISP_GRID, off_on, 0, 0},
     {"TIMECURSORS", UI_DISP_CURSORS, off_on, 0, 0},  // one Cursors row here shows both pairs of lines
     {"VOLTAGECURSORS", UI_DISP_CURSORS, off_on, 0, 0},
-    {"PERSISTENCE", UI_DISP_PERSIST, persists, 0, 0},  // these three greyed (-221) under stock's gateware
+    {"PERSISTENCE", UI_DISP_PERSIST, persists, 0, 0},  // these four greyed (-221) under stock's gateware
     {"INTERPOLATION", UI_DISP_INTERP, interps, 0, 0},  // and without FEATURES bit 9
+    {"THINTRACE", UI_DISP_THIN, off_on, 0, 0},  // ours (OpenOSC has none), and without bit 11
     {"CLEAR", UI_DISP_CLEAR, NULL, 0, 0},
     // OpenOSC's shift of a channel's drawn trace beside CHAN:OFFS, 1/1000 of the screen's height: we have none
     {"POSITION1", ROW_VIEW_SHIFT, NULL, VIEW_SHIFT_NONE, VIEW_SHIFT_NONE},

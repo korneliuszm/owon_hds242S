@@ -358,6 +358,7 @@ static int32_t op_get(uint16_t id) {
     case UI_DISP_CURSORS: return sk_cursors()->on;
     case UI_DISP_PERSIST: return scope_persist() && scope_can_persist();
     case UI_DISP_INTERP: return scope_sinc() && scope_can_sinc();  // Linear, Sinc
+    case UI_DISP_THIN: return scope_thin() && scope_can_thin();
     case UI_TB_SCALE: return (int32_t)timebase_nearest(si.timebase);  // the list's index (test_timebase checks the lists)
     case UI_TB_FINE: return scope_vernier();
     case UI_TB_POS: {  // hundredths of a division, saturated; past the editor's range the row is read-only (menu.c)
@@ -500,6 +501,7 @@ SLOW static void op_set(uint16_t id, int32_t v) {
     case UI_DISP_CURSORS: sk_cursors_set(v != 0); break;  // on: the arrows move them
     case UI_DISP_PERSIST: scope_set_persist(v != 0); break;
     case UI_DISP_INTERP: scope_set_sinc(v != 0); break;
+    case UI_DISP_THIN: scope_set_thin(v != 0); break;
     case UI_TB_SCALE: {
         struct scope_info si;
         scope_info(&si);
@@ -653,6 +655,7 @@ static bool op_enabled(uint16_t id) {
     if (id == UI_CH1_FINE || id == UI_CH2_FINE) return scope_can_fine();
     if (ser_row(id)) return ser_enabled(id);
     if (id == UI_DISP_INTERP) return scope_can_sinc();  // a case more made the switch a table, 0.3 KB larger
+    if (id == UI_DISP_THIN) return scope_can_thin();
     switch (id) {
     case UI_TRIG_LEVEL: case UI_TRIG_COUPLING: return op_get(UI_TRIG_SOURCE) != 2;  // Gen has neither
     case UI_TRGOUT: case UI_TRGOUT_INVERT: return true;

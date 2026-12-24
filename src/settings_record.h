@@ -73,7 +73,10 @@ struct settings_timed {
     uint32_t high, low;  // gentime.h's thousandths, its unit in bits 24-25; 0: the default
     uint8_t on;          // 1: it is the shape while gen_shape holds the pulse, which older builds play
     uint8_t check;       // settings_set_timed's
-    uint8_t spare[6];    // zero, any content accepted: for later fields of this block
+    // Zero until 2026-12-24, any content accepted: Display > Thin trace, 1 on, anything else off. Upstream keeps it at
+    // offset 251, where our records hold Decode > Show as Dec (spare_e)
+    uint8_t thin;
+    uint8_t spare[5];    // zero, any content accepted: for later fields of this block
 };
 #define SETTINGS_TIMED_HIGH ((struct gentime){1000, GENTIME_MS})  // 1 ms in every 10
 #define SETTINGS_TIMED_LOW ((struct gentime){9000, GENTIME_MS})

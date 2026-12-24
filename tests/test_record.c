@@ -348,8 +348,7 @@ int main(void) {
         CHECK(store(&fl, &sw, sizeof sw) && load(&fl, &r, &defaults) == ALL && r.interp == v && r.gen_tri == 1 && r.dec_ascii == 1);
     }
     CHECK(store(&fl, &sw, 248) && load(&fl, &r, &defaults) == 9 && r.interp == 0);  // a shorter record: Sinc
-    sw.gen_tri = 0, sw.interp = 0, sw.spare_e = 0x77;  // the spare byte: any content
-    CHECK(store(&fl, &sw, sizeof sw) && load(&fl, &r, &defaults) == ALL && r.dec_ascii == 1);
+    sw.gen_tri = 0, sw.interp = 0;
 
     // The trigger point's place at 252: its own block, so a 136-byte record (0.19.0's) or 252 bytes give the centre and a
     // bad one nothing else
@@ -434,6 +433,13 @@ int main(void) {
         CHECK(store(&fl, &bad, sizeof bad) && load(&fl, &r, &defaults) == ALL - 1);
         CHECK(memcmp(&r, &u, SETTINGS_V1M_LEN) == 0 && !settings_timed(&r.timed, &hi, &lo) && lo.milli == 9000);
     }
+    // Thin trace in its first spare byte (2026-12-24): off in the builds before, any content keeps the block, and Show as
+    // Dec at 251, where upstream keeps it, stays Dec
+    CHECK(offsetof(struct settings_timed, thin) == 10 && defaults.timed.thin == 0);
+    u.timed.thin = 0x77, u.spare_e = 1;
+    CHECK(store(&fl, &u, sizeof u) && load(&fl, &r, &defaults) == ALL && r.timed.thin == 0x77 && r.spare_e == 1);
+    CHECK(settings_timed(&r.timed, &hi, &lo) && hi.milli == GENTIME_MILLI_MAX);
+    u.timed.thin = 0, u.spare_e = 0;
     struct settings_timed strange = {.high = 999, .low = 3U << 24 | 5000, .on = 2};  // under 1 us; no such unit
     CHECK(!settings_timed(&strange, &hi, &lo) && hi.milli == 1000 && hi.unit == GENTIME_MS && lo.milli == 9000 && lo.unit == GENTIME_MS);
     // Dim after's two longest: 5 min in the core, which the builds before take, and the choice here while the core says so
