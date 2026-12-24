@@ -9,6 +9,8 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
 - **Thin trace** (FreeHDS's own FPGA design, needs the image of release `thin-trace-test1` or later; by Korneliusz, issue #10; merged from FreeHDS's `thin-trace` branch; checked by its author on an HDS242S, not yet on the V12): Settings > Display > Thin trace, or
   `DISP:CONT THINTRACE,ON`, draws the traces with a pen of one pixel instead of three. Off by default, kept over power-off;
   muted with an older FPGA image.
+- **The OpenOSC Panel's Decoder shows what the scope decodes**, for every protocol: `DEC:RES?` and `DEC:DATA?` now answer in OpenOSC's
+  forms (18 fields; CSV with named columns, a row a frame or transaction). Their earlier replies are `DEC:RES:RAW?` and `DEC:DATA:RAW?`.
 
 - Meter: F4 is a **battery test**. It notices the battery by itself, names what it is by its voltage (AA / AAA, Li-ion 18650, lithium packs
   2S, 3S, 4S and 6S) and shows a large battery with a coloured bar and a face: green, yellow or red. The kind and the voltage stand small under it. It also tells no battery,

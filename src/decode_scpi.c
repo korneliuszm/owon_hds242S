@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "autouart_app.h"
+#include "decode_csv.h"
 #include "deepread.h"
 #include "hot.h"
 #include "scope.h"
@@ -448,7 +449,7 @@ static void hexv(scpi_out_t *o, uint32_t v, unsigned digits) {  // at least `dig
 static void hex2(scpi_out_t *o, unsigned v) { hexv(o, v & 0xFFU, 2); }
 
 // UART, RS-232 and RS-485 data in DEC:UART:RAD's radix (owner, 2026-12-20): ASCII as the character, a space "SP",
-// CR, LF, TAB "HT" and NUL by name, anything else not printable (and full, a comma: DEC:DATA? is CSV) in hex;
+// CR, LF, TAB "HT" and NUL by name, anything else not printable (and full, a comma: DEC:DATA:RAW? is CSV) in hex;
 // decimal 0-255. HEX (the default) as all the others.
 static uint8_t radix = DECODE_HEX;
 enum decode_radix decode_radix(void) { return (enum decode_radix)radix; }
@@ -616,11 +617,11 @@ static const char *const proto_names[] = {"OFF", "UART", "I2C", "SPI", "RS232", 
 static const char *const state_names[] = {"NONE", "OK", "NOSIGNAL", "TIMEOUT", "SLOW", "BUSY"};
 static enum decode_proto last_on = DECODE_UART;  // what DEC:STAT ON turns back on
 
-// DEC:DATA?: the last decode (the scope screen decodes every DECODE_MS while a protocol is on) as a CSV block, one line
+// DEC:DATA:RAW?: the last decode (the scope screen decodes every DECODE_MS while a protocol is on) as a CSV block, one line
 // an item: "start,end,value,flags,text" (record samples, hex, decode.h's DEC_F_*, the item as the table shows it).
 // Protocol OFF: -221; none since the last settings change (or it timed out): NAN and -230; no signal or too slow: an
-// empty block (DEC:RES? says why).
-static int q_data(const scpi_req_t *req, scpi_out_t *out) {
+// empty block (DEC:RES:RAW? says why).
+static int q_data_raw(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
     if (cfg.proto == DECODE_OFF) return ERR_STATE;
     if (!fresh || closed()) {
@@ -647,10 +648,10 @@ static int q_data(const scpi_req_t *req, scpi_out_t *out) {
     return SCPI_OK;
 }
 
-// DEC:RES? -> status,protocol,events (OpenOSC's first three) then ours: rate Hz, baud, low, high, low2, high2 (levels in
+// DEC:RES:RAW? -> status,protocol,items, then rate Hz, baud, low, high, low2, high2 (levels in
 // counts), overflow (1: more items than DECODE_MAX), inverted (1: CAN read the other way round, run_can). Status: OK,
 // NONE (nothing captured yet), NOSIGNAL, SLOW (under 4 samples a bit), TIMEOUT, BUSY.
-static int q_result(const scpi_req_t *req, scpi_out_t *out) {
+static int q_result_raw(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
     scpi_out_str(out, state_names[st.state]);
     scpi_out_bytes(out, ",", 1);
@@ -661,6 +662,51 @@ static int q_result(const scpi_req_t *req, scpi_out_t *out) {
         scpi_out_bytes(out, ",", 1);
         scpi_out_int(out, v[i]);
     }
+    return SCPI_OK;
+}
+
+// DEC:RES? and DEC:DATA? in OpenOSC's forms (its panel takes no other): 18 fields, and CSV rows under a header, one a
+// frame. NAN and -230 without a result, as there. A try that found the buffer busy leaves the last result standing.
+static bool has_result(void) { return cfg.proto != DECODE_OFF && fresh; }
+static enum decode_state result_state(void) { return st.state == DECODE_BUSY ? done_state : st.state; }
+static int no_result(scpi_out_t *out) {
+    scpi_out_str(out, "NAN");
+    scpi_error_push(-230);
+    return SCPI_OK;
+}
+
+// status,protocol,events,lost,dropped,overflows,clipped,processed,samples,generation,sequence,time us,origin,fingerprint,
+// settings hash,rate numerator,denominator,revision. No signal is a result without events; too slow is its "timing".
+SLOW static int q_result(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    if (!has_result()) return no_result(out);
+    enum decode_state s = result_state();
+    uint32_t hash = 2166136261U;  // FNV-1a
+    for (unsigned i = 0; i < sizeof cfg; i++) hash = (hash ^ ((const uint8_t *)&cfg)[i]) * 16777619U;
+    scpi_out_str(out, s == DECODE_SLOW ? "timing" : "done");
+    scpi_out_bytes(out, ",", 1);
+    scpi_out_str(out, proto_names[st.proto]);
+    long n = s == DECODE_OK ? (long)decode_csv_rows(res.item, res.n, st.proto) : 0, len = (long)st.len, k = (long)st.captures;
+    long v[] = {n, res.overflow, 0, 0, 0, len, len, k, k, 0, st.trig};
+    for (unsigned i = 0; i < sizeof v / sizeof v[0]; i++) {
+        scpi_out_bytes(out, ",", 1);
+        scpi_out_int(out, v[i]);
+    }
+    scpi_out_str(out, ",0x00000000,0x");
+    hexv(out, hash, 8);
+    scpi_out_bytes(out, ",", 1);
+    scpi_out_int(out, (long)(st.rate_hz + 0.5));
+    scpi_out_str(out, ",1,");
+    scpi_out_int(out, k);
+    return SCPI_OK;
+}
+
+SLOW static int q_data(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    if (!has_result() || closed()) return no_result(out);
+    scpi_out_t t = {.buf = (char *)deep_buffer(), .cap = DEEP_LEN};
+    decode_csv(&t, res.item, result_state() == DECODE_OK ? res.n : 0, st.proto, st.rate_hz, st.trig);
+    scpi_out_block(out, t.buf, t.len);
     return SCPI_OK;
 }
 
@@ -963,6 +1009,8 @@ static const scpi_cmd_t cmds[] = {
     {":DECode:PROTocol", s_proto_stale, q_proto, NULL},
     {":DECode:RESult", NULL, q_result, NULL},
     {":DECode:DATA", NULL, q_data, NULL},
+    {":DECode:RESult:RAW", NULL, q_result_raw, NULL},
+    {":DECode:DATA:RAW", NULL, q_data_raw, NULL},
     {":DECode:UART:SCAN", au_scpi_set, NULL, NULL},
     {":DECode:UART:SCAN:STATus", NULL, au_scpi_query, NULL},
     {":DECode:UART:SCAN:RESult", NULL, au_scpi_query, (void *)1},

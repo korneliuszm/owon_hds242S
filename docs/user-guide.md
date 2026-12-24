@@ -469,7 +469,7 @@ the record does is skipped, as its break isn't seen.
 CAN reads a transceiver's RXD pin on the Source channel (Input `Receiver`), or the bus itself with CANH on CH1 and
 CANL on CH2 (Input `CH1-CH2`). Bit rate Auto finds the rate; the timebase must give 4 samples a bit or more (the tag
 says "too slow" otherwise). Each frame shows its ID (`ID123`, 29-bit IDs in 8 digits, `R` a remote frame), the data bytes and the CRC
-(`CK1A2B`), red on a stuff error or a wrong CRC; `DEC:DATA?` adds `-` when no node acknowledged it. A frame that
+(`CK1A2B`), red on a stuff error or a wrong CRC; `DEC:DATA:RAW?` adds `-` when no node acknowledged it. A frame that
 starts before the record does is skipped. CAN FD frames show `FD123` for their ID and up to 64 data bytes; their data
 phase is read at `DEC:CAN:FD:BITR` (default 2 Mbit/s). On an FD bus set Bit rate: Auto would find the data rate.
 One bus wire on a probe works too (Input `Receiver`, its ground clip on the bus's ground), and so do swapped leads with
@@ -499,14 +499,14 @@ holds about 13 LEDs; move the trigger to see later ones. Four-byte (RGBW) LEDs a
 Decode > **View** Table shows the frames as a table over the whole grid instead of the strip (the traces are hidden; kept
 over power-off; `SYST:SET "scope.decoder.view","table"|"annotations"`): the tag and which rows show (`21-34 of 120`),
 then a row a frame with its number, its time from the trigger (from the record's start in roll mode; µs, ms or s by the
-record's length), the value as `DEC:DATA?` gives it (I2C `S50W+`: start, address, R/W, ACK; `!` a framing error, `?` a
+record's length), the value as `DEC:DATA:RAW?` gives it (I2C `S50W+`: start, address, R/W, ACK; `!` a framing error, `?` a
 parity error) and for UART the character. Errors and a missing ACK are red. While the table shows, Up/Down scroll it a
 row (held: faster) and Left/Right a page, so F1-F3 don't own the arrows (View Strip or Back gives them back, and the waveform). Running, it follows each
 new capture every 0.5 s; stop to read one capture at leisure. I2C and SPI are only host-tested; UART is checked on the loopback.
 
 Decode > **Show as** (UART, RS-232, RS-485): the data bytes in Hex (default), ASCII or Dec, on the strip, in the table and
-in `DEC:DATA?`'s text (`DEC:UART:RAD HEX|ASC|DEC`; kept over power-off). ASCII shows a printable byte as its character,
-a space as `SP`, CR, LF, `HT` (tab) and `NUL` by name, and anything else in hex (in `DEC:DATA?` a comma too, as the reply
+in `DEC:DATA:RAW?`'s text (`DEC:UART:RAD HEX|ASC|DEC`; kept over power-off). ASCII shows a printable byte as its character,
+a space as `SP`, CR, LF, `HT` (tab) and `NUL` by name, and anything else in hex (in `DEC:DATA:RAW?` a comma too, as the reply
 is CSV).
 
 Choose the timebase so a record holds enough samples per bit. With Owon's FPGA design (8000 samples):
