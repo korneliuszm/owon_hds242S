@@ -11,6 +11,7 @@
 #include "fault.h"
 #include "fpga.h"
 #include "fpga_bench_scpi.h"
+#include "gd32f303.h"
 #include "gen.h"
 #include "hot.h"
 #include "ilv.h"
@@ -382,6 +383,22 @@ SLOW static int q_temp(const scpi_req_t *req, scpi_out_t *out) {
     return SCPI_OK;
 }
 
+// :DEBug:CHIP?: what the MCU says it is, "<flash KB>,<SRAM KB>,<DBG_ID, hex>,<0 or 1>" (the words at 0x1FFFF7E0 and
+// 0xE0042000). The last: a probe has enabled debugging since power-on (DHCSR C_DEBUGEN,
+// which only power-on clears), as some chips show DBG_ID to the CPU only then
+SLOW static int q_chip(const scpi_req_t *req, scpi_out_t *out) {
+    (void)req;
+    uint32_t memory = *(const volatile uint32_t *)0x1FFFF7E0U, id = *(const volatile uint32_t *)0xE0042000U;
+    char hex[] = ",0x00000000,";
+    for (int i = 0; i < 8; i++) hex[10 - i] = "0123456789ABCDEF"[id >> 4 * i & 15U];
+    scpi_out_int(out, (long)(memory & 0xFFFFU));
+    scpi_out_str(out, ",");
+    scpi_out_int(out, (long)(memory >> 16));
+    scpi_out_str(out, hex);
+    scpi_out_int(out, (CoreDebug->DHCSR & CoreDebug_DHCSR_C_DEBUGEN_Msk) != 0);
+    return SCPI_OK;
+}
+
 // :DEBug:FAULT: an undefined instruction, to check the fault screen (the scope powers off about 19 s later)
 static int s_fault(const scpi_req_t *req) {
     (void)req;
@@ -406,6 +423,7 @@ static const scpi_cmd_t cmds[] = {
     {":DEBug:ILV:CLEar", s_ilv_clear, NULL, NULL},
     {":DEBug:ILV", s_ilv, q_ilv, NULL},
     {":DEBug:PC3", NULL, q_pc3, NULL},
+    {":DEBug:CHIP", NULL, q_chip, NULL},
     {":DEBug:TEMPerature", NULL, q_temp, NULL},
 };
 
