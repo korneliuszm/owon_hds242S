@@ -42,6 +42,7 @@ typedef struct {
     char clamp[16];        // a current clamp's factor, "100mV/A"; "" for none
     uint8_t batt;          // the battery test (battest.h) in place of the reading: enum battest_state + 1; 0 off
     uint8_t batt_percent;  // its bar
+    const char *batt_kind; // what it is by its voltage, "" unknown
     char batt_volts[12];   // "1.52 V"; "" while it waits
     const char *note;      // a note under the reading: "SETTLING", "FAILED", "MISMATCH" (only with -DMETER_NOTES); NULL for none
     uint8_t note_colour;

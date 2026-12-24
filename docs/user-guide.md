@@ -737,21 +737,27 @@ the value in the digits and the current in the state row) and Reset to 0-100%. T
 itself, as any current function, is not taken up at power-on. Over SCPI: `CONF:LOOP` and the `SYST:DMM:CONT LOOP...`
 rows ([SCPI](scpi.md)).
 
-<a id="battery-test"></a>**Battery test** (F4; not yet checked on a scope): red lead (V jack) on a single AA cell's +, black (COM) on its -. The scope notices the cell by itself, and
-the picture says the result without reading: a large battery with a coloured bar, a face, and small under them a word and the voltage.
+<a id="battery-test"></a>**Battery test** (F4; not yet checked on a scope): red lead (V jack) on the battery's +, black (COM) on its -. The scope notices the battery by itself, and
+the picture says the result without reading: a large battery with a coloured bar and a face (green and happy, yellow and straight, red and sad). Small under them stand a word, what the
+battery is by its voltage, and the voltage.
 
-| Voltage | Shows |
-|---|---|
-| within 0.2 V of zero | Nothing connected: a grey battery with the two leads. A cell with less than 0.2 V left looks the same |
-| 0.2 to 1.1 V | Red, a sad face: empty |
-| 1.1 to 1.35 V | Yellow, a straight face: getting low |
-| 1.35 to 1.9 V | Green, a happy face: good |
-| 1.9 V and more | A crossed-out battery and the warning triangle: not a single cell (a 9 V block, a lithium cell) |
-| -0.2 V and less | The + at the other end and two arrows: turn the battery around |
+| Voltage | Taken for | Red below | Green from |
+|---|---|---|---|
+| 0.2 to 1.9 V | AA / AAA | 1.1 V | 1.35 V |
+| 2.5 to 4.45 V | Li-ion 18650 (any single lithium-ion or LiPo cell) | 3.45 V | 3.7 V |
+| 5.5 to 8.55 V | Li-ion pack 2S | 6.9 V | 7.4 V |
+| 9.9 to 12.9 V | Li-ion pack 3S | 10.35 V | 11.1 V |
+| 12.9 to 17.2 V | Li-ion pack 4S | 13.8 V | 14.8 V |
+| 17.2 to 26.2 V | Li-ion pack 6S | 20.7 V | 22.2 V |
 
-The bar is the voltage's place between 0.9 and 1.5 V. A result needs two readings in a row within 50 mV, so a contact being made shows nothing false, and it changes
-only 10 mV past a limit. **It is an estimate:** the meter puts no load on the cell, and a tired one can recover its voltage at rest. The limits are for alkaline and zinc-carbon cells;
-a charged NiMH rechargeable rests at 1.2 to 1.35 V and shows yellow though it is full. The test is DC V with a view of its own, so any voltage the volts input takes is safe there, and the voltage
+Within 0.2 V of zero nothing is connected (a grey battery with the two leads; a dead cell, or a pack whose protection has switched off, looks the same). 8.55 to 9.9 V is a 9 V block or an empty 3S pack:
+a question mark and no verdict, as between the kinds above (1.9 to 2.5 V, 4.45 to 5.5 V). From 26.2 V on it shows a crossed-out battery and the warning triangle, and from -0.2 V down the + at the other end
+and two arrows: turn the battery around.
+
+The bar is the voltage's place between 0.9 and 1.5 V, or 3.3 and 4.2 V for each lithium cell. A result needs two readings in a row within 50 mV for each cell, so a contact being made shows nothing false, and it changes
+only 10 mV for each cell past a limit. **Kind and state are estimates from the voltage alone:** the meter puts no load on the battery, and a tired one can recover its voltage at rest.
+A charged NiMH rechargeable rests at 1.2 to 1.35 V and shows yellow though it is full. A 3 V coin cell and a LiFePO4 cell show as an empty 18650. An over-discharged 4S pack (3.2 V a cell and less) shows as a full 3S, a 5S pack as an
+emptier 6S, a 12 V lead battery as a 3S: check the pack's label before charging. The test is DC V with a view of its own, so any voltage the volts input takes is safe there, and the voltage
 warning still shows. F1 goes to DC V's own screen, F2 and F3 to their functions; the other meter keys do nothing in it. At power-on the meter comes back in DC V. Over SCPI:
 `CONF:BATT`, and `CONF:VOLT:DC` for DC V's own screen.
 
@@ -791,7 +797,7 @@ Back and a range chosen by hand (a key, `:DMM:RANGE`) restart the statistics, an
 | F1 (V) | DC V; again: AC V; again: AC Hz (frequency of the AC input, with Hz, kHz or MHz, once enabled; no range keys there); again: DC mV; again: AC mV; again: DC V |
 | F2 (Res/Cap) | Resistance, then continuity, then diode, then capacitance |
 | F3 (A) | Current, DC 10 A; again: AC 10 A (and back). The A jack |
-| F4 (Battery, mA) | The [battery test](#battery-test) for an AA cell. From a current function: DC mA, then AC mA (the mA jack) |
+| F4 (Battery, mA) | The [battery test](#battery-test): AA, AAA, 18650 and lithium packs. From a current function: DC mA, then AC mA (the mA jack) |
 | Measure | Range step (manual, then the next range, as Owon's key does) |
 | Auto | Autorange |
 | Down, Up | Show the trend, hide it (the big view) |

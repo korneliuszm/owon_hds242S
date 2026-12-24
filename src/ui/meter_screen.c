@@ -298,7 +298,8 @@ static void arrow(int y, int dir, uint8_t c) {
 }
 
 static void battery_test(const ui_meter_view_t *v) {
-    static const char *const words[] = {"Connect an AA battery", "Empty", "Getting low", "Good", "Not an AA battery", "Turn the battery around"};
+    static const char *const words[] = {"Connect a battery", "Empty", "Getting low", "Good", "Can't tell",
+                                        "Voltage too high", "Turn the battery around"};
     enum battest_state s = (enum battest_state)(v->batt - 1);
     if (s > BATTEST_REVERSED) return;
     const int left = CELL_X + 28, right = CELL_X + CELL_W - 28;
@@ -314,6 +315,10 @@ static void battery_test(const ui_meter_view_t *v) {
         sign(right, false, UI_TEXT);
         arrow(FACE_Y - 14, 1, UI_ACCENT);
         arrow(FACE_Y + 14, -1, UI_ACCENT);
+    } else if (s == BATTEST_UNSURE) {  // the voltage alone: no colour, no face
+        cell(UI_TEXT, false);
+        int w = gfx_text_width("?", &font_medium) * 4;
+        gfx_text_scaled(CELL_X + (CELL_W - w) / 2, FACE_Y - font_medium.height * 2, "?", &font_medium, UI_TEXT, 4);
     } else if (s == BATTEST_HIGH) {
         cell(UI_RED, false);
         for (int i = -24; i <= 24; i++) {  // crossed out
@@ -329,7 +334,11 @@ static void battery_test(const ui_meter_view_t *v) {
         face(s == BATTEST_GOOD ? 1 : s == BATTEST_LOW ? 0 : -1, c);
     }
     gfx_text_box(0, 154, GFX_W, 18, words[s], &font_medium, UI_TEXT, GFX_CENTRE);
-    gfx_text_box(0, 176, GFX_W, 18, v->batt_volts, &font_medium, UI_MUTED, GFX_CENTRE);
+    const char *kind = v->batt_kind ? v->batt_kind : "";  // "AA / AAA  1.58 V"
+    int kw = kind[0] ? gfx_text_width(kind, &font_medium) + 12 : 0;
+    int x = (GFX_W - kw - gfx_text_width(v->batt_volts, &font_medium)) / 2, y = gfx_text_top(176, 18, &font_medium);
+    gfx_text(x, y, kind, &font_medium, UI_TEXT);
+    gfx_text(x + kw, y, v->batt_volts, &font_medium, UI_MUTED);
 }
 
 void ui_meter_draw(const ui_meter_view_t *v) {

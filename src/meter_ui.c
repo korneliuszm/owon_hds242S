@@ -260,9 +260,10 @@ static void batt_fill(ui_meter_view_t *v) {
     copy(v->func, sizeof v->func, "BATTERY");
     v->ranged = v->autohold = v->held = v->rel = false;
     v->range[0] = v->clamp[0] = 0;
-    v->batt = (uint8_t)(batt.state + 1);
-    v->batt_percent = (uint8_t)battest_percent(batt.mv);
-    if (batt.state == BATTEST_WAIT) return;
+    v->batt = (uint8_t)(battest_state(&batt) + 1);
+    v->batt_percent = (uint8_t)battest_percent(&batt);
+    v->batt_kind = battest_kind(&batt);
+    if (battest_state(&batt) == BATTEST_WAIT) return;
     if (batt.mv >= 1000000) {
         copy(v->batt_volts, sizeof v->batt_volts, "OL");
         return;
@@ -375,7 +376,7 @@ static void fill(ui_meter_view_t *v, uint32_t now) {
     v->key_value[0] = fq ? "DC/AC/Hz" : "DC/AC";
     v->key_value[1] = UI_OHM_WIDE UI_SPEAKER UI_DIODE " F";
     v->key_value[2] = "DC/AC";
-    v->key_value[3] = cur ? "DC/AC/Loop" : "AA";  // F4 in current: mA DC, mA AC, the 4-20 mA loop
+    v->key_value[3] = cur ? "DC/AC/Loop" : "AA/Li-ion";  // F4 in current: mA DC, mA AC, the 4-20 mA loop
     v->key_sel = (int8_t)(meter_ui_battery() ? 3 : t == METER_DCV || t == METER_ACV || t == METER_FREQ || t == METER_DCMV || t == METER_ACMV ? 0
                           : t == METER_OHM || t == METER_CONT || t == METER_DIODE || t == METER_CAP ? 1
                           : t == METER_DCA || t == METER_ACA ? 2

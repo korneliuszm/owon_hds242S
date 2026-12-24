@@ -382,6 +382,10 @@ static void battery(void) {
     volts(-1500);
     volts(-1500);
     CHECK(view.batt == BATTEST_REVERSED + 1 && !strcmp(view.batt_volts, "-1.50 V"));
+    volts(3950);
+    volts(3950);
+    CHECK(view.batt == BATTEST_GOOD + 1 && !strcmp(view.batt_kind, "Li-ion 18650") && !strcmp(view.batt_volts, "3.95 V"));
+    shot("battery-18650");
     volts(70000);  // still the volts input: the voltage warning stays
     volts(70000);
     CHECK(view.batt == BATTEST_HIGH + 1 && view.hv);

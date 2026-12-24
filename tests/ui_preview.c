@@ -357,7 +357,7 @@ static void meter_cards(const char *f) {
     mv.key_value[0] = "DC/AC/Hz";
     mv.key_value[1] = UI_OHM_WIDE UI_SPEAKER UI_DIODE " F";
     bool amps = cur && !ma;
-    mv.key_value[2] = "DC/AC", mv.key_value[3] = cur ? "DC/AC/Loop" : "AA";
+    mv.key_value[2] = "DC/AC", mv.key_value[3] = cur ? "DC/AC/Loop" : "AA/Li-ion";
     mv.key_sel = (int8_t)(v ? 0 : res ? 1 : amps ? 2 : ma ? 3 : -1);
 }
 
@@ -543,18 +543,25 @@ static void meter_screens(const char *dir) {
 
     // the battery test (meter_ui.c batt_fill), a screen per state
     static const struct {
-        const char *name, *volts;
+        const char *name, *kind, *volts;
         uint8_t state, percent;
     } cells[] = {
-        {"meter-battery-wait", "", BATTEST_WAIT, 5},          {"meter-battery-good", "1.58 V", BATTEST_GOOD, 100},
-        {"meter-battery-low", "1.25 V", BATTEST_LOW, 60},     {"meter-battery-flat", "1.02 V", BATTEST_FLAT, 20},
-        {"meter-battery-high", "9.31 V", BATTEST_HIGH, 100},  {"meter-battery-reversed", "-1.52 V", BATTEST_REVERSED, 5},
+        {"meter-battery-wait", "", "", BATTEST_WAIT, 5},
+        {"meter-battery-good", "AA / AAA", "1.58 V", BATTEST_GOOD, 100},
+        {"meter-battery-low", "AA / AAA", "1.25 V", BATTEST_LOW, 60},
+        {"meter-battery-flat", "AA / AAA", "1.02 V", BATTEST_FLAT, 20},
+        {"meter-battery-18650", "Li-ion 18650", "3.95 V", BATTEST_GOOD, 70},
+        {"meter-battery-pack", "Li-ion pack 4S", "14.32 V", BATTEST_LOW, 30},
+        {"meter-battery-unsure", "9V block, or empty 3S pack", "9.31 V", BATTEST_UNSURE, 100},
+        {"meter-battery-high", "", "48.20 V", BATTEST_HIGH, 100},
+        {"meter-battery-reversed", "", "-1.52 V", BATTEST_REVERSED, 5},
     };
     for (unsigned i = 0; i < sizeof cells / sizeof cells[0]; i++) {
         meter_view("DC V", 0, "", "1.580", "V");
         strcpy(mv.func, "BATTERY");
         mv.big = true, mv.ranged = false, mv.key_sel = 3;
         mv.batt = (uint8_t)(cells[i].state + 1), mv.batt_percent = cells[i].percent;
+        mv.batt_kind = cells[i].kind;
         strcpy(mv.batt_volts, cells[i].volts);
         ui_meter_draw(&mv);
         save(dir, cells[i].name);
