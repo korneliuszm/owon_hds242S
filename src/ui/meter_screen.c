@@ -2,6 +2,7 @@
 
 #include <string.h>
 
+#include "../battest.h"
 #include "../meteralarm.h"
 
 // Rows below the status bar: the state row (HOLD, REL, auto hold; CURRENT and its jack), the digits with the unit
@@ -245,13 +246,102 @@ static void debug_line(const ui_meter_view_t *v, int y) {
     gfx_text_box(130, y, GFX_W - MARGIN - 130, 10, v->frame_hex, &font_small, UI_MUTED, GFX_RIGHT);
 }
 
+// --- the battery test: a battery with its bar, a face beside it, the voltage and a word under them. The picture alone
+// says it, for someone who can't read yet.
+#define CELL_X 34
+#define CELL_Y 46
+#define CELL_W 168
+#define CELL_H 92
+#define CELL_NUB_W 10
+#define CELL_NUB_H 36
+#define CELL_EDGE 4
+#define FACE_X 266
+#define FACE_Y (CELL_Y + CELL_H / 2)
+#define FACE_R 40
+
+static void disc(int cx, int cy, int r, uint8_t c) {
+    int w = r;
+    for (int y = 0; y <= r; y++) {
+        while (w * w + y * y > r * r + r) w--;
+        gfx_hline(cx - w, cy - y, 2 * w + 1, c);
+        gfx_hline(cx - w, cy + y, 2 * w + 1, c);
+    }
+}
+
+// MOOD: 1 happy, 0 neutral, -1 sad
+static void face(int mood, uint8_t c) {
+    disc(FACE_X, FACE_Y, FACE_R, c);
+    disc(FACE_X - 14, FACE_Y - 11, 5, UI_BLACK);
+    disc(FACE_X + 14, FACE_Y - 11, 5, UI_BLACK);
+    for (int dx = -20; dx <= 20; dx++) {
+        gfx_vline(FACE_X + dx, FACE_Y + 16 + mood * (6 - dx * dx / 30), 4, UI_BLACK);
+    }
+}
+
+// The outline, its + end at the right, or at the left when REVERSED
+static void cell(uint8_t c, bool reversed) {
+    gfx_round_fill(CELL_X, CELL_Y, CELL_W, CELL_H, c);
+    gfx_fill(CELL_X + CELL_EDGE, CELL_Y + CELL_EDGE, CELL_W - 2 * CELL_EDGE, CELL_H - 2 * CELL_EDGE, UI_BG);
+    gfx_fill(reversed ? CELL_X - CELL_NUB_W : CELL_X + CELL_W, FACE_Y - CELL_NUB_H / 2, CELL_NUB_W, CELL_NUB_H, c);
+}
+
+static void sign(int cx, bool plus, uint8_t c) {
+    gfx_fill(cx - 10, FACE_Y - 2, 21, 5, c);
+    if (plus) gfx_fill(cx - 2, FACE_Y - 10, 5, 21, c);
+}
+
+// An arrow 60 long between the signs, pointing right (DIR 1) or left
+static void arrow(int y, int dir, uint8_t c) {
+    int cx = CELL_X + CELL_W / 2, tip = cx + dir * 30;
+    gfx_fill(cx - 24, y - 2, 49, 5, c);
+    for (int i = 0; i <= 10; i++) gfx_vline(tip - dir * i, y - i, 2 * i + 1, c);
+}
+
+static void battery_test(const ui_meter_view_t *v) {
+    static const char *const words[] = {"Connect an AA battery", "Empty", "Getting low", "Good", "Not an AA battery", "Turn the battery around"};
+    enum battest_state s = (enum battest_state)(v->batt - 1);
+    if (s > BATTEST_REVERSED) return;
+    const int left = CELL_X + 28, right = CELL_X + CELL_W - 28;
+    if (s == BATTEST_WAIT) {  // where the leads go: red on +, the other on -
+        cell(UI_MUTED, false);
+        sign(left, false, UI_MUTED);
+        sign(right, true, UI_RED);
+        gfx_fill(CELL_X + CELL_W + CELL_NUB_W + 4, FACE_Y - 2, GFX_W - CELL_X - CELL_W - CELL_NUB_W - 4, 5, UI_RED);
+        gfx_fill(0, FACE_Y - 2, CELL_X - 4, 5, UI_MUTED);
+    } else if (s == BATTEST_REVERSED) {
+        cell(UI_TEXT, true);
+        sign(left, true, UI_RED);
+        sign(right, false, UI_TEXT);
+        arrow(FACE_Y - 14, 1, UI_ACCENT);
+        arrow(FACE_Y + 14, -1, UI_ACCENT);
+    } else if (s == BATTEST_HIGH) {
+        cell(UI_RED, false);
+        for (int i = -24; i <= 24; i++) {  // crossed out
+            gfx_hline(CELL_X + CELL_W / 2 + i - 4, FACE_Y + i, 9, UI_RED);
+            gfx_hline(CELL_X + CELL_W / 2 - i - 4, FACE_Y + i, 9, UI_RED);
+        }
+        ui_hv_mark(FACE_X - 40, FACE_Y - 34, 64);
+    } else {
+        uint8_t c = s == BATTEST_GOOD ? UI_GREEN : s == BATTEST_LOW ? UI_CH1 : UI_RED;  // as the scope's own battery icon
+        const int in = CELL_EDGE + 4;
+        cell(UI_TEXT, false);
+        gfx_fill(CELL_X + in, CELL_Y + in, (CELL_W - 2 * in) * v->batt_percent / 100, CELL_H - 2 * in, c);
+        face(s == BATTEST_GOOD ? 1 : s == BATTEST_LOW ? 0 : -1, c);
+    }
+    gfx_text_box(0, 154, GFX_W, 18, words[s], &font_medium, UI_TEXT, GFX_CENTRE);
+    gfx_text_box(0, 176, GFX_W, 18, v->batt_volts, &font_medium, UI_MUTED, GFX_CENTRE);
+}
+
 void ui_meter_draw(const ui_meter_view_t *v) {
     gfx_clip_reset();
     gfx_clear(UI_BG);  // never 0: the FPGA layer stays hidden on this screen
     status_bar(v);
     state_row(v);
     int stats_y;
-    if (v->big) {  // the digits centred down to the Min/Avg/Max row over the soft keys (and the debug line)
+    if (v->batt) {
+        battery_test(v);
+        stats_y = KEYS_Y;
+    } else if (v->big) {  // the digits centred down to the Min/Avg/Max row over the soft keys (and the debug line)
         stats_y = KEYS_Y - 6 - stats_h(v);
         int bar_y = stats_y - 3 - BAR_ROW_H;
         int bottom = (v->bar >= 0 ? bar_y : stats_y) - 4 - (v->debug ? DEBUG_H : 0);

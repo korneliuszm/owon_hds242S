@@ -82,7 +82,8 @@ bool meter_select(enum meter_func f, bool allow) {
     return true;
 }
 bool meter_range_step(void) { return true; }
-bool meter_autorange(void) { return true; }
+static int autoranges;
+bool meter_autorange(void) { return autoranges++, true; }
 void meter_hold(bool on) { meterfmt_session_hold(&ses, on); }
 bool meter_rel(bool on) { return meterfmt_session_rel(&ses, on); }
 void meter_clear_stats(void) { meterfmt_session_clear_stats(&ses); }
@@ -360,6 +361,76 @@ static void alarm(void) {
     CHECK(view.alarm == METERALARM_IDLE && beeps_in(5000) == 0 && current_selects == 0);
 }
 
+// --- the battery test ------------------------------------------------------------------------------------------
+static void battery(void) {
+    current_selects = 0;
+    feed_as(METER_OHM, UI_OHM, 1, 1000, 1, false);
+    CHECK(!strcmp(view.key_title[3], "Battery") && view.key_sel == 1 && !view.batt);
+    autoranges = 0;
+    meter_ui_key(KEY_F4, now);
+    pass(100);
+    CHECK(target == METER_DCV && view.batt == BATTEST_WAIT + 1 && !view.batt_volts[0] && view.key_sel == 3 && !strcmp(view.func, "BATTERY"));
+    shot("battery-wait");
+    volts(1);
+    volts(1583);
+    volts(1583);
+    CHECK(view.batt == BATTEST_GOOD + 1 && !strcmp(view.batt_volts, "1.58 V") && view.batt_percent == 100);
+    shot("battery-good");
+    volts(1250);
+    volts(1250);
+    CHECK(view.batt == BATTEST_LOW + 1 && !strcmp(view.batt_volts, "1.25 V"));
+    volts(-1500);
+    volts(-1500);
+    CHECK(view.batt == BATTEST_REVERSED + 1 && !strcmp(view.batt_volts, "-1.50 V"));
+    volts(70000);  // still the volts input: the voltage warning stays
+    volts(70000);
+    CHECK(view.batt == BATTEST_HIGH + 1 && view.hv);
+    feed_as(METER_DCV, "V", 1, 0, 3, true);
+    feed_as(METER_DCV, "V", 1, 0, 3, true);
+    CHECK(view.batt == BATTEST_HIGH + 1 && !strcmp(view.batt_volts, "OL"));
+
+    // Keys without a meaning in it do nothing; the meter chip gone, it waits
+    volts(1583);
+    volts(1583);
+    meter_ui_key(KEY_PLAY, now), meter_ui_key(KEY_TRIG, now), meter_ui_key(KEY_DOWN, now), meter_ui_key(KEY_F4, now);
+    meter_ui_hold(KEY_TRIG, now);
+    pass(100);
+    CHECK(view.batt == BATTEST_GOOD + 1 && !ses.hold && !ses.rel && !ses.autohold && !meter_ui_trend_shown());
+    link = METER_LINK_DOWN;
+    pass(100);
+    CHECK(view.batt == BATTEST_WAIT + 1);
+    link = METER_LINK_OK;
+
+    // F1 gives DC V's own screen, then its group with mV; back in the test an old reading isn't taken for a cell
+    meter_ui_key(KEY_F1, now);
+    pass(100);
+    CHECK(target == METER_DCV && !view.batt && !strcmp(view.func, "DC V") && view.key_sel == 0);
+    static const enum meter_func group[] = {METER_ACV, METER_FREQ, METER_DCMV, METER_ACMV, METER_DCV};
+    for (int i = 0; i < 5; i++) {
+        meter_ui_key(KEY_F1, now);
+        pass(100);
+        CHECK(target == group[i] && view.key_sel == 0 && !view.batt);
+    }
+    volts(1583);
+    CHECK(autoranges == 0 || !newest.autorange);
+    meter_ui_key(KEY_F4, now);
+    pass(500);
+    CHECK(view.batt == BATTEST_WAIT + 1 && autoranges > 0);  // the frames here say manual
+
+    // Another function by key or SCPI ends it; F4 from current stays mA, never the test
+    meter_ui_key(KEY_F2, now);
+    pass(100);
+    CHECK(target == METER_OHM && !view.batt);
+    CHECK(!meter_ui_set_battery(true) && !meter_ui_battery());  // only on DC V
+    CHECK(current_selects == 0);
+    meter_ui_key(KEY_F3, now), meter_ui_key(KEY_F4, now);
+    pass(100);
+    CHECK(target == METER_DCMA && !view.batt && !strcmp(view.key_title[3], "mA"));
+    meter_ui_key(KEY_F1, now);
+    pass(100);
+    CHECK(target == METER_DCV && !view.batt);
+}
+
 int main(int argc, char **argv) {
     folder = argc > 1 ? argv[1] : NULL;
     gfx_init(frame);
@@ -376,6 +447,7 @@ int main(int argc, char **argv) {
     meter_ui_show_trend(false);
     clamp();
     alarm();
+    battery();
     printf("meter_ui: %d checks, %d failures\n", checks, fails);
     return fails ? 1 : 0;
 }

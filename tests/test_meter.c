@@ -608,6 +608,11 @@ enum meter_func meter_target(void) { return target; }
 static bool loop_view;  // meter_ui.c's loop view: on only with mA DC the target
 bool meter_ui_loop(void) { return loop_view && target == METER_DCMA; }
 void meter_ui_set_loop(bool on) { loop_view = on && target == METER_DCMA; }
+static bool battery_view;  // likewise its battery test's, on DC V
+bool meter_ui_set_battery(bool on) {
+    battery_view = on && target == METER_DCV;
+    return battery_view == on;
+}
 uint32_t board_millis(void) { return now_ms += 100; }
 void board_watchdog_feed(void) {}
 
@@ -802,6 +807,12 @@ static void test_scpi(void) {
     CHECK(target == METER_DCMA && !meter_ui_loop());
     EXPECT("FUNC?", "\"CURR\"\n");
     EXPECT_ERR("CONF:LOOP 1", SCPI_ERR_PARAM_NOT_ALLOWED);
+    EXPECT_ERR("CONF:BATT", 0);  // the battery test: DC V, left by any CONF
+    CHECK(target == METER_DCV && battery_view);
+    EXPECT("FUNC?", "\"VOLT\"\n");
+    EXPECT_ERR("CONF:VOLT:DC", 0);
+    CHECK(target == METER_DCV && !battery_view);
+    EXPECT_ERR("CONF:BATT 1", SCPI_ERR_PARAM_NOT_ALLOWED);
     EXPECT_ERR("CONF:VOLT:AC", 0);
     CHECK(target == METER_ACV);
     EXPECT("FUNC?", "\"VOLT AC\"\n");
@@ -1149,10 +1160,11 @@ static void test_f_key(void) {
         }
     }
     CHECK(meterfmt_f_key(0, METER_DCV, true) == METER_ACV && meterfmt_f_key(0, METER_ACV, true) == METER_FREQ);
-    CHECK(meterfmt_f_key(0, METER_ACV, false) == METER_DCV && meterfmt_f_key(0, METER_FREQ, true) == METER_DCV);
+    CHECK(meterfmt_f_key(0, METER_ACV, false) == METER_DCMV && meterfmt_f_key(0, METER_FREQ, true) == METER_DCMV);
+    CHECK(meterfmt_f_key(0, METER_DCMV, true) == METER_ACMV && meterfmt_f_key(0, METER_ACMV, true) == METER_DCV);
     CHECK(meterfmt_f_key(1, METER_DIODE, false) == METER_CAP && meterfmt_f_key(1, METER_CAP, false) == METER_OHM);
     CHECK(meterfmt_f_key(2, METER_DCV, false) == METER_DCA && meterfmt_f_key(2, METER_DCA, false) == METER_ACA);
-    CHECK(meterfmt_f_key(3, METER_DCV, false) == METER_DCMV && meterfmt_f_key(3, METER_DCMV, false) == METER_ACMV);
+    CHECK(meterfmt_f_key(3, METER_OHM, false) == METER_DCV && meterfmt_f_key(3, METER_DCMV, false) == METER_DCV);  // the battery test's
     CHECK(meterfmt_f_key(3, METER_ACA, false) == METER_DCMA && meterfmt_f_key(3, METER_DCMA, false) == METER_ACMA);
 }
 

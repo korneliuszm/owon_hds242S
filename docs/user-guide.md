@@ -737,6 +737,24 @@ the value in the digits and the current in the state row) and Reset to 0-100%. T
 itself, as any current function, is not taken up at power-on. Over SCPI: `CONF:LOOP` and the `SYST:DMM:CONT LOOP...`
 rows ([SCPI](scpi.md)).
 
+<a id="battery-test"></a>**Battery test** (F4; not yet checked on a scope): red lead (V jack) on a single AA cell's +, black (COM) on its -. The scope notices the cell by itself, and
+the picture says the result without reading: a large battery with a coloured bar, a face, and small under them a word and the voltage.
+
+| Voltage | Shows |
+|---|---|
+| within 0.2 V of zero | Nothing connected: a grey battery with the two leads. A cell with less than 0.2 V left looks the same |
+| 0.2 to 1.1 V | Red, a sad face: empty |
+| 1.1 to 1.35 V | Yellow, a straight face: getting low |
+| 1.35 to 1.9 V | Green, a happy face: good |
+| 1.9 V and more | A crossed-out battery and the warning triangle: not a single cell (a 9 V block, a lithium cell) |
+| -0.2 V and less | The + at the other end and two arrows: turn the battery around |
+
+The bar is the voltage's place between 0.9 and 1.5 V. A result needs two readings in a row within 50 mV, so a contact being made shows nothing false, and it changes
+only 10 mV past a limit. **It is an estimate:** the meter puts no load on the cell, and a tired one can recover its voltage at rest. The limits are for alkaline and zinc-carbon cells;
+a charged NiMH rechargeable rests at 1.2 to 1.35 V and shows yellow though it is full. The test is DC V with a view of its own, so any voltage the volts input takes is safe there, and the voltage
+warning still shows. F1 goes to DC V's own screen, F2 and F3 to their functions; the other meter keys do nothing in it. At power-on the meter comes back in DC V. Over SCPI:
+`CONF:BATT`, and `CONF:VOLT:DC` for DC V's own screen.
+
 <a id="current-clamp"></a>**Current clamp** (or a shunt; not yet checked on a scope): a clamp that gives a voltage goes to the V and COM jacks, and Settings > Meter >
 **Current clamp** > Clamp On shows what it measures in amperes. Preset sets the usual factors, 1, 10 (the default) or 100 mV/A;
 Factor takes any from 0.10 to 10000.00 mV/A (66.7 mV/A, a 0.75 mV/A shunt, 1000 for 1 V/A). It works in DC and AC mV and V, and only
@@ -770,10 +788,10 @@ Back and a range chosen by hand (a key, `:DMM:RANGE`) restart the statistics, an
 
 | Key | Does |
 |---|---|
-| F1 (V) | DC V; again: AC V; again: AC Hz (frequency of the AC input, with Hz, kHz or MHz, once enabled; no range keys there); again: DC V |
+| F1 (V) | DC V; again: AC V; again: AC Hz (frequency of the AC input, with Hz, kHz or MHz, once enabled; no range keys there); again: DC mV; again: AC mV; again: DC V |
 | F2 (Res/Cap) | Resistance, then continuity, then diode, then capacitance |
 | F3 (A) | Current, DC 10 A; again: AC 10 A (and back). The A jack |
-| F4 (mV, mA) | DC mV; again: AC mV. From a current function: DC mA, then AC mA (the mA jack) |
+| F4 (Battery, mA) | The [battery test](#battery-test) for an AA cell. From a current function: DC mA, then AC mA (the mA jack) |
 | Measure | Range step (manual, then the next range, as Owon's key does) |
 | Auto | Autorange |
 | Down, Up | Show the trend, hide it (the big view) |
