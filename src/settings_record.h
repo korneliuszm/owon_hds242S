@@ -54,6 +54,19 @@ struct settings_ext {
     uint8_t check;             // settings_ext_seal's: 0 with every byte zero
 };
 
+// The UART trigger (2026-12-23), a block of its own under settings_ext's rules: zeros are the defaults. settings_trig.kind
+// holds Edge while it is the kind, as older builds refuse a block with a kind they don't know
+struct settings_serial {
+    uint32_t idle_us;          // 0: the default, 1 ms
+    uint16_t burst;            // 0: off
+    uint8_t on;                // 1: UART is the trigger's type
+    uint8_t event;             // 0: Data, else 1 + enum scope_serial_event
+    uint8_t qual, value, ascii;
+    uint8_t ac;                // 1: Coupling AC or LF reject, set aside while `on` (trig_ac is then 0, as the level is DC's)
+    uint8_t spare[11];         // zero
+    uint8_t check;             // settings_serial_seal's
+};
+
 // Laid out without padding, so two copies compare with memcmp
 struct settings {
     double gen_freq_hz;
@@ -116,6 +129,7 @@ struct settings {
     uint8_t vernier;
     uint8_t tb_fine[2];
     struct settings_ext ext;  // offset 256 (2026-12-21); 0.20.0 to 0.21.1 leave it out and load all before it
+    struct settings_serial ser;  // offset 288 (2026-12-23)
 };
 #define SETTINGS_MEAS_CORE 9U  // panel rows meas_on keeps: 0.6 refuses a record with more
 #define SETTINGS_METER_FUNC_TEMP 13U  // the removed thermocouple function: a record with it starts in DC V
@@ -142,6 +156,7 @@ struct settings {
 #define SETTINGS_V1I_LEN 248U // the record before `gen_tri`
 #define SETTINGS_V1J_LEN 252U // the record before `tref`
 #define SETTINGS_V1K_LEN 256U // the record before `ext`: 0.20.0's to 0.21.1's
+#define SETTINGS_V1L_LEN 288U // the record before `ser`
 #define SETTINGS_LOOP_HIGH 1000  // loop_high is kept less this, meterloop.h's default
 
 // Our gateware's trims as scope.c takes them: none (false) if the block fails its check
@@ -154,6 +169,9 @@ void settings_set_pos(struct settings *s, int ch, int counts);
 int64_t settings_far_level(int16_t v, long tip_range_mv, int64_t within_uv);  // ext.level's or level2's uV, else WITHIN_UV
 bool settings_ext_valid(const struct settings_ext *e);
 void settings_ext_seal(struct settings_ext *e);
+struct scope_serial;
+bool settings_serial(const struct settings_serial *b, struct scope_serial *v);  // its settings; true: UART is the type
+void settings_set_serial(struct settings_serial *b, const struct scope_serial *v, bool on, bool ac);  // sealed
 // Dim after's choice (powermgr.h). 0.20.0 to 0.21.1 refuse a whole record whose core `dim` is past 3 (5 min), so that
 // stands for the longer ones, and dim_more counts only while it does: a choice an older build made wins
 #define SETTINGS_DIMS_CORE 4U

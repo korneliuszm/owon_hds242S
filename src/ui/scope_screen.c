@@ -131,9 +131,9 @@ static void markers(const ui_scope_view_t *v) {
 
 // The top bar's glyphs of the trigger kinds after Edge (scope.h's order), 9 x 11 as its: rows from the top, bit 8 the
 // left column. A pulse, a runt under its dotted upper level, a step into a dotted band, a slope, a level held past a
-// tick, two edges and the Nth; then the window's exit and a runt of either polarity. The other polarity is drawn upside
-// down.
-static const uint16_t kind_glyphs[8][11] = {
+// tick, two edges and the Nth; then the window's exit, a runt of either polarity and a serial line over its bits' ticks.
+// The other polarity is drawn upside down.
+static const uint16_t kind_glyphs[9][11] = {
     {0x07C, 0x044, 0x044, 0x044, 0x044, 0x044, 0x044, 0x044, 0x044, 0x044, 0x1C7},
     {0x155, 0x000, 0x000, 0x000, 0x000, 0x07C, 0x044, 0x044, 0x044, 0x044, 0x1C7},
     {0x000, 0x000, 0x155, 0x000, 0x000, 0x03F, 0x020, 0x020, 0x175, 0x020, 0x1E0},
@@ -142,12 +142,13 @@ static const uint16_t kind_glyphs[8][11] = {
     {0x007, 0x004, 0x004, 0x004, 0x004, 0x0A4, 0x0A4, 0x0A4, 0x0A4, 0x0A4, 0x1FC},
     {0x000, 0x000, 0x155, 0x000, 0x000, 0x1F8, 0x008, 0x008, 0x15D, 0x008, 0x00F},
     {0x155, 0x000, 0x0F0, 0x090, 0x090, 0x193, 0x012, 0x012, 0x01E, 0x000, 0x155},
+    {0x1BD, 0x0A5, 0x0A5, 0x0A5, 0x0A5, 0x0A5, 0x0A5, 0x0E7, 0x000, 0x000, 0x155},
 };
 
 static int kind_icon(int x, int y, unsigned kind, unsigned edge, uint8_t c) {
-    if (kind == 0 || kind > 6) return ui_edge_icon(x, y, edge, c);
-    bool exit = edge == 1 && kind == 3, flip = edge == 1 && !exit;
-    const uint16_t *g = kind_glyphs[exit ? 6 : kind == 2 && edge == 2 ? 7 : kind - 1];
+    if (kind == 0 || kind > 7) return ui_edge_icon(x, y, edge, c);
+    bool exit = edge == 1 && kind == 3, serial = kind == 7, flip = edge == 1 && !exit && !serial;
+    const uint16_t *g = kind_glyphs[serial ? 8 : exit ? 6 : kind == 2 && edge == 2 ? 7 : kind - 1];
     for (int r = 0; r < 11; r++) {
         for (int i = 0; i < 9; i++) {
             if (g[flip ? 10 - r : r] >> (8 - i) & 1U) gfx_pixel(x + i, y + r, c);

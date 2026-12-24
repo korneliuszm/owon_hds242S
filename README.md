@@ -70,8 +70,9 @@ HDS25S.** Run on an HDS242S on 2026-12-20:
   Settings > System > FPGA image > Restore Stock brings it back
 
 - **Averaging** (2x to 32x) and **segmented memory** (2 to 200 records of one trigger each)
+- **UART trigger** (from 0.24.0): on a byte, the Nth after a pause, a start or stop bit, a parity or framing error
 
-Planned: UART and I2C triggers.
+Planned: an I2C trigger.
 
 ![Owon's FPGA design and FreeHDS's compared](docs/images/gateware-vs-stock.svg)
 

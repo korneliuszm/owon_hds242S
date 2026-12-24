@@ -150,7 +150,7 @@ plus power, so five of ours have no OpenOSC counterpart.
 | Aspect | OpenOSC | Ours | Hardware? | Recommendation | Effort | Prio |
 |---|---|---|---|---|---|---|
 | Mode cycle | F3 again: Auto, Normal, Single; the menu's words on the card (`CH1 Auto`); held record: staged for next Run | Trigger menu Sweep row (Auto/Normal/Single); toast on Trig edge | Yes | Adopt via F3 (decided arrow mode) | S | P1 |
-| Types | Edge, Pulse width, Runt, Rise/fall, Video | Edge under stock's gateware; under ours also Pulse, Runt, Slope, Window, Timeout, Nth edge (no Video) | Stock's trigger word unknown beyond edge (**guess**: no); ours qualifies in the gateware | Done under our gateware (2026-12-19) | - | - |
+| Types | Edge, Pulse width, Runt, Rise/fall, Video | Edge under stock's gateware; under ours also Pulse, Runt, Slope, Window, Timeout, Nth edge, UART (2026-12-23; no Video) | Stock's trigger word unknown beyond edge (**guess**: no); ours qualifies in the gateware | Done under our gateware (2026-12-19) | - | - |
 | Level | Up/Down with acceleration; limit pulses the arrow, warning triangle; `(min)`/`(max)` in menu | Up/Down 0.2 div, clamp +-4 div | Yes | Adopt acceleration (item 1) and a limit hint (S) | S | P2 |
 | Set level to 50 % | Hold F3 and menu action | None | Midpoint from FPGA max/min (**guess**: good enough when a signal is present) | Adopt | S | P2 |
 | Pretrigger / centre trigger | Left/Right on card, Center trigger action | Horizontal position muted ("known only at 1 ms/div") | Depends on `horizontal-position.md` work | Adopt when the position model is done | M | P2 |

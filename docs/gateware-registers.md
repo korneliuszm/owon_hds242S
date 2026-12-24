@@ -31,7 +31,7 @@ value in each ("each"), or one value split across them, low word first; "20 ms" 
 | `0C` | UNLOCK | read, write | 0 | Writing `5A01` unlocks what drives hardware, any other value locks it; the low byte is VERSION's. Reads 1 when unlocked |
 | `0D` | OPEN | read, write (locked) | 0 | Opens the outputs group by group, after UNLOCK: bit 1 the ADC (shut, its clocks stop and its phase stays where it is), bit 2 the front end's lines, bit 3 the attenuators, bit 4 the generator (shutting it turns its output off and holds 0 V: GEN_ON 0, GEN_OFF 1, GEN_OFFSET GEN_ZERO's code). Locking closes all. The other groups of the plan come with their blocks |
 | `0E` | RESET_KEY | write | | `FA17` puts our reset on for 0.5 ms, as a lost PLL lock does: READY 0, then every register at its start value (but METER and the two a row below names), and locked. The FPGA loads nothing again. Any other value does nothing. Taken only while unlocked. For testing the firmware's recovery (`:DEBug:GATEware:FAULt RESet`). Reads 0 |
-| `0F` | FEATURES | read | `07FF` | What this image has beyond the first ones of VERSION `0001`, which read 0 here. Bit 0: GEN_ZERO (`57`), held while the generator's group is shut. Bit 1: RESET_KEY (`0E`). Bit 2: captures that follow by themselves (ACQ_MODE bit 7, ACQ_RECORDS, ACQ_PLACE, TRACE_CTRL bit 7). Bit 3: FMAX and FMIN among the measurements. Bit 4: TRACE_PERSIST (`DC`). Bit 5: segments (ACQ_MODE bit 8, `23`-`2B`, RD_POS bit 15, TRACE_CTRL bit 8). Bit 6: two levels of brightness in a LIVE picture ([below](#two-levels-of-brightness)); no register goes with it. Bit 7: averaging (ACQ_MODE bit 9, `28`, `29`). Bit 8: [trigger out](#trigger-out-and-the-generator-as-source) (`3C`-`3E`, TRG_MODE bit 3, engine 5). Bit 9: TRACE_INTERP (`DD`). Bit 10: its thin pen (`DD` bit 1). The firmware logs what it misses |
+| `0F` | FEATURES | read | `0FFF` | What this image has beyond the first ones of VERSION `0001`, which read 0 here. Bit 0: GEN_ZERO (`57`), held while the generator's group is shut. Bit 1: RESET_KEY (`0E`). Bit 2: captures that follow by themselves (ACQ_MODE bit 7, ACQ_RECORDS, ACQ_PLACE, TRACE_CTRL bit 7). Bit 3: FMAX and FMIN among the measurements. Bit 4: TRACE_PERSIST (`DC`). Bit 5: segments (ACQ_MODE bit 8, `23`-`2B`, RD_POS bit 15, TRACE_CTRL bit 8). Bit 6: two levels of brightness in a LIVE picture ([below](#two-levels-of-brightness)); no register goes with it. Bit 7: averaging (ACQ_MODE bit 9, `28`, `29`). Bit 8: [trigger out](#trigger-out-and-the-generator-as-source) (`3C`-`3E`, TRG_MODE bit 3, engine 5). Bit 9: TRACE_INTERP (`DD`). Bit 10: [serial triggers](#serial-triggers), UART (`3F`, trigger kind 7). Bit 11: TRACE_INTERP's thin pen (`DD` bit 1). The firmware logs what it misses |
 | `10` | ACQ_CMD | write | | Bit 0 starts a capture with the settings as they stand, also while one runs; bit 1 stops one; bit 2 triggers now, or as soon as the pre-trigger words are in |
 | `11` | ACQ_MODE | read, write | 0 | Bits 1:0: 0 two channels, 1 one channel, 2 one channel interleaved (250 MS/s at DIV 1). Bit 2: peak detect. Bit 3: the channel for 1 (0 is A). Bit 4: auto, so WAIT counts. Bit 5: high resolution. Bit 6: roll. Bit 7: REPEAT, each complete record starts the next capture ("Captures that repeat" below). Bit 8: [segments](#segments). Bit 9: [averaging](#averaging) |
 | `12`, `13` | ACQ_DIV | read, write | 1 | One sample every so many clocks of 8 ns, 24 bits |
@@ -65,6 +65,7 @@ value in each ("each"), or one value split across them, low word first; "20 ms" 
 | `3C` | TRIG_OUT | read, write (locked) | 0 | [Trigger out](#trigger-out-and-the-generator-as-source): the compensation terminal, bits 1:0: 0 or 3 1 kHz, 1 the trigger's pulse, 2 the generator's cycle, both at the terminal (E4 gives them inverted, below). Bit 2: both inverted, the pulse on Gen Out too. Bit 3: the cycle by the phase, for the source too. Written only while unlocked; a lock or a reset puts 0 back |
 | `3D` | TRIG_OUT_WIDTH | read, write (locked) | 125 | The pulse, in clocks; 0 counts as 1. Put back as `3C` |
 | `3E` | TRG_GEN_DELAY | read, write | 0 | Bits 5:0: the generator's cycle reaches the trigger so many clocks later |
+| `3F` | TRG_SERIAL | read, write | 0 | [Serial triggers](#serial-triggers), kind 7: bits 7:0 the value, 10:8 the type, 12:11 the data bits less 5, bit 13 a parity bit, bit 14 it is odd, bit 15 the protocol: 0 UART, 1 refused |
 | `50` | ADC_CLOCK | read, write (group 1) | 0 | Bit 0: the ADC's clocks on, while OPEN bit 1 is set. Bit 1: half B's half a period late, for interleaving; taken only while the clocks are off (a write may change it and turn them on). Bits 2, 3: half A, B taken on our falling edge, 4 ns later, instead of the rising one. Bits 5:4: the routing balls, 01 J4 high (CH2 to both halves), 10 G3 high (CH1 to both), 11 taken as 00; low from configuration on, while group 1 is shut and without the PLL's lock. Bit 6: half A's sample taken a clock later, should half B's come 4 ns before it when interleaved. Shutting group 1 clears all but bit 1. Images before stage 5's have no bits 4 to 6: they read 0 |
 | `51` | ADC_DATA | read, write | 0 | Bit 0: the ADC gives offset binary, not two's complement. Bit 1: the test pattern instead of the ADC: a 16-bit clock count, A its low byte, B its high one |
 | `52` | ADC_LIVE | read | | The sample of the moment: B in bits 15:8, A in 7:0 |
@@ -121,7 +122,7 @@ value in each ("each"), or one value split across them, low word first; "20 ms" 
 | `DA` | REF_IDX | read, write | 0 | Bits 8:0 the column, bit 9 the slot: where REF_DATA writes next |
 | `DB` | REF_DATA | write | | That column's span: top row in bits 15:8, bottom row in 7:0; top below bottom (`FF00`, the contents after configuration) draws nothing. Each write moves on a column, from 299 to the other slot's 0. Reads 0 and move nothing |
 | `DC` | TRACE_PERSIST | read, write | 0 | Bit 0: [persistence](#persistence), the highest and lowest row each column has reached stay on the screen. Bit 1, written 1: forget them; it reads 1 until they are, so writing `3` starts again. Switching on forgets too |
-| `DD` | TRACE_INTERP | read, write | 0 | Bit 0: the traces follow the [sin(x)/x curve](#the-sinxx-curve) through the points instead of straight lines, applied by TRACE_CTRL as D1-D8 are. FEATURES bit 9; older images read 0 and ignore it. Bit 1: a pen of one pixel instead of three square, applied the same way. FEATURES bit 10; older images ignore it and read it as 0 |
+| `DD` | TRACE_INTERP | read, write | 0 | Bit 0: the traces follow the [sin(x)/x curve](#the-sinxx-curve) through the points instead of straight lines, applied by TRACE_CTRL as D1-D8 are. FEATURES bit 9; older images read 0 and ignore it. Bit 1: a pen of one pixel instead of three square, applied the same way. FEATURES bit 11; older images ignore it and read it as 0 |
 | `F8` | PANEL_RESET | read, write | | Any write resets the panel for 0.154 ms; it is also reset once by itself when the PLL has locked. Reads 1 when the panel is out of reset |
 | `FC` | PANEL_SETUP | read, write | 0 | A write sends 16 bits to the panel's setup registers, done 53 us after it ([The panel's timing](#the-panels-timing)). One more may wait; the next replaces it. A word waits while the panel is in reset (`F8`). Reads 1 while any is left |
 
@@ -258,11 +259,11 @@ upper (direction 1: down), when the time meets TRG_COND; 5 timeout: the level st
 levels counts as crossing the nearer one first. Timeout has no fraction: FRAC's bits 7:0 are 0 (bit 8 still names the
 lane). A start counts as a crossing for the Nth edge, so T1 runs from the start. Holdoff runs from the first trigger
 after a start, so a burst needs a pre-trigger time of at least its length. A runt is seen only if it rises HYST above
-the lower level (falls HYST below the upper). Kind 7 is refused.
+the lower level (falls HYST below the upper). Kind 7: [serial](#serial-triggers) (refused without FEATURES bit 10).
 
 The trigger always compares every sample, whatever DIV is. Its word is number PRE - DELAY of the record (negative: that
 many words before its first), and the moment is `SUB` clocks (and 4 ns in lane B) into that word's window, less `FRAC`,
-as without a delay. **Refused settings:** POST or DIV 0, more than 32,768 words, mode 3, trigger kind 7, peak detect
+as without a delay. **Refused settings:** POST or DIV 0, more than 32,768 words, mode 3, trigger kind 7 as [below](#serial-triggers), peak detect
 with high resolution, odd PRE, POST or DELAY with either on two channels; with REPEAT also roll, more than 16,384 words,
 DIV above 255, and interleaved with a DIV other than 1, peak detect or high resolution. A stop before the end, the
 delay's included, leaves no record.
@@ -355,6 +356,39 @@ channel on, the fields of CH2 and half B carry CH1's values, as with stock.
 and FreeHDS's resident loader draws its screen through `01`, `02` and the palette (`src/loader/loader.c`). Neither can
 be changed by a gateware update, so any gateware must answer them, and `03`, `AD`, `F8` and `FC` with them: the loader
 sends the panel its setup. Nothing else is tied to stock.
+
+### Serial triggers
+
+TRG_MODE kind 7 (FEATURES bit 10; UART only): a receiver (`trig_uart.v`) reads the channel's frames, LSB first, and triggers on what
+TRG_SERIAL's type says. The conditions are those of Keysight's 4000X for one line, and framing errors (owner, 2026-12-23).
+
+| Type | Triggers in the middle of | When |
+|---|---|---|
+| 1 start | the start bit | it is still low there: a spike is none |
+| 2 stop | the first stop bit | it is high |
+| 3 data | the same | it is high and the value (bits past the data's are 0) is, by TRG_COND: 0 equal to bits 7:0, 1 not equal, 2 greater, 3 less. A wrong parity doesn't matter |
+| 4 parity | the same | the parity bit is wrong, whatever the stop bit |
+| 5 framing | the same | it is low. A break is one of these: the next frame needs the line high first |
+
+The other registers mean something else in this kind, times in clocks of 8 ns whatever the mode:
+
+- **TRG_T2:** the bit time in 1/256 clock (32000000000 / baud), 8 clocks or more: 15.6 Mbaud at most.
+- **TRG_COUNT, TRG_T1:** a burst. With COUNT N the frame must also be the Nth after a silence of more than T1 clocks, counted from the middle of the last stop
+  bit (after a framing error from the line's rise) to the start bit; every frame counts, right or not. 0: any frame, T1 unused.
+- **TRG_LEVEL, TRG_HYST:** the line is high from LEVEL + HYST up and low from LEVEL - HYST down: a signal must pass both.
+- **TRG_MODE:** bit 0 is the line's idle level, 0 high, 1 low. Bit 2 the channel; interleaved, half B's samples.
+- TRG_HOLD works as for the other kinds, in samples. LEVEL2 is unused.
+
+**Refused:** type 0, 6 or 7, bit 15, a bit time below 8 clocks, AC coupling, the generator as the source.
+
+**The receiver runs on between captures**, also while stopped, so a new one doesn't have to find its place again. It begins afresh at a start whose bit time,
+data bits, parity, polarity or channel isn't the last one's, or that follows another kind; another type, value, condition or burst leaves it in step. Then nothing
+triggers until it is in step again: 12 bits of silence, or 16 frames in a row with their stop bits. **In traffic without a gap it can fall in at a wrong place and
+stay there**, where another bit pair always looks like a stop and a start bit: letters `40`-`7F` alone, or digits alone, do that in 8N1 (more than half of the places to begin at,
+simulated), mixed text, hex digits and binary data don't. The line itself can't tell the two apart; a gap of a frame puts it right. Only the first stop bit is
+looked at (the decoder checks both). A sender may be 3 % fast at 8 clocks a bit.
+
+**The trigger's place** is a whole sample (FRAC 0), 7 clocks (56 ns) after the bit's middle for every type: the receiver's own delay.
 
 ### Segments
 

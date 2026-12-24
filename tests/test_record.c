@@ -173,11 +173,11 @@ int main(void) {
     const struct settings w = user_record();
     struct settings r;
     CHECK(ilv_valid(&defaults.ilv) && ilv_valid(&w.ilv));
-    CHECK(settings_block_count == 12 && settings_blocks[0].end == 48 && settings_blocks[1].end == 112 &&
+    CHECK(settings_block_count == 13 && settings_blocks[0].end == 48 && settings_blocks[1].end == 112 &&
           settings_blocks[2].end == 120 && settings_blocks[3].end == 128 && settings_blocks[4].end == 136 &&
           settings_blocks[5].end == 144 && settings_blocks[6].end == 168 && settings_blocks[7].end == 232 &&
           settings_blocks[8].end == 248 && settings_blocks[9].end == 252 &&
-          settings_blocks[10].end == 256 && settings_blocks[11].end == sizeof(struct settings));
+          settings_blocks[10].end == 256 && settings_blocks[11].end == 288 && settings_blocks[12].end == sizeof(struct settings));
 
     // This build's own record: every block
     CHECK(store(&fl, &w, sizeof w));
@@ -275,7 +275,7 @@ int main(void) {
     CHECK(store(&fl, &tg, sizeof tg) && load(&fl, &r, &defaults) == ALL - 1 && r.trig.kind == 0 && r.trig.low_ns == 0 &&
           settings_acq(&r) == settings_acq(&tg));
     static const struct settings_trig out_of_range[] = {
-        {.kind = SCOPE_TK_COUNT}, {.when = SCOPE_WHENS}, {.low_ns = 1000000001}, {.up_ns = 1000000001},
+        {.kind = SCOPE_TK_COUNT}, {.kind = SCOPE_TK_SERIAL}, {.when = SCOPE_WHENS}, {.low_ns = 1000000001}, {.up_ns = 1000000001},
         {.hold_ns = 1000000001}, {.level2 = 101}, {.level2 = -101},
     };
     for (unsigned i = 0; i < sizeof out_of_range / sizeof out_of_range[0]; i++) {
@@ -374,7 +374,7 @@ int main(void) {
     CHECK(store(&fl, &tp, sizeof tp) && load(&fl, &r, &defaults) == ALL && r.tref == 1);
 
     // The block past 256 (2026-12-21), with its check over every byte of it
-    CHECK(offsetof(struct settings, ext) == 256 && sizeof(struct settings) == 288 && sizeof(struct settings) <= SLOG_MAX);
+    CHECK(offsetof(struct settings, ext) == 256 && offsetof(struct settings, ser) == 288 && sizeof(struct settings) == 312 && sizeof(struct settings) <= SLOG_MAX);
     struct settings e = w;
     e.tref = 1, e.interp = 1, e.vernier = 1;
     CHECK(settings_ext_valid(&e.ext) && settings_clamp_factor(&e) == METERCLAMP_DEFAULT);  // zeros
@@ -393,6 +393,32 @@ int main(void) {
         CHECK(store(&fl, &bad, sizeof bad) && load(&fl, &r, &defaults) == ALL - 1);
         CHECK(memcmp(&r, &e, SETTINGS_V1K_LEN) == 0 && settings_clamp_factor(&r) == METERCLAMP_DEFAULT);
     }
+    // The UART trigger's block: zeros the defaults, every value back, an unknown one its default alone, damage the block's
+    // defaults; 0.20.0 to 0.21.1 load what is before it
+    struct scope_serial ser, sb;
+    CHECK(!settings_serial(&w.ser, &ser) && ser.event == SCOPE_SE_DATA && ser.qual == SCOPE_SQ_EQUAL && ser.value == 0 &&
+          !ser.ascii && ser.burst == 0 && ser.idle_us == SCOPE_SER_IDLE_US);
+    struct settings u = e;
+    settings_set_serial(&u.ser, &ser, false, true);
+    CHECK(memcmp(&u.ser, &w.ser, sizeof u.ser) == 0);
+    for (uint8_t ev = 0; ev < SCOPE_SE_COUNT; ev++) {
+        ser = (struct scope_serial){ev, ev % SCOPE_SQ_COUNT, (uint8_t)(255 - ev), ev & 1, SCOPE_SER_BURST_MAX - ev, SCOPE_SER_IDLE_US_MAX - ev};
+        settings_set_serial(&u.ser, &ser, true, ev & 1);
+        CHECK(u.ser.ac == (ev & 1));
+        CHECK(store(&fl, &u, sizeof u) && load(&fl, &r, &defaults) == ALL && settings_serial(&r.ser, &sb) && !memcmp(&ser, &sb, sizeof ser));
+        CHECK(load_v0_21(&fl, &r, &defaults) == 11 && memcmp(&r, &e, SETTINGS_V1K_LEN) == 0);
+    }
+    CHECK(store(&fl, &u, SETTINGS_V1L_LEN) && load(&fl, &r, &defaults) == ALL - 1 && !settings_serial(&r.ser, &sb) && !memcmp(&r.ext, &e.ext, sizeof e.ext));
+    for (unsigned i = 0; i < 8 * sizeof u.ser; i++) {
+        struct settings bad = u;
+        ((uint8_t *)&bad.ser)[i / 8] ^= (uint8_t)(1U << i % 8);
+        CHECK(store(&fl, &bad, sizeof bad) && load(&fl, &r, &defaults) == ALL - 1);
+        CHECK(memcmp(&r, &u, SETTINGS_V1L_LEN) == 0 && !settings_serial(&r.ser, &sb) && sb.burst == 0);
+    }
+    struct settings_serial unknown = {.idle_us = SCOPE_SER_IDLE_US_MAX + 1, .burst = SCOPE_SER_BURST_MAX + 1, .on = 2,
+                                  .event = SCOPE_SE_COUNT + 1, .qual = SCOPE_SQ_COUNT, .value = 7, .ascii = 2};
+    CHECK(!settings_serial(&unknown, &sb) && sb.event == SCOPE_SE_DATA && sb.qual == 0 && sb.value == 7 && !sb.ascii &&
+          sb.burst == 0 && sb.idle_us == SCOPE_SER_IDLE_US);
     // Dim after's two longest: 5 min in the core, which the builds before take, and the choice here while the core says so
     struct settings d = e;
     for (unsigned c = 0; c < PM_DIM_CHOICES; c++) {

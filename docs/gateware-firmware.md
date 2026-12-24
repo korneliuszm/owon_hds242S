@@ -744,7 +744,7 @@ VERSION stays `0001` while registers are added, so a build can meet an image tha
 the boot's log names an image that lacks one this build uses (`SCOPE_HW_FEATURES_USED`), `:DEBug:GATEware:FAULt RESet` is refused
 without its bit, and `gen.c` reads GEN_ZERO back after writing it and logs a difference (the shut group then isn't at this unit's
 0 V). Without bit 2 the firmware starts each capture itself, as before; without bit 3 maximum and minimum are the last
-capture's; without bit 4 Persistence is greyed and refused; without bit 9 Interpolation is, and the trace is lines. None of it stops the scope.
+capture's; without bit 4 Persistence is greyed and refused; without bit 9 Interpolation is, and the trace is lines; without bit 10 there is no UART trigger. None of it stops the scope.
 
 ## Captures that follow by themselves
 
@@ -896,6 +896,31 @@ the registers and collected back byte for byte, every field changed and stored, 
 commands' round trips, ten-digit times, the runt's conflict, the band judged in counts and stock's refusals,
 `test_record` the block, `test_settings_acq` stock keeping a stored Runt and holdoff through two saves, `test_ui` the
 rows of each kind and their 1 s limit.
+
+
+### UART trigger
+
+Kind 7 of [Serial triggers](gateware-registers.md#serial-triggers) (FEATURES bit 10, `scope_can_serial`; built 2026-12-23):
+
+- **Settings** are `struct scope_serial` in `scope.c`, set whole by one setter. **The line's format is the decoder's:** `sertrig.c` `sertrig_poll`, every
+  main-loop pass, takes `decode_serial_line` (baud, bits, parity, polarity for the trigger's channel) to `scope_set_serial_line`, which writes only a
+  change. So `scope*.c` knows nothing of the decoder.
+- **With the baud rate on Auto** `decode_scpi.c` `note_baud` keeps the last rate found by a UART-type decode: one that reads at least half of the frames
+  without a framing error, and in place of an earlier one only where that one reads the record worse, or for a faster one where a quarter of the pulses (3 at least)
+  are too short for the earlier: a faster line's frames, apart, read without an error at the slower rate, and two pulses of noise look like a fast one. Bytes such as `CC` alone have no pulse
+  under two bits and look like a rate of about half, with no error at either, and a trigger on such a byte fills the screen with it.
+- **No rate, or one past the hardware's:** `write_trigger` writes kind 0 in the start bit's direction, DC, so records come and the decoder can find the rate.
+  `scope_serial_state` tells the top bar, the toast and `STATus?`.
+- **Registers:** T2 = 32000000000 / baud in 64 bits, T1 = the idle time x 125 and COUNT only with a burst, COND and the value only with Data. The gateware
+  itself starts its receiver afresh where the line's format, the bit time, the polarity or the channel changed. The other kinds' writes are as they were. ACQ_WAIT adds the idle time and a frame of 12 bits, up to its 34 s.
+- **Coupling:** `scope_trig_ac` is false in this kind, so the level is DC's, the coupling field 0, and the coupling set stays for the next kind. The
+  edge setting stays too: TRG_MODE bit 0 is the idle level here.
+- **Kept** in a block of its own (`struct settings_serial`, [internals.md](internals.md#settings-storage)); the trigger's block says Edge, as older builds refuse
+  a kind they don't know. Without the bit the block is kept as stored until another type is picked. Applied before the level, which is this kind's.
+- **Checked on an HDS242S** (2026-12-23, image 0D95FD02, a 10X probe on Gen Out): `featcheck.py --only serial` SAME, 26 of 26 twice: bytes and their comparisons, the
+  Nth after a silence, parity and framing errors, a line that idles low, one without a pause, 115,200 baud and 10 Mbaud, Auto. The place was 5.9 to 10.3 ns off at
+  10 Mbaud and -5 to +34 ns at 115,200 (a bit is 8.7 us). The other kinds, segments and the generator as source as before.
+- `test_gw_serial` runs frames into the model: each event, comparison and burst lands on a frame that the decoder reads as that one.
 
 ### Either edge
 

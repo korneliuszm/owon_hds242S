@@ -59,6 +59,18 @@ DEFAULTS = {
     "ACQ:COUN": "8",
     "ACQ:SEGM:COUN": "25",
     "TRIG:OUTP": "OFF",
+    "DEC:PROT": "I2C",
+    "DEC:UART:BAUD": "9600",
+    "DEC:UART:BITS": "7",
+    "DEC:UART:PAR": "ODD",
+    "DEC:UART:STOP": "2",
+    "DEC:UART:POL": "INV",
+    "DEC:UART:SOUR": "CHAN2",
+    "SBUS1:UART:TRIG:TYPE": "RSTO",
+    "SBUS1:UART:TRIG:QUAL": "LESS",
+    "SBUS1:UART:TRIG:DATA": "17",
+    "SBUS1:UART:TRIG:BURS": "4",
+    "SBUS1:UART:TRIG:IDLE": "1.0000000e-03",
 }
 RATES = {2e-7: 250e6, 1e-6: 250e6, 1e-5: 62.5e6, 2e-5: 25e6, 5e-5: 12.5e6, 1e-3: 5e5, 1e-2: 5e4, 2e-2: 2.5e4, 2e-4: 2.5e6}
 # The whole memory's rates: (s/div, channels, Single), from docs/gateware-firmware.md's table
@@ -97,6 +109,7 @@ class Scope(hds25s.HDS25S):
     """Under our gateware, Gen Out on CH1. BROKEN names what doesn't work."""
 
     def __init__(self, broken="", noise=0.8, held=0):
+        self.forced, self.pauses = 0, 0
         self.k, self.second, self.codes = dict(DEFAULTS), -2.0, np.array([7, 4000])
         self.broken, self.noise, self.rng = broken, noise, np.random.default_rng(1)
         self.running, self.errors, self.sent, self.held, self.shown = True, [], [], held, 0
@@ -205,6 +218,8 @@ class Scope(hds25s.HDS25S):
                 self.show(len(self.segs))
             elif self.running:
                 self.stop()
+        elif k == "TRIG:FORC":
+            self.forced += 1
         elif k == "ACQ:SEGM:IND":
             self.show(int(a))
         elif k == "ACQ:SEGM:ANAL":
@@ -251,7 +266,7 @@ class Scope(hds25s.HDS25S):
         ):
             self.errors.append('-221,"Settings conflict"')
         elif k in self.k:
-            self.k[k] = a if k == "TRIG:OUTP" else {"OFF": "0", "ON": "1", "FORC": "1"}.get(a, a)
+            self.k[k] = a if k in ("TRIG:OUTP", "SBUS1:UART:TRIG:BURS") else {"OFF": "0", "ON": "1", "FORC": "1"}.get(a, a)
             if k in ("TIM:SCAL", "TIM:OFFS", "CHAN1:SCAL", "CHAN1:OFFS"):
                 self.band = None
                 if self.frozen and self.broken != "stays":
@@ -286,7 +301,7 @@ class Scope(hds25s.HDS25S):
         if cmd == ":DEBug:FPGA? 25":
             return str(int(self.count) & 0xFFFF)
         if cmd == ":DEBug:FPGA? 15":
-            return "31" if self.broken == "oldest" else "63" if self.broken == "older" else "511"
+            return "31" if self.broken == "oldest" else "63" if self.broken == "older" else "2047"
         if cmd == ":DEBug:FPGA? 41":
             return str(min(int(self.averaged), 65535))
         if cmd == ":DEBug:FPGA? 62":
@@ -314,7 +329,44 @@ class Scope(hds25s.HDS25S):
             return self.capture()
         if cmd == "ACQ:MDEP?":
             return str(self.length())
+        if cmd == "SBUS1:UART:TRIG:STAT?":
+            old = 0 < self.forced <= self.pauses  # those records fell in the pause
+            return "NOBAUD,0" if self.broken == "noauto" else f"OK,{self.baud() * (2 if old else 1):.0f}"
         return self.k[k]
+
+    def baud(self):
+        """The rate set, or with Auto the table's."""
+        b = self.k["DEC:UART:BAUD"]
+        return float(self.k["SOUR:ARB:SRAT"]) / 2 if b == "AUTO" else float(b)
+
+    def frames(self, t, v, up, down):
+        """The UART trigger's moments: a receiver on the wave (docs/gateware-registers.md "Serial triggers")."""
+        get = {x: self.k[f"SBUS1:UART:TRIG:{x}"] for x in ("TYPE", "QUAL", "DATA", "BURS", "IDLE")}
+        bit, par, odd = 1 / self.baud(), self.k["DEC:UART:PAR"] != "NONE", self.k["DEC:UART:PAR"] == "ODD"
+        n, want, idle, late = 9 + par, int(get["DATA"]), float(get["IDLE"]), 56e-9
+        late += 0.3 * bit if self.broken == "late" else 0
+        ev, now, end, good, count = [], 0.0, 0.0, 0, 0
+        while True:
+            i = np.searchsorted(down, now)
+            if i == len(down) or down[i] + 13 * bit > t[-1]:
+                return ev
+            mid = down[i] + (np.arange(n + 1) + 0.5) * bit
+            d = v[np.searchsorted(t, mid)] > 0
+            quiet, value, stop = down[i] - end, int(np.sum(d[1:9] << np.arange(8))), bool(d[n])
+            count = 1 if quiet > idle else count + 1
+            good = 16 if quiet > 12 * bit or good >= 16 else good + 1 if stop else 0
+            fits = {"EQU": value == want, "NOT": value != want, "GRE": value > want, "LESS": value < want}[get["QUAL"]]
+            wrong = par and bool(np.sum(d[1:10]) % 2) != odd
+            hit = {"RSTA": True, "RSTO": stop, "RDAT": stop and fits, "PAR": wrong, "FRAM": not stop}[get["TYPE"]]
+            hit = hit or self.broken == "any"
+            if get["BURS"] != "OFF" and self.broken != "burst":
+                hit = hit and count == int(get["BURS"])
+            if hit and good >= 16:
+                ev.append(mid[0 if get["TYPE"] == "RSTA" else n] + late)
+            now = end = mid[n]
+            if not stop:  # the line must rise first
+                k = np.searchsorted(up, end)
+                now = end = up[k] if k < len(up) else t[-1]
 
     def measured(self, item):
         """Of the picture's captures; Amplitude of one, from the two levels it is at most."""
@@ -386,7 +438,10 @@ class Scope(hds25s.HDS25S):
 
         first, last = (up, down) if pos else (down, up)
         ev = []
-        if kind == "EDGE":
+        if kind == "SBUS1":
+            low = self.k["DEC:UART:POL"] == "INV" and self.broken != "polarity"
+            ev = self.frames(t, -(v - lev) if low else v - lev, *((down, up) if low else (up, down)))
+        elif kind == "EDGE":
             ev = sorted([*up, *down]) if self.k["TRIG:EDGE:SLOP"] == "EITH" and self.broken != "either" else list(first)
         elif kind == "PULS":
             ev = [e for e in last if np.any(first < e) and fits(e - first[first < e][-1])]
@@ -593,10 +648,10 @@ class Scope(hds25s.HDS25S):
         return b"BM" + bytes(8) + (118).to_bytes(4, "little") + bytes(104) + (px[:, ::2] << 4 | px[:, 1::2]).tobytes()
 
 
-def run(scope, *names):
+def run(scope, *names, probe=1):
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
-        v = fc.run(scope, names or list(fc.CHECKS), sleep=scope.tick, clock=lambda: scope.now)
+        v = fc.run(scope, names or list(fc.CHECKS), sleep=scope.tick, clock=lambda: scope.now, probe=probe)
     return v, out.getvalue()
 
 
@@ -675,6 +730,7 @@ class FeatCheck(unittest.TestCase):
             ("endless", ("average",)),
             *((x, ("segments",)) for x in ("stamp", "skips", "few", "place", "alone", "ring")),
             *((x, ("wgen",)) for x in ("jitter", "line", "never")),
+            *((x, ("serial",)) for x in ("any", "burst", "late", "polarity", "noauto", "kinds", "never")),
         ):
             for name in names:
                 with self.subTest(broken=broken, check=name):
@@ -683,9 +739,9 @@ class FeatCheck(unittest.TestCase):
                     self.assertIn("FAIL", out)
 
     def test_an_image_without(self):
-        v, out = run(Scope("older"), "average", "wgen")
+        v, out = run(Scope("older"), "average", "wgen", "serial")
         self.assertEqual(v, fc.ASK, out)
-        self.assertEqual(out.count("has none"), 2)
+        self.assertEqual(out.count("has none"), 3)
         self.assertEqual(run(Scope("oldest"), "segments", "dim")[0], fc.ASK)
 
     def test_generator_delay(self):
@@ -699,6 +755,18 @@ class FeatCheck(unittest.TestCase):
                 self.assertEqual("TRG_GEN_DELAY = 21" in out, not right, out)
                 self.assertIn(f"the firmware's {lag} clocks", out)
                 self.assertEqual(s.k["TRIG:EDGE:SOUR"], DEFAULTS["TRIG:EDGE:SOUR"])
+
+        s = Scope()
+        s.lag = 19
+        v, out = run(s, "wgen", probe=10)
+        self.assertEqual((v, "1X probe only" in out, "CHAN1:PROB 10" in s.sent), (fc.ASK, True, True), out)
+
+    def test_forced_records_in_the_pause(self):
+        for pauses, want in ((2, fc.SAME), (9, fc.STOP)):
+            s = Scope()
+            s.pauses = pauses
+            v, out = run(s, "serial")
+            self.assertEqual((v, s.forced), (want, min(pauses + 1, 6)), out)
 
     def test_segments_return(self):
         """Segments and trigger out that were on are out of the way meanwhile, and on again."""

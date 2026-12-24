@@ -6,6 +6,8 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
 
 ## Unreleased
 
+- Merged FreeHDS 0.24.0 into the HDS242S V12 version: the UART trigger (with that release's FPGA image) and its other changes, below.
+  `:SBUS1:UART:TRIGger:BASE` and `DEC:UART:RAD` stay two settings: the trigger's value and the decoder's display.
 - Merged FreeHDS 0.23.0 into the HDS242S V12 version, run on one unit, under Owon's FPGA design and under ours. The V12 board keeps Owon's:
   the scope still refuses to install our FPGA image by itself there, and only `tools/gateware.py` writes it. What changes for a V12 owner:
   - The decode logs moved to `0x607000`-`0x696FFF` (the FPGA image is kept where they were), so logs recorded before are no longer listed;
@@ -69,6 +71,18 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
   three times their time, and starts 4 s after power-on. A frame that would still overflow (a box such as About or the
   self-calibration prompt over a busy scope screen) is counted first and sent lean: without the strips, references,
   decode lines and the menu under the box. Notes in `hds242s/docs/port-v12-differences.md`.
+
+## 0.24.0 (2026-12-23)
+
+- **UART trigger** (FreeHDS's own FPGA design, with this release's image; run on an HDS242S on the scope's own generator, 115,200 baud to 10 Mbaud): Trigger > Type UART triggers on a
+  start or stop bit, a byte (equal, not equal, greater, less; set in hex, shown as a character too), a parity error or a framing error, in any
+  frame or the Nth after a silence of 1 us to 10 s. Baud rate, bits, parity and polarity are the decoder's; until a rate is known the top bar says
+  `No baud` and each start bit triggers. SCPI in Keysight's names: `TRIG:MODE SBUS1`, `:SBUS1:UART:TRIGger:TYPE`, `QUALifier`, `DATA`, `BURSt`, `IDLE`,
+  `BASE`, and ours `STATus?`. Kept over power-off; an older FPGA image doesn't offer it.
+- **Fixed:** with a decoder on, Normal showed `TRIG` (`TRIG:STAT?` `TD`) for about 0.1 s twice a second while nothing triggered, with every trigger type and at every timebase.
+- **Browser flasher:** the backup before an install now saves everything (`<model>-<unit ID>-backup.zip`: the MCU's flash, its option bytes and both SPI
+  flashes), or the MCU's flash alone, saying why, if the rest can't be read. Checked against a simulated probe only, **not yet run on a scope**.
+- **The settings record is 312 bytes** (288 before). Going back to 0.20.0 or later keeps every setting that version knows; the UART trigger is Edge there.
 
 ## 0.23.0 (2026-12-22)
 

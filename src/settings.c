@@ -64,6 +64,7 @@ static uint8_t segs_stored;         // and the segments' number
 static enum scope_acq acq_applied;  // the mode applying it gave
 static struct ilv_cal other_trims;  // the trims found under the gateware that isn't running: kept, never applied
 static int16_t far2_stored;         // ext.level2, kept with trig_stored
+static struct settings_serial ser_stored;  // the UART trigger's block, for an image without it
 static struct settings_trig trig_stored;  // the trigger block applied last: stock's gateware stores it back unchanged
 
 static const struct slog_flash *fl;  // the data flash's settings ring; NULL without the chip: nothing is kept
@@ -95,7 +96,7 @@ static bool fine_vdiv(const struct scope_channel *c) { return c->uv != vdiv_step
 // Our gateware's trigger kinds as the record keeps them: a default as 0
 static void collect_trig(struct settings_trig *b, const struct scope_trigger *t, const struct scope_channel *src) {
     memset(b, 0, sizeof *b);
-    b->kind = (uint8_t)t->kind;
+    b->kind = t->kind == SCOPE_TK_SERIAL ? SCOPE_TK_EDGE : (uint8_t)t->kind;  // UART: in its own block
     b->when = (uint8_t)t->when;
     b->nth = t->nth == SCOPE_TRIG_NTH_DEFAULT ? 0U : t->nth;
     b->low_ns = t->low_ns == SCOPE_TRIG_LOW_NS ? 0U : t->low_ns;
@@ -129,7 +130,7 @@ static void apply_trig(const struct settings_trig *b, int16_t far2, const struct
     if (uv2 != t.level2_uv) scope_set_trigger2_uv(uv2);
     uint8_t more = settings_trig_more(b);
     scope_set_noise_reject(more & SETTINGS_T_NREJ);  // nothing written where it is the same
-    if (b->kind != t.kind) scope_set_trig_kind((enum scope_trig_kind)b->kind);
+    if (b->kind != t.kind && t.kind != SCOPE_TK_SERIAL) scope_set_trig_kind((enum scope_trig_kind)b->kind);
     if ((more & SETTINGS_T_EITHER) && t.edge == SCOPE_EDGE_RISE) scope_set_edge(SCOPE_EDGE_EITHER);
     if ((more & SETTINGS_T_LFREJ) && t.coupling == SCOPE_TC_AC) scope_set_coupling(SCOPE_TC_LFREJ);  // AC's level
 }
@@ -155,7 +156,8 @@ static void collect(struct settings *s) {
     s->trig_source = t.source;
     s->trig_falling = t.edge == SCOPE_EDGE_FALL;  // Either: in the trigger's block
     s->trig_sweep = (uint8_t)t.sweep;
-    s->trig_ac = t.coupling != SCOPE_TC_DC;  // LF reject: in the trigger's block
+    // LF reject: in the trigger's block. With UART DC, as its level: an image or a build without it takes it as Edge
+    s->trig_ac = t.coupling != SCOPE_TC_DC && t.kind != SCOPE_TK_SERIAL;
     struct scope_channel src;  // the source's V/div at the tip (the probe is kept apart, `probe[]`)
     scope_channel(t.source, &src);
     s->trig_mv = settings_level_pack(t.level_uv, step_tip_mv(&src));
@@ -240,6 +242,28 @@ static void collect(struct settings *s) {
     // (provisional, 2026-12-19: chosen for the owner, to confirm)
     if (scope_can_trig_kinds()) collect_trig(&s->trig, &t, &src);
     else s->trig = trig_stored;
+    s->ser = ser_stored;
+    struct scope_serial ser;
+    if (scope_can_serial() || t.kind == SCOPE_TK_SERIAL) {  // the second: our gateware lost meanwhile (gwfault.c)
+        scope_serial(&ser);
+        settings_set_serial(&s->ser, &ser, t.kind == SCOPE_TK_SERIAL, t.coupling != SCOPE_TC_DC);
+        ser_stored = s->ser;  // so a gateware lost later doesn't bring the last boot's back
+    } else if (settings_serial(&s->ser, &ser) && t.kind != SCOPE_TK_EDGE) {
+        settings_set_serial(&s->ser, &ser, false, false);  // another kind picked meanwhile: UART given up
+    }
+}
+
+// UART's settings, and it as the kind or not any more: before the level, which with it is DC's whatever the coupling
+static void apply_serial(const struct settings_serial *b) {
+    struct scope_trigger t;
+    struct scope_serial s, now;
+    bool on = settings_serial(b, &s);
+    ser_stored = *b;
+    if (!scope_can_serial()) return;
+    scope_serial(&now);
+    if (memcmp(&s, &now, sizeof s)) scope_set_serial(&s);
+    scope_trigger(&t);
+    if (on != (t.kind == SCOPE_TK_SERIAL)) scope_set_trig_kind(on ? SCOPE_TK_SERIAL : SCOPE_TK_EDGE);
 }
 
 // Each setting through the setter its menu, key or SCPI command uses, only where it differs (an unchanged
@@ -278,11 +302,15 @@ void settings_text(struct tw *w) {
     tw_kvu(w, "trigger_source", s.trig_source);
     tw_kv(w, "trigger_edge", t.edge == SCOPE_EDGE_EITHER ? "either" : s.trig_falling ? "falling" : "rising");
     tw_kv(w, "trigger_sweep", sweeps[s.trig_sweep > 2 ? 0 : s.trig_sweep]);
-    tw_kv(w, "trigger_coupling", t.coupling == SCOPE_TC_LFREJ ? "lf_reject" : s.trig_ac ? "ac" : "dc");
+    tw_kv(w, "trigger_coupling", t.coupling == SCOPE_TC_LFREJ ? "lf_reject" : t.coupling == SCOPE_TC_AC ? "ac" : "dc");
     static const char *const kinds[] = {"edge", "pulse", "runt", "window", "slope", "timeout", "nth_edge"};
+    static const char *const events[] = {"start", "stop", "data", "parity_error", "framing_error"};
+    static const char *const quals[] = {"equal", "not_equal", "greater", "less"};
     static const char *const whens[] = {"greater", "less", "inside", "outside", "any"};
     struct settings_trig tb = s.trig;  // collect sealed it: in range
-    tw_kv(w, "trigger_type", kinds[tb.kind < SCOPE_TK_COUNT ? tb.kind : 0]);
+    struct scope_serial ser;
+    bool uart = settings_serial(&s.ser, &ser);
+    tw_kv(w, "trigger_type", uart ? "uart" : kinds[tb.kind < SCOPE_TK_SERIAL ? tb.kind : 0]);
     tw_kv(w, "trigger_when", whens[tb.when < SCOPE_WHENS ? tb.when : 0]);
     tw_kvu(w, "trigger_lower_ns", tb.low_ns ? tb.low_ns : SCOPE_TRIG_LOW_NS);
     tw_kvu(w, "trigger_upper_ns", tb.up_ns ? tb.up_ns : SCOPE_TRIG_UP_NS);
@@ -290,6 +318,12 @@ void settings_text(struct tw *w) {
     tw_kvu(w, "trigger_nth_edge", tb.nth ? tb.nth : SCOPE_TRIG_NTH_DEFAULT);
     tw_kvi(w, "trigger_level2_counts", tb.level2);
     tw_kv(w, "trigger_noise_reject", settings_trig_more(&tb) & SETTINGS_T_NREJ ? "on" : "off");
+    tw_kv(w, "trigger_uart_event", events[ser.event]);
+    tw_kv(w, "trigger_uart_compare", quals[ser.qual]);
+    tw_kvu(w, "trigger_uart_value", ser.value);
+    tw_kv(w, "trigger_uart_base", ser.ascii ? "ascii" : "hex");
+    tw_kvu(w, "trigger_uart_burst", ser.burst);
+    tw_kvu(w, "trigger_uart_idle_us", ser.idle_us);
     tw_kv(w, "single_save", settings_more(&s) & SETTINGS_M_SINGLE_SAVE ? "on" : "off");
     tw_kv(w, "decode_view", settings_more(&s) & SETTINGS_M_DEC_TABLE ? "table" : "strip");
     tw_kv(w, "meter_log_interval", mlog_interval_name((settings_more(&s) & SETTINGS_M_LOGINT) >> SETTINGS_M_LOGINT_SHIFT));
@@ -415,7 +449,9 @@ static void apply(const struct settings *s) {
     if (t.gen || s->trig_source != t.source) scope_set_source(s->trig_source);
     scope_trigger(&t);
     if (s->trig_falling != t.edge) scope_set_edge(s->trig_falling ? SCOPE_EDGE_FALL : SCOPE_EDGE_RISE);
-    if (s->trig_ac != t.coupling) scope_set_coupling(s->trig_ac ? SCOPE_TC_AC : SCOPE_TC_DC);  // before the level: one is kept per coupling
+    bool ac = s->trig_ac || (s->ser.on == 1U && s->ser.ac == 1U && scope_can_serial());
+    if (ac != t.coupling) scope_set_coupling(ac ? SCOPE_TC_AC : SCOPE_TC_DC);  // before the level: one is kept per coupling
+    apply_serial(&s->ser);
     scope_trigger(&t);
     scope_channel(t.source, &c);
     bool trig_ok = settings_trig_valid(&s->trig);  // under stock's gateware kept, not applied

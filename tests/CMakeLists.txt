@@ -197,6 +197,7 @@ add_test(NAME view COMMAND test_view)
 # test_gw_trig: the trigger kinds, holdoff and their counts at each timebase.
 # test_gw_fault: gwfault.c's recovery from a lost PLL lock, a reset and a shut lock, and its bounds.
 # test_gw_selfcal: both steps of self calibration with trims of our gateware's own, and every setting back.
+# test_gw_serial: the UART trigger on frames into the ADC, checked against the decoder's reading of the record.
 # test_gw_gen: gen.c's tables fill every entry; the triangle after a pulse has no sample out of step.
 # Each runs on the design as built (gw_model) or, where it waits for frames and milliseconds more than it measures them,
 # on the quick model (gw_model.h); a part named in both lists on both, the second as <name>_quick.
@@ -224,6 +225,7 @@ set(gw_sources_gw_selfcal ../src/selfcal.c ../src/selfcal_hw.c ../src/trigout.c 
   ../src/genwave.c ../src/model.c)
 set(gw_sources_gw_trgout ../src/trigout.c ../src/gen.c ../src/genuser.c ../src/genwave.c ../src/model.c ../src/gen_scpi.c
   ../src/zoyi_scpi.c ../src/osc_scpi.c ../src/scpi.c ../src/oscfmt.c)
+set(gw_sources_gw_serial ../src/sertrig.c ../src/decode_scpi.c ../src/autouart.c ../src/autouart_app.c ../src/zoyi_scpi.c ../src/osc_scpi.c ../src/scpi.c ../src/oscfmt.c ${DECODE_SOURCES})
 set(gw_sources_gw_gen ../src/gen.c ../src/genuser.c ../src/genwave.c ../src/model.c)
 set(gw_sources_gw_refs ../src/refs_app.c ../src/frame.c ../src/scope_keys.c ../src/oscfmt.c ../src/scpi.c ${UI_SOURCES})
 # The long ones in parts that run side by side, each a run of its own: every function the test's table names, a+b two in
@@ -243,6 +245,7 @@ set(gw_quick_gw_selfcal image zero waits refused)
 set(gw_quick_gw_fast glitch kept kept_edges spacing persist persist_moves persist_settings older_glitch place stop_waits stop_place slow slow_persist)
 set(gw_quick_gw_avg run+older single stops changes auto edges timebases)
 set(gw_quick_gw_trgout terminal gen_out source+older bench)
+set(gw_quick_gw_serial data errors automatic interleaved refused words)
 set(gw_quick_gw_gen tables triangle)
 set(gw_quick_gw_seg single ring reads shown+older modes)
 set(gw_quick_gw_scpi interleave mdep_told after_change view_window view_curve fine_vdiv steady_origin points_long between_channels)
@@ -251,7 +254,7 @@ set(gw_quick_gw_meas counters readings amplitudes auto_open auto_sine whole_runn
 # readout alone, at 5 ms/div, is by hand: a second of model time for the path older+readout takes at 1 ms/div
 set(gw_quick_gw_scope front_end unseen older+readout boot_500mv older+unseen)
 set(GW_TESTS "")
-foreach(t gw_harness gw_scope gw_fast gw_zoom gw_curve gw_fpga_bench gw_display gw_meas gw_scpi gw_refs gw_trig gw_fault gw_selfcal gw_avg gw_seg gw_trgout gw_gen)
+foreach(t gw_harness gw_scope gw_fast gw_zoom gw_curve gw_fpga_bench gw_display gw_meas gw_scpi gw_refs gw_trig gw_fault gw_selfcal gw_avg gw_seg gw_trgout gw_serial gw_gen)
   if(NOT TARGET gw_model)
     add_test(NAME ${t} COMMAND ${CMAKE_COMMAND} -E echo "${t} skipped: ${GW_MODEL_SKIP}")
     set_tests_properties(${t} PROPERTIES SKIP_REGULAR_EXPRESSION "skipped")
@@ -268,7 +271,7 @@ foreach(t gw_harness gw_scope gw_fast gw_zoom gw_curve gw_fpga_bench gw_display 
       set(gw_lib gw_model_quick)
     endif()
     gw_executable(${gw_exe} ${gw_lib} test_${t}.c ${gw_sources_${t}})
-    if(t STREQUAL gw_scpi OR t STREQUAL gw_trgout)
+    if(t STREQUAL gw_scpi OR t STREQUAL gw_trgout OR t STREQUAL gw_serial)
       target_compile_definitions(${gw_exe} PRIVATE FLASH_FOR_APP)  # scpi.c's set hook, as the main image builds it
     endif()
     foreach(p ${gw_${kind}_${t}})

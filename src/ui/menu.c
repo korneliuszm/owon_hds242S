@@ -58,6 +58,13 @@ const char *ui_menu_value(const ui_menu_t *m, const ui_item_t *it, char *buf) {
         return v ? "ON" : "OFF";
     case UI_ITEM_NUMBER: {
         const ui_num_t *num = it->ref;
+        const char *t = m->ops->text ? m->ops->text(it->id) : 0;
+        if (t) return t;
+        if (num->decimals == UI_NUM_HEX) {
+            buf[0] = '0', buf[1] = 'x', buf[2 + num->digits] = 0;
+            for (int i = 0; i < num->digits; i++) buf[1 + num->digits - i] = "0123456789ABCDEF"[v >> 4 * i & 15];
+            return buf;
+        }
         ui_fmt_fixed(buf, v, num->decimals);
         char *e = buf;
         while (*e) {
@@ -109,6 +116,7 @@ static int enter(ui_menu_t *m, const ui_item_t *it) {
         ui_numedit_begin(&m->edit, m->ops->get(it->id), n->min, n->max, n->decimals, n->digits, n->unit);
         if (n->grid) ui_numedit_grid(&m->edit);
         if (m->ops->quantum) ui_numedit_quantum(&m->edit, m->ops->quantum(it->id));
+        if (n->decimals == UI_NUM_HEX && m->ops->text) m->edit.unit = m->ops->text(it->id);
         m->editing = true;
         return UI_MENU_REDRAW;
     }
@@ -125,6 +133,7 @@ static int edit_key(ui_menu_t *m, const ui_item_t *it, int key) {
     case UI_EDIT_CHANGED:
         if (m->edit.value != m->ops->get(it->id)) {
             m->ops->set(it->id, m->edit.value);  // applied live, so the effect shows while editing
+            if (m->edit.decimals == UI_NUM_HEX && m->ops->text) m->edit.unit = m->ops->text(it->id);
             if (((const ui_num_t *)it->ref)->grid || m->edit.quantum) {
                 m->edit.value = m->ops->get(it->id);  // the next step starts from what applied
             }

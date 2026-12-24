@@ -99,6 +99,7 @@
 `define R_TRIG_OUT    8'h3C   // the compensation terminal: bits 1:0 1 kHz, the trigger's pulse, the generator's cycle
 `define R_TRIG_OUT_WIDTH 8'h3D // the pulse, in clocks
 `define R_TRG_GEN_DELAY 8'h3E  // the generator's cycle to the trigger, in clocks
+`define R_TRG_SERIAL  8'h3F   // serial triggers: the value, the type, the frame; its write starts the receiver afresh
 `define R_ADC_CLOCK   8'h50     // on, late, the edges, the routing balls, A a clock later
 `define R_ADC_DATA    8'h51
 `define R_ADC_LIVE    8'h52
@@ -151,9 +152,10 @@
 // group is shut; bit 1 RESET_KEY; bit 2 REPEAT, LIVE, ACQ_RECORDS and ACQ_PLACE; bit 3 FMAX and FMIN among
 // the measurements; bit 4 TRACE_PERSIST; bit 5 the segments; bit 6 a
 // frame's last capture bright, its others dim; bit 7 averaging;
-// bit 8 trigger out, the generator as the trigger's source; bit 9 TRACE_INTERP, bit 10 its thin pen. The firmware logs what it misses
+// bit 8 trigger out, the generator as the trigger's source; bit 9 TRACE_INTERP; bit 10 serial
+// triggers, UART; bit 11 TRACE_INTERP's thin pen. The firmware logs what it misses
 // (src/scope_hw_fh.c)
-`define FH_FEATURES   16'h07FF
+`define FH_FEATURES   16'h0FFF
 `define FH_UNLOCK_HIGH 8'h5A  // the unlock key's high byte; the low one is the map's version
 
 // What the generator's shut group holds from configuration on, until the MCU gives the unit's own: 56's code for 0 V

@@ -49,6 +49,7 @@ static enum decode_state done_state;  // and what it gave
 static bool fresh;          // res and st come from a decode with the present settings (DEC:DATA? replies them)
 static bool can_inv;        // CAN last read right the other way round only
 static uint8_t can_miss;    // running captures since a CAN frame read right
+static uint32_t auto_baud;  // UART's rate last detected, for the UART trigger; 0: none
 
 static void stale(void) {  // a setting changed: the last result no longer answers for it
     au_invalidate();
@@ -71,6 +72,7 @@ void decode_set_proto(enum decode_proto p) {
 }
 uint32_t decode_baud(void) { return cfg.proto == DECODE_CAN ? cfg.can_rate : cfg.baud; }
 void decode_set_baud(uint32_t baud) {
+    if (cfg.proto != DECODE_CAN && !baud) auto_baud = 0;  // Auto chosen: found anew
     *(cfg.proto == DECODE_CAN ? &cfg.can_rate : &cfg.baud) = baud;
     stale();
 }
@@ -89,10 +91,21 @@ void decode_set_rx(bool rx) {
 
 SLOW void decode_defaults(void) {
     cfg.rs485_rx = cfg.can_diff = 0;
-    cfg.baud = cfg.can_rate = 0;
+    cfg.baud = cfg.can_rate = auto_baud = 0;
     stale();
 }
 
+SLOW bool decode_serial_auto(void) { return !cfg.baud; }
+
+SLOW void decode_serial_line(struct scope_serial_line *l, int ch) {
+    enum decode_proto p = cfg.proto;
+    bool rs485 = p == DECODE_RS485 || p == DECODE_MODBUS, lin = p == DECODE_LIN;
+    l->baud = cfg.baud ? cfg.baud : auto_baud;
+    l->bits = lin ? 8U : cfg.fmt.bits;
+    l->parity = lin ? 0U : (uint8_t)cfg.fmt.parity;  // enum uart_parity: none, odd, even
+    l->inverted = p == DECODE_RS232 || (!rs485 && !lin && cfg.invert);
+    if (rs485) l->inverted = (cfg.rs485_inv != 0) != (!cfg.rs485_rx && ch == 2);  // of CH1 - CH2, CH2 is the inverse
+}
 
 void decode_set_source(int ch) {
     if (ch != 1 && ch != 2) return;
@@ -211,6 +224,50 @@ SLOW static void run_can(const struct dig *d, const struct can_cfg *c) {
     can_inv = can_miss < CAN_KEEP;
 }
 
+// D's frames at BAUD: how many, and in BAD those with a framing error. The list is left empty
+SLOW static unsigned frames_at(const struct dig *d, uint32_t baud, unsigned *bad) {
+    static const struct uart_fmt lin = {8, UART_PARITY_NONE, 1};
+    float spb = (float)st.rate_hz / (float)baud;
+    if (spb < UART_MIN_SPB) return 0;
+    uart_decode(d, spb, cfg.proto == DECODE_LIN ? &lin : &cfg.fmt, &res);
+    unsigned n = res.n;
+    *bad = 0;
+    for (unsigned i = 0; i < n; i++) *bad += (res.item[i].flags & DEC_F_FRAMING) != 0;
+    dec_reset(&res);
+    return n;
+}
+
+// At least 3 of D's pulses, and a quarter of them, are shorter than LEN samples: a faster line's bits, not a few of noise
+SLOW static bool many_shorter(const struct dig *d, float len) {
+    unsigned all = 0, less = 0;
+    uint32_t i = dig_find(d, 0, !dig_at(d, 0));  // the first and last are cut off
+    while (i < d->n) {
+        uint32_t j = dig_find(d, i, !dig_at(d, i));
+        if (j >= d->n) break;
+        all++;
+        less += (float)(j - i) < len;
+        i = j;
+    }
+    return less >= 3U && less * 4U >= all;
+}
+
+// The rate just detected, for the UART trigger: taken where it reads at least half of the frames, and in another's place
+// where that one reads them worse (0xCC alone looks like half its rate and reads as well), or for a faster one where many
+// pulses are too short for it: such a line's frames, standing apart, read without an error at the slower rate too
+SLOW static void note_baud(const struct dig *d) {
+    uint32_t off = st.baud > auto_baud ? st.baud - auto_baud : auto_baud - st.baud;
+    unsigned bad, was_bad;
+    if (off <= auto_baud / 32U) return;  // the same, as near as it is measured
+    unsigned n = frames_at(d, st.baud, &bad);
+    if (!n || bad * 2U > n) return;
+    if (auto_baud) {
+        unsigned was = frames_at(d, auto_baud, &was_bad);
+        float mid = 0.5f * (float)st.rate_hz * (1.0f / (float)st.baud + 1.0f / (float)auto_baud);
+        if (st.baud > auto_baud ? (!was || was_bad <= bad) && !many_shorter(d, mid) : was && was_bad <= bad) return;
+    }
+    auto_baud = st.baud;
+}
+
 // UART, RS-232, RS-485, LIN and CAN: one line (or CH1 - CH2) at the set or detected rate
 static enum decode_state run_serial(void) {
     struct dig d;
@@ -237,6 +294,7 @@ static enum decode_state run_serial(void) {
         spb = (float)st.rate_hz / (float)st.baud;
     }
     if (spb < UART_MIN_SPB) return DECODE_SLOW;
+    if (!set && p != DECODE_CAN) note_baud(&d);
     if (p == DECODE_LIN) lin_decode(&d, spb, &cfg.lin, &res);
     else if (p == DECODE_CAN) {
         struct can_cfg c = {spb, (float)cfg.can_sp / 1000.0f, (float)st.rate_hz / (float)cfg.can_drate,
@@ -645,7 +703,7 @@ static int s_baud(const scpi_req_t *req) {
     long v;
     if (!req->params[0]) return SCPI_ERR_MISSING_PARAM;
     if (scpi_param_choice(req->params, autos) == 0) {
-        cfg.baud = 0;
+        cfg.baud = auto_baud = 0;
         return SCPI_OK;
     }
     if (!scpi_param_long(req->params, &v)) return SCPI_ERR_DATA_TYPE;

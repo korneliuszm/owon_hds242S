@@ -1118,6 +1118,21 @@ int main(int argc, char **argv) {
     press(&m, (const int[]){KEY_DOWN, KEY_DOWN, KEY_RIGHT}, 3);
     ui_scope_draw(&view, &m);
     save(argv[1], "menu-trigger-nth");
+    // UART: its rows with a value in hex, that value's editor, and a burst on a character
+    ui_serial_offer(true);
+    store[UI_TRIG_KIND & 0xFF] = 7;
+    store[UI_SER_EVENT & 0xFF] = 2;
+    store[UI_SER_VALUE & 0xFF] = 0x41;
+    store[UI_SER_IDLE & 0xFF] = 1000;
+    ui_trig_rows(true, 7);
+    ui_menu_open(&m, &ui_settings_menu, &ops);
+    press(&m, (const int[]){KEY_DOWN, KEY_DOWN, KEY_RIGHT, KEY_DOWN, KEY_DOWN, KEY_DOWN, KEY_DOWN}, 7);
+    ui_scope_draw(&view, &m);
+    save(argv[1], "menu-trigger-uart");
+    press(&m, (const int[]){KEY_RIGHT, KEY_LEFT}, 2);
+    ui_scope_draw(&view, &m);
+    save(argv[1], "menu-trigger-uart-value");
+    ui_serial_offer(false);
     // Trigger out's page, and the generator's cycle as the source
     ui_trigout_offer(true);
     ui_trig_rows(true, 0);
@@ -1144,8 +1159,8 @@ int main(int argc, char **argv) {
     strcpy(view.trig_level, was_level);
     ui_trig_rows(false, 0);
     store[UI_TRIG_KIND & 0xFF] = 0;
-    static const char *const kinds[] = {"pulse", "runt", "window", "slope", "timeout", "nth"};
-    for (unsigned k = 1; k <= 6; k++) {
+    static const char *const kinds[] = {"pulse", "runt", "window", "slope", "timeout", "nth", "uart"};
+    for (unsigned k = 1; k <= 7; k++) {
         char name[32] = "scope-trig-";
         strcat(name, kinds[k - 1]);
         view.trig_kind = (uint8_t)k;
@@ -1159,6 +1174,11 @@ int main(int argc, char **argv) {
         scope_screen();
         save(argv[1], "scope-trig-runt-either");
     }
+    strcpy(was_level, view.trig_level);
+    strcpy(view.trig_level, "No parity");  // the widest of its words
+    scope_screen();
+    save(argv[1], "scope-trig-uart-none");
+    strcpy(view.trig_level, was_level);
     view.trig_kind = 0, view.trig_two = false, view.trig_y2 = 0;
     view.trig_edge = 2;
     scope_screen();

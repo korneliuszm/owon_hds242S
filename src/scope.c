@@ -59,7 +59,7 @@ struct scope_core sc = {
     .ch1 = {6, 0, 480000, true, SCOPE_PROBE_DEFAULT, 0, SCOPE_IN_DC, false, 6, 0, 0, 0, 1000000, 1000000},
     .ch2 = {3, SCOPE_POS_DEFAULT(2), 0, false, SCOPE_PROBE_DEFAULT, 0, SCOPE_IN_DC, false, 3, 0, 0, SCOPE_POS_DEFAULT(2), 100000, 100000},
     .trig = {.source = 1, .sweep = SCOPE_SWEEP_AUTO, .nth = SCOPE_TRIG_NTH_DEFAULT, .low_ns = SCOPE_TRIG_LOW_NS,
-             .up_ns = SCOPE_TRIG_UP_NS},
+             .up_ns = SCOPE_TRIG_UP_NS, .ser = {.event = SCOPE_SE_DATA, .idle_us = SCOPE_SER_IDLE_US}},
     .tb = TB_BOOT,
     .tb_applied = TB_BOOT,
 };
@@ -784,7 +784,8 @@ bool scope_set_timebase(unsigned i) {
 
 void scope_timebase_step(void) { scope_set_timebase((timebase_nearest(sc.tb) + 1) % TB_COUNT); }
 
-static bool kind_has_either(unsigned k) { return k == SCOPE_TK_EDGE || k == SCOPE_TK_RUNT; }
+// UART has no edge: the one set is kept for the next kind
+static bool kind_has_either(unsigned k) { return k == SCOPE_TK_EDGE || k == SCOPE_TK_RUNT || k == SCOPE_TK_SERIAL; }
 
 bool scope_can_either(void) { return scope_hw->trig_kinds && kind_has_either(sc.trig.kind); }
 
@@ -867,7 +868,7 @@ void scope_set_trigger_uv(int64_t uv) {
     *scope_level_of(c) = counts_uv(n, vdiv);
     scope_hw->levels(sc.trig.source);
     log_printf("trigger level CH%d %ld uV at the BNC (%d counts, %s)", sc.trig.source, (long)*scope_level_of(c), n,
-               sc.trig.coupling ? "AC" : "DC");
+               scope_trig_ac() ? "AC" : "DC");
 }
 
 void scope_set_trigger_mv(int mv) { scope_set_trigger_uv((int64_t)mv * 1000); }
@@ -909,6 +910,7 @@ SLOW static void trig_changed(const char *what, long v) {
 // Edge and the others at a timebase that rolls with Edge: a full setup, as a roll mode change
 SLOW bool scope_set_trig_kind(enum scope_trig_kind k) {
     if ((unsigned)k >= SCOPE_TK_COUNT || (k != SCOPE_TK_EDGE && !scope_hw->trig_kinds)) return false;
+    if (k == SCOPE_TK_SERIAL && !scope_can_serial()) return false;
     if (sc.trig.gen && !kind_takes_gen(k)) return false;
     if (k == sc.trig.kind) return true;  // stock's Edge: nothing written
     bool rolled = rolls(sc.tb);
@@ -959,6 +961,42 @@ SLOW bool scope_set_noise_reject(bool on) {
     sc.trig.nrej = on;
     trig_changed("noise reject", on);
     return true;
+}
+
+SLOW bool scope_can_serial(void) { return scope_hw->can_serial && scope_hw->can_serial(); }
+SLOW void scope_serial(struct scope_serial *s) { *s = sc.trig.ser; }
+
+SLOW bool scope_set_serial(const struct scope_serial *s) {
+    if (s->event >= SCOPE_SE_COUNT || s->qual >= SCOPE_SQ_COUNT || s->burst > SCOPE_SER_BURST_MAX || s->idle_us < 1U ||
+        s->idle_us > SCOPE_SER_IDLE_US_MAX || !scope_can_serial())
+        return false;
+    struct scope_serial was = sc.trig.ser;
+    was.ascii = s->ascii;  // the screen's: nothing to write
+    sc.trig.ser = *s;
+    if (sc.trig.kind == SCOPE_TK_SERIAL && memcmp(&was, s, sizeof was)) trig_changed("UART event", s->event);
+    return true;
+}
+
+// Polled (sertrig.c): a format that stays as it was writes nothing
+SLOW void scope_set_serial_line(const struct scope_serial_line *l) {
+    struct scope_serial_line *n = &sc.trig.line;
+    if (l->baud == n->baud && l->bits == n->bits && l->parity == n->parity && l->inverted == n->inverted) return;
+    *n = *l;
+    if (sc.trig.kind == SCOPE_TK_SERIAL) trig_changed("UART baud", (long)l->baud);
+}
+
+SLOW uint32_t scope_priv_bit_time(void) {
+    uint32_t baud = sc.trig.line.baud;
+    if (!baud) return 0;
+    uint64_t t = (32000000000ULL + baud / 2U) / baud;  // 125 MHz x 256
+    return t < 8U * 256U || t > UINT32_MAX ? 0U : (uint32_t)t;
+}
+
+SLOW enum scope_serial_state scope_serial_state(uint32_t *baud) {
+    if (baud) *baud = sc.trig.line.baud;
+    if (!sc.trig.line.baud) return SCOPE_SER_NO_BAUD;
+    if (!scope_priv_bit_time()) return SCOPE_SER_FAST;
+    return sc.trig.ser.event == SCOPE_SE_PARITY && !sc.trig.line.parity ? SCOPE_SER_NO_PARITY : SCOPE_SER_OK;
 }
 
 // What a level setter keeps of uv (at the probe tip): whole counts of the source's V/div within +-4 div on screen
@@ -1019,7 +1057,7 @@ void scope_level_dc_restore(int ch, int32_t uv) {
     struct chan *c = scope_chan(ch);
     if (c->trig_uv == uv) return;
     c->trig_uv = uv;
-    if (!sc.trig.coupling) scope_hw->levels(ch);  // the AC level is what the registers carry in AC
+    if (!scope_trig_ac()) scope_hw->levels(ch);  // the AC level is what the registers carry in AC
 }
 
 int32_t scope_level2_dc_uv(int ch) { return (ch == 1 || ch == 2) ? scope_chan(ch)->trig2_uv : 0; }
@@ -1029,7 +1067,7 @@ void scope_level2_dc_restore(int ch, int32_t uv) {
     struct chan *c = scope_chan(ch);
     if (c->trig2_uv == uv) return;
     c->trig2_uv = uv;
-    if (!sc.trig.coupling) scope_hw->levels(ch);
+    if (!scope_trig_ac()) scope_hw->levels(ch);
 }
 
 const struct ilv_cal *scope_ilv(void) { return &ilv; }
@@ -1071,6 +1109,7 @@ void scope_trigger(struct scope_trigger *t) {
     t->level_uv = (int64_t)*scope_level_of(c) * c->probe;
     t->level_mv = (int)(t->level_uv >= 0 ? (t->level_uv + 500) / 1000 : -((-t->level_uv + 500) / 1000));
     t->coupling = (enum scope_trig_coupling)sc.trig.coupling;
+    t->ac = scope_trig_ac();
     t->kind = (enum scope_trig_kind)sc.trig.kind;
     t->when = (enum scope_when)sc.trig.when;
     t->low_ns = sc.trig.low_ns;

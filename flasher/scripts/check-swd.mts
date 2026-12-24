@@ -596,14 +596,25 @@ for (const [what, set, why] of [
   await assert.rejects(fullBackup((await session(u)).sw, quiet), /code in RAM: timeout.*starts again/); check();
   assert.ok(!u.halted && u.events.at(-1) === 'run'); check();
 }
-{ // the page closed in the middle: the next contact starts the scope again
+// The page closed in the middle: the next contact starts the scope again, the FPGA's flash bus given back; also while the
+// code was being written. A tool's code in RAM (a flash algorithm at the same address) stays halted
+for (const [what, pc, code, ctl1B, want] of [
+  ['in the FPGA read', SPI_CODE + 0x48, FPGA_FLASH.code, 0xb4b34444, 'resumed'],
+  ['in the data flash read', SPI_CODE + 0x48, DATA_FLASH.code, 0x44444444, 'resumed'],
+  ['the code half written', SPI_CODE, DATA_FLASH.code.subarray(0, 24), 0x44444444, 'resumed'],
+  ['half written, not at its entry', SPI_CODE + 0x48, DATA_FLASH.code.subarray(0, 24), 0x44444444, 'halted'],
+  ['other code', SPI_CODE, new Uint8Array(64).fill(0x5a), 0x44444444, 'halted'],
+] as [string, number, Uint8Array, number, string][]) {
   const u = new FakeGd32();
   u.halted = u.cHalt = u.debugen = true;
-  u.pc = SPI_CODE + 0x48;
+  u.pc = pc;
   u.special = 1;
-  u.ram.set(FPGA_FLASH.code);
-  assert.equal(await contact((await session(u)).sw, quiet), 'resumed'); check();
+  u.ram.set(code);
+  u.ctl1B = ctl1B;
+  assert.equal(await contact((await session(u)).sw, quiet), want, what); check();
+  if (want === 'halted') { assert.ok(u.halted && !u.events.includes('vectreset'), what); check(); continue; }
   order(u.events, ['fwdgt-hold', 'pa1-high', 'vectreset', 'run']); check();
+  assert.equal(u.ctl1B, 0x44444444, what); check();
 }
 { // no firmware to start again: nothing is halted
   const u = new FakeGd32();

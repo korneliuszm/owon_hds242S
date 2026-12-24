@@ -2,6 +2,7 @@
 
 #include <string.h>
 
+#include "../hot.h"
 #include "../keys.h"
 
 static const int32_t pow10[10] = {1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000, 1000000000};
@@ -468,10 +469,13 @@ static char *fmt_si(char *out, float v, const char *unit, bool trim) {
 
 static uint32_t mag(int32_t v) { return v < 0 ? 0U - (uint32_t)v : (uint32_t)v; }
 
+// What a step of digit D is worth
+static int32_t place(const ui_numedit_t *e, int d) { return e->decimals == UI_NUM_HEX ? 1 << 4 * d : pow10[d]; }
+
 // Index of the leading digit of U (0 for 0-9)
-static int lead(uint32_t u) {
+static int lead(const ui_numedit_t *e, uint32_t u) {
     int t = 0;
-    while (t < 9 && u >= (uint32_t)pow10[t + 1]) {
+    while (t < (e->decimals == UI_NUM_HEX ? 7 : 9) && u >= (uint32_t)place(e, t + 1)) {
         t++;
     }
     return t;
@@ -480,14 +484,14 @@ static int lead(uint32_t u) {
 // Highest digit the cursor may reach: one the limits can still change
 static int reach(const ui_numedit_t *e) {
     uint32_t a = mag(e->min), b = mag(e->max);
-    int t = lead(a > b ? a : b);
+    int t = lead(e, a > b ? a : b);
     return t < e->digits - 1 ? t : e->digits - 1;
 }
 
 // One below the leading digit, so a step moves the value by about a tenth (480 mV: 10 mV, never past 0);
 // from 0, two below the limits' leading digit
 static void start_cursor(ui_numedit_t *e) {
-    int c = e->value ? lead(mag(e->value)) - 1 : reach(e) - 2;
+    int c = e->value ? lead(e, mag(e->value)) - 1 : reach(e) - 2;
     int r = reach(e);
     e->cursor = (uint8_t)(c < 0 ? 0 : c > r ? r : c);
 }
@@ -519,7 +523,7 @@ void ui_numedit_quantum(ui_numedit_t *e, int32_t q) {
 }
 
 static int32_t step_of(const ui_numedit_t *e) {
-    return pow10[e->cursor] < e->quantum ? e->quantum : pow10[e->cursor];
+    return place(e, e->cursor) < e->quantum ? e->quantum : place(e, e->cursor);
 }
 
 static int32_t clamp(int64_t v, int32_t lo, int32_t hi) {
@@ -538,7 +542,7 @@ int32_t ui_grid_step(int32_t v, int dir, int32_t min, int32_t max) {
     return clamp(n, min, max);
 }
 
-int ui_numedit_key(ui_numedit_t *e, int key) {
+SLOW int ui_numedit_key(ui_numedit_t *e, int key) {
     int32_t old = e->value;
     if (e->grid) {
         if (key == KEY_UP || key == KEY_DOWN) {
@@ -600,14 +604,16 @@ int ui_numedit_draw(const ui_numedit_t *e, int x, int y, int w, int h, const gfx
         r -= 2;
     }
     uint32_t u = e->value < 0 ? 0U - (uint32_t)e->value : (uint32_t)e->value;
+    bool hex = e->decimals == UI_NUM_HEX;
+    uint32_t base = hex ? 16U : 10U;
     int top = 0;  // most significant non-zero digit, at least the units digit
     for (int i = 0; i < e->digits; i++) {
-        if ((u / (uint32_t)pow10[i]) % 10) {
+        if ((u / (uint32_t)place(e, i)) % base) {
             top = i;
         }
     }
     if (top < e->decimals) {
-        top = e->decimals;
+        top = hex ? e->digits - 1 : e->decimals;
     }
     int lead = e->grid || e->cursor < top ? top : e->cursor, left = r;  // zeros left of both: not drawn (owner)
     for (int i = 0; i < e->digits; i++) {
@@ -618,13 +624,17 @@ int ui_numedit_draw(const ui_numedit_t *e, int x, int y, int w, int h, const gfx
         r -= cw;
         if (i > lead) continue;
         left = r;
-        char d[2] = {(char)('0' + (u / (uint32_t)pow10[i]) % 10), 0};
+        char d[2] = {"0123456789ABCDEF"[(u / (uint32_t)place(e, i)) % base], 0};
         if (i == e->cursor && !e->grid) {
             gfx_fill(r, y + 1, cw, h - 2, UI_ACCENT);
             gfx_text(r, ty, d, f, UI_BLACK);
         } else {
             gfx_text(r, ty, d, f, i > top ? UI_MUTED : UI_TEXT);  // a zero the cursor stands left of: muted
         }
+    }
+    if (hex) {
+        left -= 2 * cw;
+        gfx_text(left, ty, "0x", f, UI_TEXT);
     }
     if (e->min < 0) {  // the sign beside the first digit shown
         left -= gfx_char_width('+', f);

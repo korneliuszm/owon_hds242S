@@ -3,17 +3,18 @@
 trigger kinds, holdoff, high resolution, peak detect, roll, the reference traces, the captures a second with what the
 screen and its extremes show of them, a picture after Stop, persistence, zooming a stopped record, Amplitude, the edge
 trigger's either slope, noise reject and coupling, WAV:VIEW? as a panel asks for it, a rare pulse dim beside the last
-capture, averaging, segments and the generator's cycle as the trigger's source.
+capture, averaging, segments, the generator's cycle as the trigger's source and the UART trigger.
 
-    featcheck.py [--only NAME ...] [--hold SECONDS]
+    featcheck.py [--only NAME ...] [--hold SECONDS] [--probe 1|10]
 
     NAME: record pulse runt window slope timeout nth holdoff hires peak roll ref
-          live extremes keep persist zoom amplitude trigger view dim average segments wgen
+          live extremes keep persist zoom amplitude trigger view dim average segments wgen serial
 
 --hold leaves each group's last signal and settings on the screen that long, for a look: live ends on a running square
 with rare pulses.
 
-One connection for all: a 1X probe from Gen Out to CH1. Hands-off, about six minutes, over USB (the generator's tables
+One connection for all: a 1X probe from Gen Out to CH1 (at 10X with --probe 10, which
+serial's 10 Mbaud needs; wgen's delay is judged at 1X only). Hands-off, about seven minutes, over USB (the generator's tables
 can't be loaded over BLE). Every trigger is on CH1 at mid-signal, with the whole signal on the screen. Each trigger kind
 has cases it must trigger on, where several records must show what the kind promises at t = 0, and cases it must not.
 The settings, the host's generator table and the references shown are put back, the output is off at the end.
@@ -135,8 +136,23 @@ def pulses(shortest):
     return c
 
 
+UART_TEXT = b"UART-ok!"  # eight different bytes, o the highest and ! the lowest
+UART_LATE = 56e-9  # the UART trigger's place after its bit's middle (docs/gateware-registers.md "Serial triggers")
+
+
+def uart(gap=200, parity=False, bad=None, low=False):
+    """UART_TEXT as 8N1 (PARITY: 8E1) and GAP bits of silence, two points a bit. BAD: {byte's place: "parity" or "stop"}."""
+    out, bad = [], bad or {}
+    for i, c in enumerate(UART_TEXT):
+        d = [c >> k & 1 for k in range(8)]
+        out += [0, *d, *([sum(d) % 2 ^ (bad.get(i) == "parity")] if parity else []), bad.get(i) != "stop"]
+        out += [1, 1] if bad.get(i) == "stop" else []  # the next start bit needs an edge
+    c = np.repeat(np.array(out + [1] * gap, int), 2) * 4095
+    return 4095 - c if low else c
+
+
 # FEATURES (0F) bits, and registers no command reads (docs/gateware-registers.md)
-F_SEGMENTS, F_BRIGHT, F_AVERAGE, F_TRGOUT = 32, 64, 128, 256
+F_SEGMENTS, F_BRIGHT, F_AVERAGE, F_TRGOUT, F_SERIAL = 32, 64, 128, 256, 1024
 AVG_COUNT, TRG_GEN_DELAY = 41, 62
 
 
@@ -180,8 +196,8 @@ def sine(t, v, freq, block=500):
 
 
 class Run:
-    def __init__(self, s, sleep=time.sleep, clock=time.monotonic):
-        self.s, self.sleep, self.clock, self.verdicts = s, sleep, clock, []
+    def __init__(self, s, sleep=time.sleep, clock=time.monotonic, probe=1):
+        self.s, self.sleep, self.clock, self.verdicts, self.probe = s, sleep, clock, [], probe
 
     def check(self, name, ok, got, bad=STOP):
         self.verdicts.append(SAME if ok else bad)
@@ -222,7 +238,7 @@ class Run:
             "ACQ:ROLL OFF",
             "CHAN2:DISP OFF",
             "ACQ:MDEP 8000",
-            "CHAN1:PROB 1",
+            f"CHAN1:PROB {self.probe}",
             "CHAN1:COUP DC",
             "CHAN1:BWL OFF",
             f"CHAN1:SCAL {VDIV:g}",
@@ -421,6 +437,33 @@ def nth_at_0(n, idle):
 
 
 # --- the checks ---
+
+
+def frame_at_0(bit, want, bad="", parity=False, start=False, low=False, off=None):
+    """The frame whose stop bit (START: start bit) has its middle UART_LATE before t = 0, read from the record: its byte
+    is in WANT, and BAD ("parity", "stop") is what is wrong with it. OFF collects how far from there the middle is."""
+    n = 9 + parity  # the stop bit's place after the start bit's
+
+    def judge(t, v):
+        mid = -UART_LATE
+        first = mid if start else mid - n * bit
+        level = np.interp(first + np.arange(n + 1) * bit, t, -v if low else v) > 0
+        near = np.concatenate(level_edges(t, v, 0))
+        near = near[np.abs(near - first - n * bit / 2) < (n / 2 + 1) * bit]
+        if not len(near):
+            return "no frame at the trigger"
+        e = float(np.mean(((near - mid) / bit) % 1 - 0.5)) * bit
+        if off is not None:
+            off.append(e)
+        if abs(e) > 0.1 * bit + 2 * (t[1] - t[0]) + 16e-9:
+            return f"{1e9 * e:+.0f} ns off the middle of a bit of {1e9 * bit:.0f} ns"
+        value = int(np.sum(level[1:9] << np.arange(8)))
+        wrong = "stop" if not level[n] else "parity" if parity and np.sum(level[1:10]) % 2 else ""
+        if level[0] or value not in want or wrong != bad:
+            return f"on {value:02X}{f' with a wrong {wrong} bit' if wrong else ''}{', no start bit' if level[0] else ''}"
+        return ""
+
+    return judge
 
 
 def whole(tb, chans, single):
@@ -1324,6 +1367,8 @@ def wgen(r):
             )
         apart, at = abs(late[0] - late[1]), np.mean(late)
         r.check("  the same at both", apart <= clock, f"{1e9 * apart:.1f} ns apart")
+        if r.probe != 1:  # a 1X one delays the edge some 17 ns more (HDS242S, 2026-12-23): the firmware's delay allows for that
+            return r.check("  and at the trigger", False, f"{1e9 * at:+.1f} ns: judged with a 1X probe only", bad=ASK)
         # whole clocks leave up to half a one, and one more for the unit and the probe (-5.4 ns on an HDS242S)
         ok = max(np.abs(late)) <= 1.5 * clock
         want = "" if ok else f"; this one wants TRG_GEN_DELAY = {round(delay + at / clock)}"
@@ -1332,18 +1377,108 @@ def wgen(r):
         r.set("TRIG:EDGE:SOUR CHAN1")
 
 
+def serial(r):
+    if not r.has(F_SERIAL, "the UART trigger"):
+        return
+    trig = "SBUS1:UART:TRIG"
+    keys = [f"{trig}:{k}" for k in ("TYPE", "QUAL", "DATA", "BURS", "IDLE")]
+    keys += ["DEC:PROT", *(f"DEC:UART:{k}" for k in ("BAUD", "BITS", "PAR", "STOP", "POL", "SOUR"))]
+    was = [(k, r.s.query(f"{k}?")) for k in keys]
+    bit, every = 1e-6, {*UART_TEXT}
+
+    def send(bit=bit, **kw):
+        c = uart(**kw)
+        r.upload(c, len(c) * bit / 2)
+
+    try:
+        r.set("DEC:PROT UART", "DEC:UART:SOUR CHAN1", "DEC:UART:BITS 8", "DEC:UART:PAR NONE", "DEC:UART:STOP 1")
+        r.set("DEC:UART:POL NORM", "DEC:UART:BAUD 1000000", f"{trig}:BURS OFF", f"{trig}:IDLE 5e-5", f"{trig}:TYPE RDAT")
+        r.set(f"{trig}:QUAL EQU", f"{trig}:DATA 82", "TRIG:MODE SBUS1")
+        send()
+        # the byte, its comparisons and the bits
+        for qual, value, hits in (("EQU", "R", "R"), ("EQU", "Z", ""), ("GRE", "n", "o"), ("LESS", '"', "!"), ("NOT", "U", "ART-ok!")):
+            r.set(f"{trig}:QUAL {qual}", f"{trig}:DATA {ord(value)}")
+            name = f"UART, a byte {qual} {ord(value):02X}"
+            if hits:
+                r.must(name, frame_at_0(bit, {*hits.encode()}), reads=6)
+            else:
+                r.must_not(name)
+        r.set("TRIG:EDGE:LEV 1.8")
+        r.must_not("UART, the level above the signal")
+        r.set("TRIG:EDGE:LEV 0", f"{trig}:TYPE RSTO")
+        r.must("UART, stop bits", frame_at_0(bit, every))
+        # the Nth after the silence of 200 us
+        r.set(f"{trig}:TYPE RSTA")
+        for n in (1, 3, 8):
+            r.set(f"{trig}:BURS {n}")
+            r.must(f"UART, start of byte {n} of 8 after 50 us", frame_at_0(bit, {UART_TEXT[n - 1]}, start=True))
+        r.set(f"{trig}:BURS 9")
+        r.must_not("UART, byte 9 of 8")
+        r.set(f"{trig}:BURS 1", f"{trig}:IDLE 3e-4")
+        r.must_not("UART, after 300 us in a pause of 200")
+        # errors
+        r.set(f"{trig}:BURS OFF", f"{trig}:TYPE FRAM")
+        r.must_not("UART, framing errors where there are none")
+        send(bad={3: "stop"})
+        r.must("UART, a framing error", frame_at_0(bit, {UART_TEXT[3]}, "stop"))
+        r.set("DEC:UART:PAR EVEN", f"{trig}:TYPE PAR")
+        send(parity=True)
+        r.must_not("UART, parity errors where there are none")
+        send(parity=True, bad={5: "parity"})
+        r.must("UART, a parity error", frame_at_0(bit, {UART_TEXT[5]}, "parity", parity=True))
+        # a line that idles low, and one that never pauses
+        r.set("DEC:UART:PAR NONE", "DEC:UART:POL INV", f"{trig}:TYPE RDAT", f"{trig}:QUAL EQU", f"{trig}:DATA 107")
+        send(low=True)
+        r.must("UART, idle low", frame_at_0(bit, {ord("k")}, low=True))
+        r.set("DEC:UART:POL NORM")
+        send(gap=0)
+        for c in "kA":
+            r.set(f"{trig}:DATA {ord(c)}")
+            r.must(f"UART without a pause, {ord(c):02X}", frame_at_0(bit, {ord(c)}))
+        # speeds
+        for baud, tb in ((115200, 2e-4), (10000000, 1e-6)):
+            off = []
+            r.set(f"DEC:UART:BAUD {baud}", f"TIM:SCAL {tb:g}")
+            send(1 / baud)
+            r.must(f"UART at {baud} baud", frame_at_0(1 / baud, {ord("A")}, off=off), reads=6)
+            if off:
+                print(f"       the place: {1e9 * np.median(off):+.1f} ns from the {1e9 * UART_LATE:.0f} after the bit's middle")
+        # the decoder's own rate, chosen anew; then another, which only a forced record can show in Normal:
+        # one that falls in the pause holds too few bytes (3 of 12 on an HDS242S, 2026-12-23), so up to six
+        r.set("TIM:SCAL 2e-5")
+        for bit_now in (1e-6, 2e-6):
+            send(bit_now)
+            r.sleep(0.5)
+            for _ in range(1 if bit_now == 1e-6 else 6):
+                r.set("DEC:UART:BAUD AUTO" if bit_now == 1e-6 else "TRIG:FORC")
+                r.sleep(1.5)
+                st = r.s.query(f"{trig}:STAT?")
+                word, baud = (st.split(",") + ["0"])[:2]
+                found = word == "OK" and abs(float(baud) * bit_now - 1) < 0.03
+                if found:
+                    break
+            if r.check("UART, Auto finds the rate", found, f"{st} of {1 / bit_now:.0f}"):
+                r.must("  and triggers with it", frame_at_0(bit_now, {ord("A")}))
+        r.set("DEC:UART:BAUD 1000000")
+        send()
+    finally:
+        r.set("TRIG:MODE EDGE", *(f"{k} {v}" for k, v in was))
+    left = [k for k, v in was if r.s.query(f"{k}?") != v]
+    r.check("UART, the settings given back", not left, ", ".join(left) or "all")
+
+
 CHECKS = {
     f.__name__: f
     for f in (record, pulse, runt, window, slope, timeout, nth, holdoff, hires, peak, roll, ref)
     + (live, extremes, keep, persist, zoom, amplitude, trigger, view)
-    + (dim, average, segments, wgen)
+    + (dim, average, segments, wgen, serial)
 }
 
 
-def run(s, names, sleep=time.sleep, clock=time.monotonic, hold=0.0) -> int:
+def run(s, names, sleep=time.sleep, clock=time.monotonic, hold=0.0, probe=1) -> int:
     if (s.query(":SYST:GATE:INFO?").split(",") + [""])[1] != "freehds":
         return say(STOP, "the scope runs stock's gateware, which has none of this: load ours first")
-    r = Run(s, sleep, clock)
+    r = Run(s, sleep, clock, probe)
     r.persist = s.query("DISP:CONT? PERSISTENCE")  # NAN where the image hasn't it
     if r.persist.startswith("1"):
         r.set("DISP:CONT PERSISTENCE,0")
@@ -1397,12 +1532,13 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--only", nargs="+", choices=CHECKS, metavar="NAME", help="these checks alone")
     ap.add_argument("--hold", type=float, default=0.0, metavar="SECONDS", help="leave each group's last scene to look at")
+    ap.add_argument("--probe", type=int, choices=(1, 10), default=1, help="the probe's switch (1)")
     a = ap.parse_args()
     import hds25s
 
     s = hds25s.HDS25S()
     try:
-        return run(s, a.only or list(CHECKS), hold=a.hold)
+        return run(s, a.only or list(CHECKS), hold=a.hold, probe=a.probe)
     finally:
         s.close()
 

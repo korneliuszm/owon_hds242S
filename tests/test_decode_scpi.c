@@ -556,6 +556,89 @@ static void test_table_cell(void) {
     CHECK(worst == sizeof row.data - 1);  // 13: "ID" or "CK", eight digits, "R" or "-", "!?"
 }
 
+// The line as the UART trigger gets it: the format set, the rate set or the one Auto found last, the polarity of each protocol
+static bool line_is(int ch, uint32_t baud, unsigned bits, unsigned parity, bool inverted) {
+    struct scope_serial_line l;
+    decode_serial_line(&l, ch);
+    bool ok = l.baud == baud && l.bits == bits && l.parity == parity && l.inverted == inverted;
+    if (!ok) printf("line: %lu baud, %u bits, parity %u, inverted %d\n", (unsigned long)l.baud, l.bits, l.parity, l.inverted);
+    return ok;
+}
+
+static void test_line(void) {
+    decode_defaults();
+    CHECK(line_is(1, 0, 8, 0, false));
+    uart_record(1, 500000.0f / 9600, "\xCC\xCC", 0);  // its shortest pulse is two bits: a slower rate, until a record says better
+    dec("UART");
+    struct scope_serial_line slow;
+    decode_serial_line(&slow, 1);
+    CHECK(slow.baud > 3000 && slow.baud < 5000);
+    uart_record(1, 500000.0f / 9600, "Hi!\n", 0);
+    dec("UART");
+    CHECK(line_is(1, 9600, 8, 0, false));
+    uart_record(1, 500000.0f / 9600, "\xCC\xCC", 0);  // and not back
+    dec("UART");
+    CHECK(line_is(1, 9600, 8, 0, false));
+    uart_record(1, 500000.0f / 19200, "Hello", 0);  // another line
+    dec("UART");
+    CHECK(line_is(1, 19200, 8, 0, false));
+    set(":DECode:UART:BAUD 57600;:DEC:UART:BITS 7;:DEC:UART:PAR ODD;:DEC:UART:POL INV");
+    CHECK(line_is(1, 57600, 7, 1, true));
+    set(":DEC:UART:PAR EVEN;:DEC:PROT LIN");
+    CHECK(line_is(1, 57600, 8, 0, false));
+    set(":DEC:UART:POL NORM;:DEC:PROT RS232");
+    CHECK(line_is(1, 57600, 7, 2, true));
+    set(":DEC:PROT RS485");  // CH1 - CH2: CH2 is the inverse
+    CHECK(line_is(1, 57600, 7, 2, false) && line_is(2, 57600, 7, 2, true));
+    set(":DEC:RS485:POL INV");
+    CHECK(line_is(1, 57600, 7, 2, true) && line_is(2, 57600, 7, 2, false));
+    set(":DEC:RS485:SOUR CHAN2");
+    CHECK(line_is(1, 57600, 7, 2, true) && line_is(2, 57600, 7, 2, true));
+    set(":DEC:PROT OFF;:DEC:UART:BAUD AUTO");  // chosen anew: the rate found before is forgotten
+    CHECK(line_is(2, 0, 7, 2, false));
+    set(":DEC:UART:BAUD 57600");
+    decode_defaults();
+    CHECK(line_is(1, 0, 7, 2, false));
+}
+
+// The rate Auto keeps for the UART trigger: two pulses of noise don't move it, also where no frame is read (less than a
+// frame of idle before them); a faster line does, from its first record
+static void auto_rate_kept(void) {
+    static const char *const texts[] = {"UUUU", "OK\r\n", "Hello", "\xff\xff", "UART-k", "a"};
+    uint32_t was_rate = rate, was_len = win_len;
+    rate = 500000, win_len = 8000;
+    set(":DEC:PROT UART;:DEC:UART:SOUR CHAN1;:DEC:UART:POL NORM;:DEC:UART:PAR NONE;:DEC:UART:BITS 8");
+    for (unsigned t = 0; t < sizeof texts / sizeof texts[0]; t++) {
+        for (unsigned w = 4; w <= 26 * 2; w += 11) {
+            float at = w & 1 ? 500 : 900;
+            set(":DEC:UART:BAUD AUTO");
+            long_uart(1, win_len, 500000.0f / 9600, "Known", 500);
+            decode_capture();
+            CHECK(line_is(1, 9600, 8, 0, false));
+            long_uart(1, win_len, 500000.0f / 9600, texts[t], at);
+            for (unsigned i = 0; i < w; i++) rec[0][5000 + i] = rec[0][6500 + i] = -30;
+            decode_capture();
+            CHECK(line_is(1, 9600, 8, 0, false));
+        }
+    }
+    for (unsigned r = 0; r < 3; r++) {
+        static const uint32_t faster[] = {19200, 38400, 115200};
+        struct synth y;
+        set(":DEC:UART:BAUD AUTO");
+        long_uart(1, win_len, 500000.0f / 9600, "Known", 500);
+        decode_capture();
+        float spb = 500000.0f / (float)faster[r];
+        synth_init(&y, rec[0], win_len, -30, 30, 1, 2);
+        synth_hold(&y, 1, 300);
+        for (const char *c = "UART-k"; *c; c++) synth_uart(&y, spb, (uint8_t)*c, 8, 0, 1), synth_hold(&y, 1, 20 * spb);
+        synth_hold(&y, 1, (float)win_len);
+        decode_capture();
+        CHECK(line_is(1, faster[r], 8, 0, false));
+    }
+    set(":DEC:UART:BAUD AUTO");
+    rate = was_rate, win_len = was_len;
+}
+
 int main(void) {
     test_table_cell();
     scpi_init("0", "t");
@@ -1024,6 +1107,7 @@ int main(void) {
     interp = false;
 
     long_records();
+    auto_rate_kept();
 
     // Gate closed (the meter screen holds the buffer): no read, decode or list touches it
     decode_scpi_gate(gate_closed);
@@ -1048,6 +1132,7 @@ int main(void) {
     q(":DECode:CRSF:BAUD 420000");  // OpenOSC 003eec10's CRSF rate: no CRSF decoder here, so no node
     CHECK(scpi_error_pop() == -113);
 
+    test_line();
     rate = 192000;
     info.running = false;
     uart_record(1, 20, "BOOT OK! Test 1234 abcXYZ", 0);

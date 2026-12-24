@@ -113,6 +113,7 @@ void ui_toast_at(const char *text, uint8_t colour, int y);  // the same, 18 px h
 
 // Fixed-point number editor: Left/Right pick the digit (first: one below the value's leading digit), Up/Down
 // change it (or step the grid, below), F1 confirms, F4/Back cancels
+#define UI_NUM_HEX 16U  // decimals of a whole number edited in hex digits, with 0x before them
 typedef struct {
     int32_t value, min, max;  // in units of 10^-decimals
     int32_t start;            // value when editing began, restored on cancel

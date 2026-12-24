@@ -4,11 +4,11 @@
 import type { Swd } from './adi';
 import { REG_PC } from './adi';
 import { DATA_FLASH, FPGA_FLASH, SPI_CODE, type SpiBus } from './spicode';
-import { backup, feed, FlashFailed, holdPower, holdWatchdog, mayRun, Refused, same, sha256, STAGE0_BASE, type BackupMeta, type Report } from './gd32';
+import { backup, feed, FlashFailed, GPIOB_CTL1, holdPower, holdWatchdog, mayRun, Refused, same, sha256, STAGE0_BASE, type BackupMeta, type Report } from './gd32';
 
 const TXBUF = 0x20000200, RXBUF = 0x20000400, CHUNK = 0x8000;
 const OPTIONS = 0x1ffff800, OPTIONS_LEN = 16;
-const RCU_APB1EN = 0x4002101c, SPI1EN = 0x4000, GPIOB_CTL1 = 0x40010c04, GPIOB_BOP = 0x40010c10;
+const RCU_APB1EN = 0x4002101c, SPI1EN = 0x4000, GPIOB_BOP = 0x40010c10;
 const XFER_MS = 5000;
 const READ = 0x03, STATUS = 0x05, JEDEC = 0x9f;
 const EG4X20 = [0xcc, 0x55, 0xaa, 0x33, 0xf0, 0x00, 0x00, 0x06, 0x00, 0x01, 0x4c, 0x35]; // an image's start, IDCODE included

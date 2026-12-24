@@ -303,6 +303,21 @@ cut short among them.
 
 The image's worst paths are now older ones: the bus's read address, the frame store's output, the trigger, the capture.
 
+## Serial triggers: UART
+
+Written and simulated 2026-12-23, `trig_uart.v` ([registers](gateware-registers.md#serial-triggers)); built by TD the same day, run on an HDS242S (image 0D95FD02).
+
+- **The trigger's own logic is as it was.** The receiver has its own comparator, and its hit takes the generator's cycle's way into `trigger.v`: a rise from -64
+  to 64, seen as an edge at level 64, so with no fraction. The trigger's paths are among the image's worst; they gain one choice in front of its first register. Holdoff,
+  segments, averaging, repeated captures and trigger out work as with any edge.
+- **What to offer** is the Keysight 4000X's list (its programmer's guide, 1136-1157; owner, 2026-12-23), on one line instead of its two: start, stop, data by =, not =, < or >, parity
+  error, the Nth frame after a silence, and with them framing errors, which it hasn't. Left out: 9 data bits and MSB first, which our decoder hasn't either.
+  *Assumed*, as its guide doesn't say: the Nth frame must also meet the type's condition.
+- **It runs on between captures.** In traffic without a gap a receiver begun at each capture would start inside a frame and trigger on bytes nobody sent.
+- **No new registers but one:** T1, T2, COUNT and COND mean something else in this kind, and TRG_SERIAL's bit 15 is kept for the next protocol, I2C.
+- **Cost**, TD builds of `fh_bench_top` (0d95fd07, seeds 0 to 2): 14,490-14,530 LUTs (74 %), 4,213-4,256 slices of a kind (86-87 %), 0.132, 0.196 and 0.171 ns of setup
+  slack; some 400 LUTs more than the sin(x)/x image, no block RAM, no multiplier. The worst paths are older ones: the record's readout, the trace columns, the capture's segments.
+
 ## Proposed: segments, averaging, trigger out
 
 **A design of 2026-12-20.** All three are in the sources since that day (FEATURES bits 5, 7 and 8), simulated only.

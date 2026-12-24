@@ -78,6 +78,7 @@ struct scope_hw {
     // With segments it picks the newest one, which then is the record until the pause ends
     bool (*reads_on)(void);
     const struct scope_hw_trgout *trgout;  // NULL: none (stock's)
+    bool (*can_serial)(void);       // the UART trigger (SCOPE_TK_SERIAL); NULL: never (stock's)
     const struct scope_hw_seg *seg;  // the record memory in segments; NULL: never (stock's)
     bool (*can_persist)(void);      // scope_can_persist, and its setting; NULL: never (stock's)
     void (*persist)(bool on);
@@ -134,7 +135,8 @@ extern const struct scope_hw *scope_hw;       // the one in use; stock's until s
 #define SCOPE_HW_F_SEGMENTS 32U      // the record memory in segments, a trigger each
 #define SCOPE_HW_F_TRGOUT 256U       // trigger out (3C, 3D) and the generator as the trigger's source
 #define SCOPE_HW_F_INTERP 512U       // DD, the sin(x)/x curve
-#define SCOPE_HW_FEATURES_USED 1023U  // this build's: the log names an image that lacks one
+#define SCOPE_HW_F_SERIAL 1024U      // 3F, trigger kind 7: UART
+#define SCOPE_HW_FEATURES_USED 2047U  // this build's: the log names an image that lacks one
 bool scope_hw_ours(uint16_t id0, uint16_t id1, uint16_t ready);
 bool scope_hw_read_ours(void);  // reads the three in that order; gateware.c's check too
 void scope_hw_choose(void);     // once, at scope_init

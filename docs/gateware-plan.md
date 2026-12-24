@@ -37,7 +37,7 @@ half, so readout and the traces never see one half-written. Since 2026-12-19 in 
 every capture no longer than a frame, joined as minimum and maximum
 ([gateware-design.md](gateware-design.md#captures-that-follow-by-themselves)).
 
-**Budget:** slices run out before LUTs: 4,078-4,191 of 4,900 of each kind (83-86 %) with the sin(x)/x curve, at 72 % of the LUTs (3,858-3,886, 79 %, before it, at 66 %; 89-90 % until wide holding registers went into LUT memory, 2026-12-20). Below 90 % of the LUTs (owner, 2026-12-20; 75 % before: timing decides, at 125 MHz, not a slower clock), 125 MHz with 0.3 ns for jitter, all 16 ERAM32K for the record. ERAM9K is the tight one:
+**Budget:** slices run out before LUTs: 4,078-4,191 of 4,900 of each kind (83-86 %) with the sin(x)/x curve, at 72 % of the LUTs, 85-87 % and 74 % with UART triggers (3,858-3,886, 79 %, before it, at 66 %; 89-90 % until wide holding registers went into LUT memory, 2026-12-20). Below 90 % of the LUTs (owner, 2026-12-20; 75 % before: timing decides, at 125 MHz, not a slower clock), 125 MHz with 0.3 ns for jitter, all 16 ERAM32K for the record. ERAM9K is the tight one:
 
 | ERAM9K, of 64 | Blocks |
 |---|---|
@@ -210,7 +210,7 @@ without a soak run (owner). What an HDS25S might show differently: the ADC clock
 - **Segments, averaging, trigger out** (owner, 2026-12-20): Single fills the memory once, Run keeps the newest; a segment spans 16 divisions; averages 2x to 32x;
   trigger out on the compensation terminal or Gen Out, as the user picks; the generator as trigger source with 8 ns of jitter.
 - **The generator's sweep and burst: maybe, later** (owner, 2026-12-20).
-- **Serial triggers, UART and I2C first** (owner, 2026-12-20), after segments, averaging and trigger out, in an image of their own: a byte, a framing or
+- **Serial triggers, UART first** (owner, 2026-12-23: on hardware I2C waits for a second signal source; both 2026-12-20), in an image of their own; UART is [built and run on an HDS242S](gateware-design.md#serial-triggers-uart): a byte, a framing or
   parity error; an address, a data byte, a missing acknowledge. SPI and CAN if there is room. Live decoding stays out (the MCU decodes the record).
 - **Owon's gateware stays supported** (provisional, 2026-12-19): it is what the FPGA falls back on and what refused units keep; dropping it would
   save about 5 KB of fast flash for `scope_hw_stock.c`, which can move to the slow flash instead once ours is the normal one.

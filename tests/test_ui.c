@@ -1204,7 +1204,7 @@ static void test_menu_jump(void) {
     CHECK(ui_trigger_menu.items[7].kind == UI_ITEM_TOGGLE && ui_trigger_menu.items[7].id == UI_TRIG_SAVE);
     CHECK(ui_trigger_menu.items[3].kind == UI_ITEM_ACTION && ui_trigger_menu.items[3].id == UI_AN_LEVEL50);
     // Our gateware: Type first, each kind's rows, Holdoff; stock's eight again without it, whatever the kind
-    static const unsigned rows[UI_TRIG_KINDS] = {11, 14, 12, 12, 15, 12, 13};
+    static const unsigned rows[UI_TRIG_KINDS] = {11, 14, 12, 12, 15, 12, 13, 15};
     for (unsigned k = 0; k < UI_TRIG_KINDS; k++) {
         CHECK(ui_trig_rows(true, k) == rows[k] && ui_trigger_menu.items[0].id == UI_TRIG_KIND, "kind %u rows", k);
         bool hold = false, level2 = false, noise = false;
@@ -1229,6 +1229,33 @@ static void test_menu_jump(void) {
     for (int k = 0; k < 9; k++) ui_numedit_key(&e, KEY_LEFT);
     ui_numedit_key(&e, KEY_DOWN);
     CHECK(e.cursor == 9 && e.value == 1, "the second's digit steps: %ld", (long)e.value);
+    // UART: its rows, no Coupling, among Type's choices only when offered; the value in hex, both digits
+    ui_trigout_offer(true);
+    CHECK(ui_trig_rows(true, 7) == 16 && !strcmp(ui_trigger_menu.items[15].name, "Trigger out"), "UART's sixteen rows");
+    const char *const *types = ui_trigger_menu.items[0].ref;
+    CHECK(!strcmp(types[6], "Nth edge") && !types[7], "UART not offered");
+    ui_serial_offer(true);
+    CHECK(!strcmp(types[7], "UART") && !types[8], "UART offered");
+    ui_serial_offer(false);
+    ui_trigout_offer(false);
+    bool coupling = false;
+    const ui_num_t *value = 0;
+    ui_trig_rows(true, 7);
+    for (unsigned i = 0; i < ui_trigger_menu.count; i++) {
+        coupling = coupling || ui_trigger_menu.items[i].id == UI_TRIG_COUPLING;
+        if (ui_trigger_menu.items[i].id == UI_SER_VALUE) value = ui_trigger_menu.items[i].ref;
+    }
+    CHECK(!coupling && value && value->decimals == UI_NUM_HEX, "UART's rows");
+    ui_numedit_begin(&e, 0x41, value->min, value->max, value->decimals, value->digits, 0);
+    CHECK(e.cursor == 0, "cursor %u", e.cursor);
+    ui_numedit_key(&e, KEY_DOWN);
+    CHECK(e.value == 0x40, "down: %02lX", (long)e.value);
+    ui_numedit_key(&e, KEY_LEFT);
+    CHECK(e.cursor == 1 && ui_numedit_key(&e, KEY_LEFT) == UI_EDIT_NONE, "two digits");
+    ui_numedit_key(&e, KEY_UP);
+    CHECK(e.value == 0x50, "a sixteen up: %02lX", (long)e.value);
+    for (int k = 0; k < 20; k++) ui_numedit_key(&e, KEY_UP);
+    CHECK(e.value == 0xFF, "up to FF: %02lX", (long)e.value);
     CHECK(ui_trig_rows(false, 4) == 8 && !strcmp(ui_trigger_menu.items[1].name, "Edge"));
 }
 

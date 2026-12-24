@@ -40,6 +40,8 @@ struct scope_core {
         uint32_t low_ns, up_ns, hold_ns;  // the limits (Timeout's and the Nth edge's time: low_ns), holdoff
         bool nrej;                 // noise reject (our gateware only)
         bool gen;                  // the generator's cycle is the source, not the channel (our gateware only)
+        struct scope_serial ser;   // the UART trigger's settings and its line's format
+        struct scope_serial_line line;
     } trig;
     struct {
         bool ok, tdelay_ok;  // record parts plausible
@@ -68,11 +70,14 @@ extern struct scope_core sc;
 static inline bool scope_two(void) { return sc.ch1.on && sc.ch2.on; }
 static inline struct chan *scope_chan(int ch) { return ch == 2 ? &sc.ch2 : &sc.ch1; }
 static inline uint16_t scope_chan_mask(void) { return (uint16_t)((sc.ch1.on ? 1U : 0U) | (sc.ch2.on ? 2U : 0U)); }
+// The UART trigger compares the line itself (its gateware refuses the mean); the coupling set waits for another kind
+static inline bool scope_trig_ac(void) { return sc.trig.coupling && sc.trig.kind != SCOPE_TK_SERIAL; }
 // Stock keeps a level per channel and coupling (settings +0x44); in AC its counts exclude the position
 // (080212C0, 08021454; emulated: an AC level stayed put when the position moved)
-static inline int32_t *scope_level_of(struct chan *c) { return sc.trig.coupling ? &c->trig_ac_uv : &c->trig_uv; }
-static inline int scope_level_pos(const struct chan *c) { return sc.trig.coupling ? 0 : c->pos; }
-static inline int32_t *scope_level2_of(struct chan *c) { return sc.trig.coupling ? &c->trig2_ac_uv : &c->trig2_uv; }
+static inline int32_t *scope_level_of(struct chan *c) { return scope_trig_ac() ? &c->trig_ac_uv : &c->trig_uv; }
+static inline int scope_level_pos(const struct chan *c) { return scope_trig_ac() ? 0 : c->pos; }
+static inline int32_t *scope_level2_of(struct chan *c) { return scope_trig_ac() ? &c->trig2_ac_uv : &c->trig2_uv; }
+uint32_t scope_priv_bit_time(void);  // the UART trigger's, in 1/256 clock of 8 ns; 0: no baud rate, or one too fast
 
 uint8_t scope_priv_rec_range(const struct chan *c);  // rec_range while stopped, range while running
 int scope_priv_rec_pos(const struct chan *c);        // the same of the position

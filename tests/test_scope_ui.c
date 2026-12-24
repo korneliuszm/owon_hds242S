@@ -59,7 +59,7 @@ static bool ours;          // our gateware's IDs and map: scope_init picks its b
 static unsigned ref_data;  // REF_DATA (DB) writes
 static uint16_t acq_status;  // ours: ACQ_STATUS (1A); 0 never ready
 // Ours with segments: a ring of 26 slots, `seg_total` taken, one every 1234567 clocks of 8 ns
-static bool seg_core;
+static bool seg_core, uart_core;
 static unsigned seg_held;
 static uint32_t seg_total;
 static uint16_t seg_entry(uint16_t at) {  // the raw entry of a slot: word 0 first, 1 to 3 the stamp, 4 and 5 SUB, 6 FRAC
@@ -75,7 +75,7 @@ uint16_t fpga_read(uint8_t index) {
     if (ours && (index == 0x00 || index == 0x04 || index == 0x49 || index == 0x05))
         return index == 0x00 ? 0x4648 : index == 0x04 ? 0x4453 : 1;
     if (ours && index == 0x1A) return acq_status;
-    if (ours && seg_core && index == 0x0F) return 511;
+    if (ours && seg_core && index == 0x0F) return uart_core ? 511 | 1024 : 511;
     if (ours && seg_core && index == 0x24) return (uint16_t)((seg_total - 1U) % 26U << 8 | seg_held);
     if (ours && seg_core && index == 0x2A) return (uint16_t)seg_total;
     if (ours && seg_core && index == 0x2B) return (uint16_t)(seg_total >> 16);
@@ -212,6 +212,8 @@ unsigned decode_labels(struct dec_label *out, unsigned max) {
 }
 uint32_t decode_baud(void) { return 0; }
 void decode_set_baud(uint32_t baud) { (void)baud; }
+static bool auto_rate = true;
+bool decode_serial_auto(void) { return auto_rate; }
 int decode_source(void) { return 1; }
 void decode_set_source(int ch) { (void)ch; }
 bool decode_rx(void) { return false; }
@@ -825,6 +827,112 @@ static void test_trigger_out(void) {
     CHECK(p->count == 8 && strcmp(p->items[p->count - 1].name, "Trigger out"), "stock's gateware: without");
 }
 
+// Trigger, Type UART: offered only with the image that has it; its rows' values, which are muted, and the words in the
+// top bar and the toast while no baud rate is known, the rate is too high or Parity has no parity bit to look at
+static const char *row_value(uint16_t id) {
+    static char buf[24];
+    for (unsigned i = 0; i < ui_trigger_menu.count; i++) {
+        if (ui_trigger_menu.items[i].id == id) {
+            return ui_menu_value(drawn_menu, &ui_trigger_menu.items[i], buf);
+        }
+    }
+    return "no row";
+}
+
+static void test_uart_trigger(void) {
+    clock_ms = now;
+    ours = seg_core = true;
+    scope_init();
+    scope_settled();
+    scope_ui_init("test");
+    scope_ui_set_setting(UI_TRIG_KIND, SCOPE_TK_SERIAL);
+    CHECK(scope_ui_setting(UI_TRIG_KIND) == SCOPE_TK_EDGE, "an older image: none");
+    uart_core = true;
+    scope_init();
+    scope_settled();
+    scope_ui_init("test");
+    scope_set_coupling(SCOPE_TC_AC);
+    scope_ui_set_setting(UI_TRIG_KIND, SCOPE_TK_SERIAL);
+    frame();
+    CHECK(drawn.trig_kind == SCOPE_TK_SERIAL && !strcmp(drawn.trig_level, "No baud") && !strncmp(drawn.toast, "No baud rate yet", 16),
+          "'%s', toast '%s'", drawn.trig_level, drawn.toast);
+    CHECK((regs[0x30] & 0xFF70) == 0, "the start bit's edge meanwhile: %04X", regs[0x30]);
+    struct scope_serial_line l = {115200, 8, 0, false};
+    scope_set_serial_line(&l);
+    frame();
+    CHECK((regs[0x30] & 0xFF71) == 0x70 && regs[0x37] == 0x3D12 && regs[0x38] == 4 && regs[0x3F] == 0x1B00 && strcmp(drawn.trig_level, "No baud"),
+          "%04X, T2 %04X%04X, %04X", regs[0x30], regs[0x38], regs[0x37], regs[0x3F]);
+    // Normal without a trigger: with Auto a hint after 3 s, said once; with a rate set none
+    enum scope_sweep swept = (enum scope_sweep)scope_ui_setting(UI_TRIG_SWEEP);
+    scope_set_sweep(SCOPE_SWEEP_NORMAL);
+    for (int k = 0; k < 2; k++) {
+        unsigned hints = 0;
+        auto_rate = false;
+        frame();  // the wait begins below
+        auto_rate = k == 0;
+        bool shown = false;
+        for (uint32_t from = now; now - from < 8000; now += 100, clock_ms += 160) {  // frame() adds 60
+            frame();
+            bool hint = !strncmp(drawn.toast, "No trigger: Force", 17);
+            CHECK(!hint || now - from >= 3000, "said after %u ms", (unsigned)(now - from));
+            hints += hint && !shown;
+            shown = hint;
+        }
+        CHECK(hints == (k == 0), "%u hints with %s", hints, k ? "a rate set" : "Auto");
+        // A trigger and the next wait: not said again. Another rate: once more
+        for (int again = 0; again < 2; again++) {
+            struct scope_serial_line m = l;
+            m.baud = 9600;
+            if (again) scope_set_serial_line(&m);
+            else scope_set_sweep(SCOPE_SWEEP_NORMAL);
+            acq_status = again ? 0 : 0x1D;
+            for (int j = 0; j < 5; j++) frame(), scope_poll();
+            acq_status = 0;
+            hints = 0, shown = false;
+            for (uint32_t from = now; now - from < 8000; now += 100, clock_ms += 160) {
+                frame();
+                bool hint = !strncmp(drawn.toast, "No trigger: Force", 17);
+                hints += hint && !shown;
+                shown = hint;
+            }
+            CHECK(hints == (unsigned)(again && k == 0), "%u hints, again %d", hints, again);
+        }
+    }
+    auto_rate = true;
+    scope_set_sweep(swept);
+    CHECK(scope_ui_setting_enabled(UI_SER_VALUE) && !scope_ui_setting_enabled(UI_SER_IDLE), "Value, no Idle");
+    scope_ui_set_setting(UI_SER_VALUE, 0x41);
+    CHECK(!strcmp(row_value(UI_SER_VALUE), "0x41") && !strcmp(row_value(UI_SER_BURST), "OFF"), "in hex, OFF");
+    scope_ui_set_setting(UI_SER_BASE, 1);
+    CHECK(!strcmp(row_value(UI_SER_VALUE), "'A'"), "a character");
+    scope_ui_set_setting(UI_SER_VALUE, 0x0D);
+    CHECK(!strcmp(row_value(UI_SER_VALUE), "0x0D"), "one that doesn't print");
+    scope_ui_set_setting(UI_SER_QUAL, SCOPE_SQ_LESS);
+    scope_ui_set_setting(UI_SER_BURST, 3);
+    scope_ui_set_setting(UI_SER_IDLE, 2000);
+    CHECK(scope_ui_setting_enabled(UI_SER_IDLE) && regs[0x3B] == 3 && regs[0x34] == 3 && regs[0x35] == 0xD090 && regs[0x36] == 3 &&
+          regs[0x3F] == 0x1B0D && !strcmp(row_value(UI_SER_BURST), "3"), "the burst: %04X%04X", regs[0x36], regs[0x35]);
+    scope_ui_set_setting(UI_SER_EVENT, SCOPE_SE_PARITY);
+    CHECK(!scope_ui_setting_enabled(UI_SER_VALUE) && !scope_ui_setting_enabled(UI_SER_QUAL) && !scope_ui_setting_enabled(UI_SER_BASE), "muted");
+    frame();
+    CHECK(!strcmp(drawn.trig_level, "No parity") && !strncmp(drawn.toast, "No parity set", 13), "'%s'", drawn.trig_level);
+    l.baud = 20000000;
+    scope_set_serial_line(&l);
+    frame();
+    CHECK(!strcmp(drawn.trig_level, "Too fast"), "'%s'", drawn.trig_level);
+    CHECK(!strcmp(row_value(UI_TRIG_COUPLING), "no row") && scope_ui_setting(UI_TRIG_COUPLING) == SCOPE_TC_AC, "Coupling kept, not shown");
+    scope_ui_set_setting(UI_TRIG_KIND, SCOPE_TK_EDGE);
+    frame();
+    CHECK((regs[0x30] >> 8) != 0 && strcmp(drawn.trig_level, "Too fast"), "Edge again, AC");
+    scope_set_coupling(SCOPE_TC_DC);
+    static const struct scope_serial first = {SCOPE_SE_DATA, 0, 0, false, 0, SCOPE_SER_IDLE_US};
+    CHECK(scope_set_serial(&first), "the defaults");
+    ours = seg_core = uart_core = false;
+    scope_init();
+    scope_ui_init("test");
+    frame();
+}
+
 // Review of c322ef60: a kind other than Edge at 100 ms/div takes triggered 8K records, which a read's restore (a full
 // setup) restarts; the decoder's tick waits as the lease does, for a record begun after the last setup
 static void test_decode_fresh(void) {
@@ -1029,6 +1137,7 @@ int main(void) {
     test_trig_rows_editing();
     test_trig_key();
     test_fine_vdiv();
+    test_uart_trigger();  // with a menu opened by one before it
     CHECK(bands_differ == 0, "%u bands drew another view than their frame's first", bands_differ);
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;

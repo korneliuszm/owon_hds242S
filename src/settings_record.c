@@ -31,7 +31,9 @@ _Static_assert(offsetof(struct settings, gen_tri) == SETTINGS_V1I_LEN, "gen_tri 
 _Static_assert(offsetof(struct settings, tref) == SETTINGS_V1J_LEN, "tref follows the 252-byte record");
 _Static_assert(offsetof(struct settings, ext) == SETTINGS_V1K_LEN, "ext follows the 256-byte record");
 _Static_assert(sizeof(struct settings_ext) == 32, "struct settings_ext has padding");
-_Static_assert(sizeof(struct settings) == 288, "struct settings has padding");
+_Static_assert(offsetof(struct settings, ser) == SETTINGS_V1L_LEN, "ser follows the 288-byte record");
+_Static_assert(sizeof(struct settings_serial) == 24, "struct settings_serial has padding");
+_Static_assert(sizeof(struct settings) == 312, "struct settings has padding");
 _Static_assert(sizeof(struct settings) <= SLOG_MAX, "struct settings too big for a record");
 
 // The core block (the first 48 bytes): a bad one refuses the record. The later blocks check themselves.
@@ -175,7 +177,7 @@ static uint8_t trig_check(const struct settings_trig *t) {
 static bool trig_ns_ok(uint32_t ns) { return ns == 0 || (ns >= SCOPE_TRIG_NS_MIN && ns <= SCOPE_TRIG_NS_MAX); }
 
 bool settings_trig_valid(const struct settings_trig *t) {
-    return t->check == trig_check(t) && t->kind < SCOPE_TK_COUNT && t->when < SCOPE_WHENS && trig_ns_ok(t->low_ns) &&
+    return t->check == trig_check(t) && t->kind < SCOPE_TK_SERIAL && t->when < SCOPE_WHENS && trig_ns_ok(t->low_ns) &&
            trig_ns_ok(t->up_ns) && t->hold_ns <= SCOPE_TRIG_NS_MAX && t->level2 >= -100 && t->level2 <= 100;
 }
 
@@ -202,6 +204,42 @@ static bool ext_block_valid(const void *block) {
     struct settings_ext e;
     memcpy(&e, block, sizeof e);
     return settings_ext_valid(&e);
+}
+
+#define SERIAL_CHECK 0x53U
+
+static uint8_t serial_check(const struct settings_serial *b) {
+    return block_check(b, offsetof(struct settings_serial, check), SERIAL_CHECK);
+}
+
+static bool serial_block_valid(const void *block) {
+    struct settings_serial b;
+    memcpy(&b, block, sizeof b);
+    return b.check == serial_check(&b);
+}
+
+bool settings_serial(const struct settings_serial *b, struct scope_serial *v) {
+    memset(v, 0, sizeof *v);
+    v->event = b->event >= 1U && b->event <= SCOPE_SE_COUNT ? (uint8_t)(b->event - 1U) : SCOPE_SE_DATA;
+    v->qual = b->qual < SCOPE_SQ_COUNT ? b->qual : SCOPE_SQ_EQUAL;
+    v->value = b->value;
+    v->ascii = b->ascii == 1U;
+    v->burst = b->burst <= SCOPE_SER_BURST_MAX ? b->burst : 0U;
+    v->idle_us = b->idle_us >= 1U && b->idle_us <= SCOPE_SER_IDLE_US_MAX ? b->idle_us : SCOPE_SER_IDLE_US;
+    return b->on == 1U;
+}
+
+void settings_set_serial(struct settings_serial *b, const struct scope_serial *v, bool on, bool ac) {
+    memset(b, 0, sizeof *b);
+    b->event = v->event == SCOPE_SE_DATA ? 0U : (uint8_t)(v->event + 1U);
+    b->qual = v->qual;
+    b->value = v->value;
+    b->ascii = v->ascii;
+    b->burst = (uint16_t)v->burst;
+    b->idle_us = v->idle_us == SCOPE_SER_IDLE_US ? 0U : v->idle_us;
+    b->on = on;
+    b->ac = on && ac;
+    b->check = serial_check(b);
 }
 
 int settings_pos(const struct settings *s, int ch) {
@@ -346,7 +384,8 @@ const struct slog_block settings_blocks[] = {
     {SETTINGS_V1I_LEN, loop_valid},
     {SETTINGS_V1J_LEN, switches_valid},
     {SETTINGS_V1K_LEN, tref_valid},
-    {sizeof(struct settings), ext_block_valid},
+    {SETTINGS_V1L_LEN, ext_block_valid},
+    {sizeof(struct settings), serial_block_valid},
 };
 const int settings_block_count = (int)(sizeof settings_blocks / sizeof settings_blocks[0]);
 

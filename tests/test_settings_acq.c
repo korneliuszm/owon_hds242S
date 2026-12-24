@@ -67,7 +67,8 @@ void log_printf(const char *fmt, ...) { (void)fmt; }
 // Our gateware's core: the scope's time is the model's; settings_poll gets the test's own `now`
 uint32_t board_millis(void) { return gw_millis(); }
 void fpga_write(uint8_t r, uint16_t v) { gw_write(r, v); }
-uint16_t fpga_read(uint8_t r) { return gw_read(r); }
+static bool no_serial;  // an image without the UART trigger
+uint16_t fpga_read(uint8_t r) { return r == 0x0F && no_serial ? gw_read(r) & 0x3FFU : gw_read(r); }
 #else
 // The board and stock's gateware as test_scope_hw's fake answers: ready flags set, no IDs
 uint32_t board_millis(void) { return now++; }  // a millisecond a call: stock's waits end
@@ -603,6 +604,91 @@ static void fine_vdiv(struct settings s, bool ours) {
 #ifdef GW_HARNESS
 static uint32_t reg32(uint8_t lo) { return fpga_read(lo) | (uint32_t)fpga_read((uint8_t)(lo + 1)) << 16; }
 
+// The UART trigger: stored in its own block with Edge in the trigger's, applied with its level as DC's and the coupling
+// and edge kept beside it; under an image without it left stored, Edge meanwhile, and given up when another kind is picked
+static void uart_trigger(struct settings s) {
+    CHECK(slog_write(&ring_fl, SETTINGS_VERSION, &s, sizeof s));
+    settings_init(MODE_SCOPE);
+    CHECK(scope_can_serial() && scope_set_trig_kind(SCOPE_TK_EDGE) && scope_set_edge(SCOPE_EDGE_EITHER) && scope_set_coupling(SCOPE_TC_AC));
+    struct scope_trigger t;
+    scope_set_trigger_uv(100000);
+    const struct scope_serial want = {SCOPE_SE_PARITY, SCOPE_SQ_LESS, 0xA5, true, 17, 250000};
+    struct scope_serial got;
+    const struct scope_serial_line line = {115200, 8, 2, false};
+    scope_set_serial_line(&line);
+    CHECK(scope_set_serial(&want) && scope_set_trig_kind(SCOPE_TK_SERIAL));
+    scope_set_trigger_uv(1640000);
+    scope_trigger(&t);
+    int64_t level = t.level_uv;
+    settle();
+    struct settings r = stored_rec();
+    CHECK(!r.trig_ac && r.ser.ac == 1);  // an older image or build: Edge, DC, at this level
+    CHECK(!strcmp(text_value("trigger_coupling="), "ac"));
+    CHECK(r.trig.kind == SCOPE_TK_EDGE && settings_trig_valid(&r.trig) && settings_serial(&r.ser, &got) && !memcmp(&got, &want, sizeof got));
+    CHECK(!strcmp(text_value("trigger_type="), "uart") && !strcmp(text_value("trigger_uart_event="), "parity_error") &&
+          !strcmp(text_value("trigger_uart_idle_us="), "250000"));
+    const struct scope_serial other = {SCOPE_SE_DATA, 0, 0, false, 0, SCOPE_SER_IDLE_US};
+    scope_set_trig_kind(SCOPE_TK_EDGE), scope_set_edge(SCOPE_EDGE_RISE), scope_set_coupling(SCOPE_TC_DC);
+    scope_set_serial(&other);
+    scope_set_trigger_uv(0);
+    settings_init(MODE_SCOPE);
+    scope_trigger(&t);
+    scope_serial(&got);
+    CHECK(t.kind == SCOPE_TK_SERIAL && !memcmp(&got, &want, sizeof got) && t.level_uv == level && !t.ac &&
+          t.coupling == SCOPE_TC_AC && t.edge == SCOPE_EDGE_EITHER);
+    CHECK(fpga_read(0x30) == 0x70 && reg32(0x35) == 250000 * 125 && fpga_read(0x3B) == 17 && fpga_read(0x3F) == 0x3C00);
+    settle();
+    struct settings again = stored_rec();
+    CHECK(!memcmp(&again.ser, &r.ser, sizeof r.ser) && !memcmp(&again.trig, &r.trig, sizeof r.trig));
+    // Our gateware lost (gwfault.c): what is set now is stored, not what the last boot loaded
+    struct scope_serial late = want;
+    late.value = 0x33, late.event = SCOPE_SE_DATA;
+    CHECK(scope_set_serial(&late));
+    scope_down();
+    CHECK(!scope_can_serial());
+    settle();
+    again = stored_rec();
+    CHECK(settings_serial(&again.ser, &got) && !memcmp(&got, &late, sizeof got) && again.ser.ac == 1);
+    CHECK(slog_write(&ring_fl, SETTINGS_VERSION, &r, sizeof r));
+    // Edge chosen and saved, then our gateware lost: UART doesn't come back
+    scope_init();
+    settings_init(MODE_SCOPE);
+    CHECK(scope_set_trig_kind(SCOPE_TK_EDGE));
+    settle();
+    scope_down();
+    CHECK(!scope_can_serial() && scope_set_range_ch(1, 6));
+    settle();
+    again = stored_rec();
+    CHECK(again.ch1_range == 6 && !settings_serial(&again.ser, &got));
+    CHECK(slog_write(&ring_fl, SETTINGS_VERSION, &r, sizeof r));
+    // The FPGA loaded with an image without it
+    no_serial = true;
+    scope_init();
+    settings_init(MODE_SCOPE);
+    scope_trigger(&t);
+    CHECK(!scope_can_serial() && t.kind == SCOPE_TK_EDGE && !scope_set_serial(&other));
+    CHECK(t.coupling == SCOPE_TC_DC && !t.ac && t.level_uv == level);
+    scope_set_range_ch(1, 5);
+    settle();
+    again = stored_rec();
+    CHECK(again.ch1_range == 5 && !memcmp(&again.ser, &r.ser, sizeof r.ser) && again.trig.kind == SCOPE_TK_EDGE);
+    CHECK(scope_set_trig_kind(SCOPE_TK_PULSE));
+    settle();
+    again = stored_rec();
+    CHECK(again.trig.kind == SCOPE_TK_PULSE && !settings_serial(&again.ser, &got) && !memcmp(&got, &want, sizeof got));
+    no_serial = false;
+    scope_init();
+    CHECK(scope_set_trig_kind(SCOPE_TK_EDGE) && scope_set_serial(&other));  // settings_init takes this as the defaults
+    settings_init(MODE_SCOPE);
+    scope_trigger(&t);
+    CHECK(scope_can_serial() && t.kind == SCOPE_TK_PULSE);
+    scope_set_trig_kind(SCOPE_TK_SERIAL);  // Restore defaults leaves it
+    settings_defaults();
+    scope_trigger(&t);
+    scope_serial(&got);
+    CHECK(t.kind == SCOPE_TK_EDGE && !memcmp(&got, &other, sizeof got));
+}
+
 // Under our gateware: a stored Runt applied into the trigger's registers and collected back byte for byte; then each
 // field changed through the setters and stored, and the defaults stored as zeros
 int main(void) {
@@ -695,6 +781,7 @@ int main(void) {
     fine_timebase(s, true);
     positions(true);
     fine_vdiv(s, true);
+    uart_trigger(s);
     gw_close();
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;

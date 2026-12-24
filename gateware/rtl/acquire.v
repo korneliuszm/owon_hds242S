@@ -130,6 +130,19 @@ module acquire #(parameter AW = 15) (
     reg [24:0] sub, trg_sub;        // clocks since the window's first
     wire       run = state == FILL || state == ARMED || state == POST;
 
+    // Serial triggers, kind 7: the receiver's hit goes the generator's cycle's way, a rise from -64 to 64 seen as an edge.
+    // Its setup is the captures', taken at a start; one that changes the frame, bit time, channel or polarity restarts it
+    reg [15:0] ser_w, ser;
+    reg [7:0]  ser_lev, ser_hyst;
+    reg        ser_on, ser_inv, ser_diff, ser_bad, ser_rst;
+    wire       ser_hit;
+    wire       ser_kind = trg_w[6:4] == 3'd7;
+    initial {level, hyst} = 16'd0;         // serial sets a bit of each: TD would start those at 1
+    initial {ser_w, ser, ser_lev, ser_hyst, ser_on, ser_inv, ser_diff, ser_bad, ser_rst} = 53'd0;
+    trig_uart uart_i (.clk(clk), .rst(rst || !ser_on || ser_rst), .s(ilv || trg[2] ? s_b : s_a), .inv(ser_inv),
+                      .level(ser_lev), .hyst(ser_hyst), .setup(ser), .cond(cond), .bit_time(t2), .idle(t1),
+                      .nth(count), .hit(ser_hit));
+
     wire       fire, fire_b, busy;
     wire       unused_trg = &{1'b0, trg[7]};            // TRG_MODE's free bit
     // The generator's cycle, later by TRG_GEN_DELAY clocks, so that it comes with its own signal through the ADC
@@ -155,7 +168,7 @@ module acquire #(parameter AW = 15) (
     // The trigger forgets until a clock before the first window: its pipeline is longer than the samples'. Not between
     // captures that repeat: holdoff, the AC mean and the Nth edge run on
     trigger trg_i (.clk(clk), .clear(rst || (state == PREP && prep != 3'd0 && !cont)), .edge_sel(trg[1:0]), .src(trg[2]),
-                   .ilv(ilv), .gen_src(trg[3]), .gen_high(cyc_q),
+                   .ilv(ilv), .gen_src(trg[3]), .gen_high(ser_on ? ser_hit : cyc_q),
                    .kind(trg[6:4]),
                    .cond(cond), .ac(trg[12:8]), .level(level), .level2(level2), .hyst(hyst), .t1(t1), .t2(t2),
                    .hold(hold), .count(count), .s_a(s_a), .s_b(s_b), .fire(fire), .fire_b(fire_b), .accept(accept),
@@ -326,10 +339,15 @@ module acquire #(parameter AW = 15) (
             `R_TRG_HOLD0: hold_w[15:0] <= wd;
             `R_TRG_HOLD1: hold_w[31:16] <= wd;
             `R_TRG_COUNT: count_w <= wd;
+            `R_TRG_SERIAL: ser_w <= wd;
             `R_TRG_LEVEL: level_w <= wd[7:0];
             `R_TRG_HYST:  hyst_w <= wd[7:0];
             default: ;
         endcase
+        // serial: a protocol and a type there are, bits of 8 clocks or more, no AC coupling and no generator
+        ser_bad <= ser_w[15] || ser_w[10:8] == 3'd0 || ser_w[10:8] > 3'd5 || t2_w[31:11] == 21'd0 || trg_w[3] ||
+                   trg_w[12:8] != 5'd0;
+        ser_diff <= {t2_w, ser_w[15:11], trg_w[2], trg_w[0]} != {t2, ser[15:11], trg[2], ser_inv};
         total <= {1'b0, pre_w} + {1'b0, post_w};
         // repeated: within half the ring, DIV below 256; interleaved only at 250 MS/s
         rep_bad <= mode_w[6] || total > SIZE >> 1 || div_w[23:8] != 16'd0 ||
@@ -404,6 +422,7 @@ module acquire #(parameter AW = 15) (
 
         case (state)
             PREP: begin                             // the trigger's limits and the samples settle
+                ser_rst <= 1'b0;
                 if (!waiting) prep <= prep - 3'd1;
                 twice <= hires ? !one : (one && !full) || peak;
                 fresh <= 1'b1;
@@ -465,7 +484,7 @@ module acquire #(parameter AW = 15) (
         if (start) begin
             state   <= IDLE;                       // repeated: from DONE, which begin_now ends
             repeats <= mode_w[9:7] != 3'd0;
-            refused <= div_w == 24'd0 || mode_w[1:0] == 2'd3 || trg_w[6:4] == 3'd7 ||
+            refused <= div_w == 24'd0 || mode_w[1:0] == 2'd3 || (ser_kind && ser_bad) ||
                        (trg_w[3] && ((trg_w[6:4] != 3'd0 && trg_w[6:4] != 3'd6) || trg_w[12:8] != 5'd0)) || (mode_w[2] && mode_w[5]) ||
                        (!mode_w[6] && (total > SIZE || post_w == 16'd0 ||  // roll uses no PRE, POST and DELAY
                                        ((pair_w || mode_w[9]) && (pre_w[0] || post_w[0] || delay_w[0])))) ||
@@ -491,9 +510,11 @@ module acquire #(parameter AW = 15) (
             back_n <= pre_c[AW-1:0] - (mode_w[9] ? delay_w[AW:1] : delay_w[AW-1:0]);
             dwin   <= dwin_w;
             {dw0, dw1, dw2} <= {dwin_w == 24'd0, dwin_w == 24'd1, dwin_w == 24'd2};
-            trg    <= trg_w;
-            level  <= level_w;
-            hyst   <= hyst_w;
+            trg    <= ser_kind ? {9'd0, 1'b1, trg_w[2], 2'd0} : trg_w;
+            level  <= ser_kind ? 8'd64 : level_w;
+            hyst   <= ser_kind ? 8'd1 : hyst_w;
+            ser_rst <= ser_rst || ser_diff;
+            {ser_on, ser_inv, ser, ser_lev, ser_hyst} <= {ser_kind, trg_w[0], ser_w, level_w, hyst_w};
             level2 <= level2_w;
             cond   <= cond_w;
             t1     <= t1_w;
@@ -625,6 +646,7 @@ module acquire #(parameter AW = 15) (
             `R_TRG_HOLD0:  rd <= hold_w[15:0];
             `R_TRG_HOLD1:  rd <= hold_w[31:16];
             `R_TRG_COUNT:  rd <= count_w;
+            `R_TRG_SERIAL: rd <= ser_w;
             `R_TRG_LEVEL:  rd <= {{8{level_w[7]}}, level_w};
             `R_TRG_HYST:   rd <= {8'd0, hyst_w};
             default:       rd <= 16'd0;
@@ -632,6 +654,7 @@ module acquire #(parameter AW = 15) (
 
         if (rst) begin
             state  <= IDLE;
+            {ser_w, ser_on, ser_rst} <= 18'd0;
             waiting <= 1'b0;
             mode_w <= 10'd0;
             {a1_w, al_w, avg, walking, v_go, v_done_d} <= 8'd0;

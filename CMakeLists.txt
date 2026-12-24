@@ -37,7 +37,7 @@ endwhile()
 
 # The main image's sources. Host-tested ones: see tests/CMakeLists.txt.
 set(APP_SOURCES src/startup.c src/main.c src/modes.c src/board.c src/fpga.c src/lcd.c src/frame.c src/scheme.c src/ui_time.c src/keys.c src/led.c
-  src/meter.c src/scope.c src/scope_hw.c src/scope_hw_fh.c src/scope_hw_stock.c src/gen.c src/trigout.c src/genwave.c src/genuser.c src/scope_ui.c src/selfcal_ui.c src/scope_keys.c src/keyev.c src/autoset.c src/selfcal.c src/selfcal_hw.c src/selfcal_scpi.c src/gen_ui.c src/battery.c src/power_ui.c src/debug_scpi.c src/fpga_bench.c src/fpga_bench_scpi.c src/handoff.c
+  src/meter.c src/scope.c src/scope_hw.c src/scope_hw_fh.c src/scope_hw_stock.c src/gen.c src/trigout.c src/sertrig.c src/genwave.c src/genuser.c src/scope_ui.c src/selfcal_ui.c src/scope_keys.c src/keyev.c src/autoset.c src/selfcal.c src/selfcal_hw.c src/selfcal_scpi.c src/gen_ui.c src/battery.c src/power_ui.c src/debug_scpi.c src/fpga_bench.c src/fpga_bench_scpi.c src/handoff.c
   src/powermgr.c src/power_scpi.c src/clock.c src/clock_scpi.c src/settings.c src/settings_record.c src/settings_level.c src/flash.c
   src/flash_policy.c src/slots.c src/loader_update.c src/loader_mgr.c
   src/settings_log.c src/crc32.c src/log.c src/line_rx.c src/uart_scpi.c src/reply_rd.c src/uart_baud.c src/uart_rx.c src/uart_dma.c src/uart_flow.c
@@ -162,9 +162,9 @@ function(add_app name)
     target_compile_definitions(${name} PRIVATE USB_COMPOSITE)
   endif()
   if(FREEHDS_BOARD STREQUAL "HDS242S_V12")
-    target_compile_definitions(${name} PRIVATE SCPI_MAX_TABLES=21)  # one more: Modbus diagnostics
+    target_compile_definitions(${name} PRIVATE SCPI_MAX_TABLES=22)  # one more: Modbus diagnostics
   else()
-    target_compile_definitions(${name} PRIVATE SCPI_MAX_TABLES=20)
+    target_compile_definitions(${name} PRIVATE SCPI_MAX_TABLES=21)
   endif()
   if(NOT DATAFLASH_SCK_DIV EQUAL 4)
     target_compile_definitions(${name} PRIVATE SPI_HW_PRESCALER=${DATAFLASH_SCK_DIV}U)

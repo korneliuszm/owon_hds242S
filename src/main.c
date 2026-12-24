@@ -61,6 +61,7 @@
 #include "refs.h"
 #include "refs_app.h"
 #include "ui/gfx.h"
+#include "sertrig.h"
 #include "trigout.h"
 #include "uart_scpi.h"
 #include "usb.h"
@@ -201,7 +202,7 @@ static void scope_log(void) {
 #else
 #define VERSION_L ""
 #endif
-#define VERSION "0.23.0" VERSION_E6 VERSION_G VERSION_L
+#define VERSION "0.24.0" VERSION_E6 VERSION_G VERSION_L
 
 static bool loader_requested, uart_loader_requested;
 
@@ -256,6 +257,7 @@ static void usb_start(void) {
     selfcal_scpi_register();  // :SYSTem:TRIM:*
     shots_scpi_register();    // :SAVe:SHOT:*
     refs_scpi_register();     // :REFerence*
+    sertrig_scpi_register();  // :SBUS1:UART:TRIGger:*
     SCPI_REGISTER(loader_cmd);
     loader_mgr_register();  // :SYSTem:LOADer:UPDate|SLOTs?, :DEBug:LOADer:CUT
     gateware_init(power_on);  // :SYSTem:GATEware:*
@@ -423,6 +425,7 @@ int main(void) {
         gateware_poll();
         gen_poll();
         trigout_poll();
+        sertrig_poll();
         gwfault_poll(board_millis());  // our gateware's registers lost: set up again, the generator off
         uint32_t now = board_millis();
         status.loops++;

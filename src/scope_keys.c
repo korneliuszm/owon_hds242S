@@ -365,7 +365,7 @@ static bool level_midpoint(void) {
     char f;
     scope_trigger(&tr);
     if (tr.gen) return false;
-    if (tr.coupling != SCOPE_TC_DC) {
+    if (tr.ac) {
         scope_set_trigger_mv(0);
         return true;
     }

@@ -99,5 +99,10 @@ bool decode_rx(void);  // RS-485, CAN or Modbus from one channel (an RO or RXD p
 void decode_set_rx(bool rx);
 // Both inputs and both rates as at power-on: the settings record, and so its defaults, holds the chosen protocol's only
 void decode_defaults(void);
+// UART's line as the UART trigger takes it (scope.h), seen on trigger source CH: the rate set, or with Auto the one last
+// detected (0: none yet). RS-232 idles low; RS-485 and Modbus have their own polarity, LIN is 8N1
+struct scope_serial_line;
+void decode_serial_line(struct scope_serial_line *l, int ch);
+bool decode_serial_auto(void);  // its rate is Auto's
 
 #endif

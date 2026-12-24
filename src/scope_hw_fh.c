@@ -56,6 +56,7 @@
 #define R_TRG_HOLD 0x39U
 #define R_TRG_COUNT 0x3BU
 #define R_TRG_GEN_DELAY 0x3EU
+#define R_TRG_SERIAL 0x3FU
 #define TRG_GEN_DELAY 22U  // clocks: featcheck on the HDS242S, 2026-12-20 (21.86 and 22.03)
 #define R_ADC_CLOCK 0x50U
 #define R_ADC_DATA 0x51U
@@ -206,7 +207,7 @@ struct placed {
     uint8_t input[2], bwl[2];
     uint8_t ch2, source, edge, coupling, kind, when, peak, hres, trims, nrej, gen;  // hres: 1, or 2 + an average's log2 N
     uint8_t curve;    // drawn, not only set
-    uint8_t zero[2];  // no padding: compared whole
+    uint8_t ser[2];   // no padding: compared whole
 };
 _Static_assert(sizeof(struct placed) == 64, "no padding");
 
@@ -222,6 +223,7 @@ static struct {
     bool refused, peak, hres, avg;
     uint8_t avg_log2;         // of how many captures
     bool can_trgout;          // the image has FEATURES' TRGOUT
+    bool can_serial;          // and its SERIAL
     bool can_average;         // the image has FEATURES' AVERAGE
     bool can_segment;         // and its SEGMENTS
     uint8_t segs;             // the segments asked, 0 off
@@ -253,12 +255,14 @@ static struct {
     uint32_t held_edges[2], held_clocks[2];  // the counters' last running count, kept with a stopped record
     bool att_wait, att_moved;  // an attenuator change: no capture until the lines moved and settled
     bool att_hold;            // from boot until the stored settings are in: the lines stay as found
-    bool armed_seen, trig_seen;  // the capture under way seen armed, and after its trigger
+    bool armed_seen, trig_seen;  // the capture under way armed at the last poll (armed_at), and seen after its trigger
+    bool waited;              // `waits` went past wait_ms, and no record since
     uint16_t clock;           // ADC_CLOCK as written
     uint16_t att;             // FE_ATT's lines as asked
     uint16_t ctrl;            // TRACE_CTRL's channel and graticule bits
     uint16_t ref_idx;         // where REF_DATA writes next, as REF_IDX moves on (0xFFFF: not known)
     uint32_t draw_at, att_at, att_since, armed_at, trig_at, wait_ms, start_at;
+    uint32_t waits;           // ms armed since the last record, over all its captures: a decoder's read restarts them
     struct layout cap;        // of the capture set up
     uint32_t pre, delay;      // its ACQ_PRE and ACQ_DELAY
     struct {                  // the record shown and read: the last complete one (roll: the ring as it fills)
@@ -479,17 +483,30 @@ static uint16_t ctrl_now(void) {
 
 // ---- persistence (TRACE_PERSIST): cleared after TRACE_CTRL is written, so it waits for a picture of the new view ----
 
+// The UART trigger's settings, in the fields of the kinds that have times
+SLOW static void placed_serial(struct placed *p) {
+    const struct scope_serial *s = &sc.trig.ser;
+    p->low_ns = scope_priv_bit_time();
+    p->up_ns = s->burst ? s->idle_us : 0U;
+    p->nth = (uint16_t)s->burst;
+    p->when = (uint8_t)(sc.trig.line.bits | sc.trig.line.parity << 4 | sc.trig.line.inverted << 6);
+    p->ser[0] = (uint8_t)(s->event | s->qual << 4);
+    p->ser[1] = s->value;
+}
+
 static void placed_now(struct placed *p) {
     const struct chan *t = scope_chan(sc.trig.source);
+    bool ac = scope_trig_ac();
     *p = (struct placed){.depth = fh.depth, .tb = sc.tb, .h_win = sc.h_win, .low_ns = sc.trig.low_ns,
                          .up_ns = sc.trig.up_ns, .hold_ns = sc.trig.hold_ns, .nth = sc.trig.nth,
-                         .level = sc.trig.coupling ? t->trig_ac_uv : t->trig_uv,
-                         .level2 = sc.trig.coupling ? t->trig2_ac_uv : t->trig2_uv, .ch2 = sc.ch2.on,
-                         .source = sc.trig.source, .edge = sc.trig.edge, .coupling = sc.trig.coupling,
+                         .level = ac ? t->trig_ac_uv : t->trig_uv,
+                         .level2 = ac ? t->trig2_ac_uv : t->trig2_uv, .ch2 = sc.ch2.on,
+                         .source = sc.trig.source, .edge = sc.trig.edge, .coupling = ac ? sc.trig.coupling : 0U,
                          .kind = sc.trig.kind, .nrej = sc.trig.nrej, .gen = sc.trig.gen,
                          .when = sc.trig.when, .peak = fh.peak,
                          .hres = fh.avg ? (uint8_t)(2U + fh.avg_log2) : fh.hres, .trims = fh.trims,
                          .curve = fh.look.curve != 0};
+    if (sc.trig.kind == SCOPE_TK_SERIAL) placed_serial(p);
     for (unsigned k = 0; k < (sc.ch2.on ? 2U : 1U); k++) {
         const struct chan *c = k ? &sc.ch2 : &sc.ch1;
         p->pos[k] = c->pos;
@@ -554,7 +571,7 @@ SLOW static uint16_t trig_hyst(int level, int level2) {
     int32_t off, reach;
     scope_fe_interleave(&off, &reach);
     uint16_t a = scope_fe_trim(sc.ch1.range), b = scope_fe_trim_b();
-    reach = sc.trig.coupling ? 127 : reach * (a < b ? a : b) / 1024;
+    reach = scope_trig_ac() ? 127 : reach * (a < b ? a : b) / 1024;
     int lo = level, hi = level, room = HYST_NREJ;  // a rise is armed below lo, a fall above hi
     if (scope_trig_two_levels()) {
         if (level2 < lo) lo = level2;
@@ -593,11 +610,23 @@ static void write_level(void) {
 static uint32_t samples_up(uint32_t ns, uint32_t step) { return (ns + step - 1U) / step; }  // w < this: w < ns
 static uint32_t samples_past(uint32_t ns, uint32_t step) { return ns / step + 1U; }       // w >= this: w > ns
 
+// The UART trigger with a bit time to give it: without one the start bit's edge triggers (write_trigger), so captures
+// still come and the decoder can find the baud rate
+SLOW static bool serial_on(void) { return sc.trig.kind == SCOPE_TK_SERIAL && scope_priv_bit_time() != 0; }
+
+SLOW static void write_serial(void) {
+    const struct scope_serial *s = &sc.trig.ser;
+    const struct scope_serial_line *l = &sc.trig.line;
+    unsigned setup = (s->event == SCOPE_SE_DATA ? s->value : 0U) | (s->event + 1U) << 8 | (l->bits - 5U) << 11 |
+                     (l->parity ? 0x2000U : 0U) | (l->parity == 1U ? 0x4000U : 0U);
+    put(R_TRG_SERIAL, (uint16_t)setup);
+}
+
 // Inside and Outside take the limits in either order, as OpenOSC sorts them (trigger_qualifier.cpp)
 SLOW static void write_kind(void) {
     uint32_t step = fh.cap.ilv ? 4U : 8U, lo = sc.trig.low_ns, up = sc.trig.up_ns, t1 = 0, t2 = 0;
     uint32_t a = lo < up ? lo : up, b = lo < up ? up : lo;
-    uint16_t cond = 1;  // TRG_COND: 0 w < T1, 1 w >= T1, 2 T1 <= w < T2, 3 w < T1 or w >= T2
+    uint16_t count = sc.trig.nth, cond = 1;  // TRG_COND: 0 w < T1, 1 w >= T1, 2 T1 <= w < T2, 3 w < T1 or w >= T2
     if (scope_trig_kind_timed((enum scope_trig_kind)sc.trig.kind)) {
         switch (sc.trig.when) {
         case SCOPE_WHEN_GREATER: t1 = samples_past(lo, step); break;
@@ -608,17 +637,23 @@ SLOW static void write_kind(void) {
         }
     } else if (sc.trig.kind == SCOPE_TK_TIMEOUT || sc.trig.kind == SCOPE_TK_NTH) {
         t1 = samples_up(lo, step);  // the time the level stays, or the idle time before the first edge counted
+    } else if (serial_on()) {  // its times are in clocks of 8 ns whatever the mode
+        const struct scope_serial *s = &sc.trig.ser;
+        cond = s->event == SCOPE_SE_DATA ? s->qual : 0U;
+        t1 = s->burst ? s->idle_us * 125U : 0U;
+        t2 = scope_priv_bit_time();
+        count = (uint16_t)s->burst;
     }
     put(R_TRG_COND, cond);
     wr32(R_TRG_T1, t1);
     wr32(R_TRG_T2, t2);
     wr32(R_TRG_HOLD, samples_up(sc.trig.hold_ns, step));
-    put(R_TRG_COUNT, sc.trig.nth);
+    put(R_TRG_COUNT, count);
 }
 
 // The longest a real trigger of the kind set needs from the arming, in ns: its limit, idle time or level time, and
 // the holdoff (review of 3b7d0776: Auto's own trigger came first)
-static uint32_t trig_need_ns(void) {
+SLOW static uint64_t trig_need_ns(void) {
     uint32_t lo = sc.trig.low_ns, up = sc.trig.up_ns, t = 0;
     if (scope_trig_kind_timed((enum scope_trig_kind)sc.trig.kind)) {
         switch (sc.trig.when) {
@@ -629,6 +664,9 @@ static uint32_t trig_need_ns(void) {
         }
     } else if (sc.trig.kind == SCOPE_TK_TIMEOUT || sc.trig.kind == SCOPE_TK_NTH) {
         t = lo;
+    } else if (serial_on()) {  // the silence before a burst, and a frame of 12 bits (a bit is 1/256 of 8 ns)
+        uint64_t idle = sc.trig.ser.burst ? (uint64_t)sc.trig.ser.idle_us * 1000U : 0U;
+        return idle + (uint64_t)scope_priv_bit_time() * 3U / 8U + sc.trig.hold_ns;
     }
     return t + sc.trig.hold_ns;  // each at most 1 s
 }
@@ -645,10 +683,17 @@ SLOW static void write_trigger(void) {
     bool b = sc.trig.source == 2 && scope_two();
     write_kind();
     write_wait();
-    unsigned mean = sc.trig.gen ? 0U : sc.trig.coupling == SCOPE_TC_LFREJ ? LFR_SHIFT : sc.trig.coupling ? AC_SHIFT : 0U;
+    unsigned mean = sc.trig.gen || !scope_trig_ac() ? 0U : sc.trig.coupling == SCOPE_TC_LFREJ ? LFR_SHIFT : AC_SHIFT;
     unsigned from = sc.trig.gen ? TRG_GEN : b ? 4U : 0U;
-    put(R_TRG_MODE, (uint16_t)(sc.trig.edge | from | (uint16_t)(sc.trig.kind & 7U) << 4 | mean << 8));
+    bool serial = serial_on();
+    unsigned kind = sc.trig.kind, way = sc.trig.edge;
+    if (kind == SCOPE_TK_SERIAL) {  // the line's idle level, or as an edge the start bit's direction
+        way = serial == sc.trig.line.inverted ? 1U : 0U;
+        kind = serial ? kind : SCOPE_TK_EDGE;
+    }
+    put(R_TRG_MODE, (uint16_t)(way | from | (kind & 7U) << 4 | mean << 8));
     write_level();
+    if (serial) write_serial();
     put(R_ACQ_MODE, (uint16_t)(fh.cap.mode | (sc.trig.sweep == SCOPE_SWEEP_AUTO ? MODE_AUTO : 0U) |
                                (fh.live && !fh.cap.seg ? MODE_REPEAT : 0U)));
     unsigned once = sc.trig.sweep == SCOPE_SWEEP_SINGLE ? AVG_ONCE : 0U;
@@ -917,12 +962,18 @@ static void fh_capture(void) {
     if (!live()) view_write();
 }
 
+static void recorded(void) {
+    fh.waited = false;
+    fh.waits = 0;
+}
+
 // single_ends: a Single's capture ends the run (not when a new setup takes over)
 static void take_record(uint16_t s, bool single_ends) {
     uint32_t sub = rd32(R_ACQ_SUB);
     uint16_t frac = fpga_read(R_ACQ_FRAC);
     fh.rec.ok = true;
     fh.rec.real = (s & ST_REAL) != 0;
+    recorded();
     fh.rec.l = fh.cap;
     // each capture of an average is laid on its own trigger
     fh.rec.trig256 = fh.cap.avg ? planned_trig() : trig_of(&fh.cap, fh.pre, fh.delay, sub, frac);
@@ -944,6 +995,7 @@ static bool take_live(void) {
     int32_t at = (int32_t)((p & 0x7FFU) ^ 0x400U) - 0x400;  // 11 bits signed, 1/256 trace point
     fh.rec.ok = true;
     fh.rec.real = (p & PLACE_REAL) != 0;
+    recorded();
     fh.rec.l = fh.cap;
     fh.rec.trig256 = planned_trig() + at * (fh.cap.peak ? 2 : 1);
     fh.over = false;
@@ -955,8 +1007,7 @@ static bool take_live(void) {
 // Averaging, the count rises with a start's first average only, whose trigger stands where it was planned (PLACE 0);
 // its picture, held since the start, then follows the average. True with that one.
 static bool take_average(uint16_t s) {
-    if ((s & ST_STATE) != ST_ARMED) fh.armed_at = board_millis();
-    fh.armed_seen = true;
+    if ((s & ST_STATE) != ST_ARMED) recorded();
     if (!take_live()) {
         if (fh.rec.ok) fh.rec.real = (fpga_read(R_ACQ_PLACE) & PLACE_REAL) != 0;
         return false;
@@ -1030,6 +1081,7 @@ static bool seg_pick(void) {
         fh.seg.first = e[0];
         fh.rec.ok = true;
         fh.rec.real = true;
+        recorded();
         fh.rec.l = fh.cap;
         fh.rec.trig256 = seg_trig(&fh.cap, e);
         return true;
@@ -1155,7 +1207,6 @@ static void fh_poll(struct scope_hw_status *st) {
         fh.refused = true;  // until the next setup: a refused one would only be refused again
         log_printf("FreeHDS gateware: capture refused (mode %04X)", fpga_read(R_ACQ_MODE));
     } else if (fh.started && live()) {
-        if (!fh.armed_seen && (s & ST_STATE) == ST_ARMED) fh.armed_seen = true, fh.armed_at = now;
         if (take_live() && fh.stop_pending) fh_run(false);  // the Stop's record
         else if (fh.cap.seg && sc.trig.sweep == SCOPE_SWEEP_SINGLE && (fpga_read(R_SEG_DONE) & 0xFFU) >= fh.cap.seg &&
                  !seg_held())
@@ -1164,9 +1215,6 @@ static void fh_poll(struct scope_hw_status *st) {
         if (take_average(s) && fh.stop_pending) fh_run(false);
     } else if (fh.started && (s & ST_READY)) {
         take_record(s, true);  // an average: a Single's N are in
-    } else if (fh.started && (s & ST_STATE) == ST_ARMED && !fh.armed_seen) {
-        fh.armed_seen = true;
-        fh.armed_at = now;
     } else if (fh.started && (s & ST_STATE) == ST_AFTER && !fh.trig_seen) {
         fh.trig_seen = true;
         fh.trig_at = now;
@@ -1197,9 +1245,14 @@ static void fh_poll(struct scope_hw_status *st) {
             put(R_TRACE_PERSIST, 3);
         }
     }
-    // Normal: no longer triggered once a capture waits armed longer than Auto would
-    bool waits = fh.started && fh.armed_seen && (s & ST_STATE) == ST_ARMED && now - fh.armed_at > fh.wait_ms;
-    *st = (struct scope_hw_status){.r3e = !fh.run, .r3c = s, .stopped = !fh.run, .triggered = fh.rec.real && !waits};
+    // Normal: no longer triggered once armed longer than Auto would wait, until the next record. Added up over the
+    // captures: a read for the decoder restarts them twice a second, at 50 ms/div each before its wait was over
+    bool armed = fh.started && (s & ST_STATE) == ST_ARMED;
+    if (armed && fh.armed_seen) fh.waits += now - fh.armed_at;
+    fh.armed_seen = armed;
+    fh.armed_at = now;
+    if (fh.waits > fh.wait_ms) fh.waited = true;
+    *st = (struct scope_hw_status){.r3e = !fh.run, .r3c = s, .stopped = !fh.run, .triggered = fh.rec.real && !fh.waited};
     meas_poll(st);
 }
 
@@ -1284,6 +1337,7 @@ static bool fh_reads_on(void) {
 }
 
 SLOW static bool fh_can_trgout(void) { return fh.can_trgout && !fh.off; }
+SLOW static bool fh_can_serial(void) { return fh.can_serial && !fh.off; }
 SLOW static void fh_trgout(uint16_t mode, uint16_t width) {
     put(R_TRIG_OUT_WIDTH, width);
     put(R_TRIG_OUT, mode);
@@ -1930,6 +1984,8 @@ static void fh_init(void) {
     fh.can_sinc = (have & SCOPE_HW_F_INTERP) != 0;
     fh.can_trgout = (have & SCOPE_HW_F_TRGOUT) != 0;
     sc.trig.gen = sc.trig.gen && fh.can_trgout;
+    fh.can_serial = (have & SCOPE_HW_F_SERIAL) != 0;
+    if (sc.trig.kind == SCOPE_TK_SERIAL && !fh.can_serial) sc.trig.kind = SCOPE_TK_EDGE;
     fh.can_average = (have & SCOPE_HW_F_AVERAGE) != 0;
     fh.avg = fh.avg && fh.can_average;
     fh.can_segment = (have & SCOPE_HW_F_SEGMENTS) != 0;
@@ -2092,6 +2148,7 @@ const struct scope_hw scope_hw_fh = {
     .hires = fh_hires,
     .can_average = fh_can_average,
     .trgout = &trgout,
+    .can_serial = fh_can_serial,
     .average = fh_average,
     .reads_on = fh_reads_on,
     .seg = &segments,

@@ -498,11 +498,12 @@ static int q_tslop(const scpi_req_t *req, scpi_out_t *out) {
     return SCPI_OK;
 }
 
-// OpenOSC's trigger types (EDGE, PULSe, RUNT, SLOPe) and ours where it has none (Rigol's WINDow, TIMeout, NEDGe), in
+// OpenOSC's trigger types (EDGE, PULSe, RUNT, SLOPe) and ours where it has none (Rigol's WINDow, TIMeout, NEDGe;
+// Keysight's SBUS1, the UART trigger: sertrig.c), in
 // enum scope_trig_kind's order; VIDeo is none here. Stock's gateware: EDGE only, the others -241
 static const char *const tmode_words[] = {"EDGE",    "PULSe", "RUNT",  "WINDow", "SLOPe",
-                                          "TIMeout", "NEDGe", "VIDeo", NULL};
-static const char *const tmode_replies[] = {"EDGE", "PULS", "RUNT", "WIND", "SLOP", "TIM", "NEDG"};
+                                          "TIMeout", "NEDGe", "SBUS1", "VIDeo", NULL};
+static const char *const tmode_replies[] = {"EDGE", "PULS", "RUNT", "WIND", "SLOP", "TIM", "NEDG", "SBUS1"};
 _Static_assert(sizeof tmode_replies / sizeof tmode_replies[0] == SCOPE_TK_COUNT, "a reply per kind");
 
 SLOW static int q_tmode(const scpi_req_t *req, scpi_out_t *out) {

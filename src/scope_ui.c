@@ -53,6 +53,7 @@
 #define MEAS_MS 500U     // measurement panel refresh
 #define TOAST_MS 1500U
 #define DECODE_FROM_BOOT_MS 4000U  // V12: no decode capture before this (below)
+#define SER_WAIT_MS 3000U  // the UART trigger, Auto baud, Normal: this long without a trigger, then a hint
 #define DECODE_MS 500U   // a decode capture this often while a protocol is chosen (each stops acquisition briefly)
 #define LIST_X0 80       // running: decoded frames listed from here (columns) or, if longer, the tag's end,
 #define LIST_GAP 2       // one box per frame,
@@ -230,6 +231,93 @@ static uint8_t ref_slot;  // Reference > Slot: where Save and Clear go, 0-3
 
 static int ch_of(uint16_t id) { return id >= UI_CH2_ON && id <= UI_CH2_FINE ? 2 : 1; }
 
+// Trigger, Type UART: its own rows
+static bool ser_row(uint16_t id) { return id >= UI_SER_EVENT && id <= UI_SER_IDLE; }
+SLOW static int32_t ser_get(uint16_t id) {
+    struct scope_serial s;
+    scope_serial(&s);
+    switch (id) {
+    case UI_SER_EVENT: return s.event;
+    case UI_SER_QUAL: return s.qual;
+    case UI_SER_VALUE: return s.value;
+    case UI_SER_BASE: return s.ascii;
+    case UI_SER_BURST: return (int32_t)s.burst;
+    default: return (int32_t)s.idle_us;
+    }
+}
+
+SLOW static void ser_set(uint16_t id, int32_t v) {
+    struct scope_serial s;
+    scope_serial(&s);
+    switch (id) {
+    case UI_SER_EVENT: s.event = (uint8_t)v; break;
+    case UI_SER_QUAL: s.qual = (uint8_t)v; break;
+    case UI_SER_VALUE: s.value = (uint8_t)v; break;
+    case UI_SER_BASE: s.ascii = v != 0; break;
+    case UI_SER_BURST: s.burst = (uint32_t)v; break;
+    default: s.idle_us = (uint32_t)v; break;
+    }
+    scope_set_serial(&s);
+}
+
+SLOW static bool ser_enabled(uint16_t id) {
+    struct scope_serial s;
+    scope_serial(&s);
+    if (id == UI_SER_EVENT || id == UI_SER_BURST) return true;
+    return id == UI_SER_IDLE ? s.burst != 0 : s.event == SCOPE_SE_DATA;
+}
+
+// The value as a character with Base ASCII, where it prints; a burst of none as OFF
+SLOW static const char *ser_text(uint16_t id) {
+    static char t[4] = {'\'', 0, '\'', 0};
+    struct scope_serial s;
+    scope_serial(&s);
+    if (id == UI_SER_BURST) return s.burst ? NULL : "OFF";
+    if (id != UI_SER_VALUE) return NULL;
+    t[1] = (char)s.value;
+    return s.ascii && s.value > ' ' && s.value < 0x7F ? t : NULL;
+}
+
+// The top bar's words in place of the level while the UART trigger can't do its work, and the toast that says why
+SLOW static const char *ser_warning(const char **why) {
+    static const char *const words[SCOPE_SER_STATES] = {NULL, "No baud", "Too fast", "No parity"};
+    static const char *const whys[SCOPE_SER_STATES] = {NULL, "No baud rate yet: start edge triggers",
+                                                       "Baud rate too high: start edge triggers",
+                                                       "No parity set in Decode: no triggers"};
+    struct scope_trigger t;
+    scope_trigger(&t);
+    enum scope_serial_state st = t.kind == SCOPE_TK_SERIAL ? scope_serial_state(NULL) : SCOPE_SER_OK;
+    if (why) *why = whys[st];
+    return words[st];
+}
+
+SLOW static void ser_warn(uint32_t now) {
+    static const char *said;
+    static uint32_t waits_since;  // 0: it doesn't
+    static uint32_t hinted;       // the rate the hint was given for: once each, not after every rare trigger
+    uint32_t baud;
+    const char *why;
+    struct scope_trigger t;
+    struct scope_info si;
+    ser_warning(&why);
+    scope_trigger(&t);
+    scope_info(&si);
+    // With Auto a rate that is no longer the line's never triggers, so no record comes to find another in (HDS242S)
+    bool can = !why && t.kind == SCOPE_TK_SERIAL && t.sweep == SCOPE_SWEEP_NORMAL && si.running && decode_serial_auto();
+    scope_serial_state(&baud);
+    if (!can) hinted = 0;
+    if (why && why != said) toast(why, "", now);
+    said = why;
+    if (!can || si.state != SCOPE_READY || hinted == baud) {
+        waits_since = 0;
+    } else if (!waits_since) {
+        waits_since = now ? now : 1;
+    } else if (now - waits_since >= SER_WAIT_MS) {
+        toast("No trigger: Force checks the baud rate", "", now);
+        hinted = baud;
+    }
+}
+
 static int32_t op_get(uint16_t id) {
     struct scope_channel c;
     struct scope_trigger t;
@@ -241,6 +329,7 @@ static int32_t op_get(uint16_t id) {
     if (row >= 0) return (meas_on >> row) & 1U;
     int32_t sys;
     if (sysmenu_get(id, &sys)) return sys;
+    if (ser_row(id)) return ser_get(id);
     switch (id) {
     case UI_CH1_ON: case UI_CH2_ON: return c.on;
     case UI_CH1_VDIV: case UI_CH2_VDIV: return (int32_t)vdiv_nearest(c.uv) + 3 * sk_probe_idx(&c);  // at the probe tip
@@ -374,6 +463,10 @@ SLOW static void op_set(uint16_t id, int32_t v) {
         return;
     }
     if (sysmenu_set(id, v)) return;
+    if (ser_row(id)) {
+        ser_set(id, v);
+        return;
+    }
     switch (id) {
     case UI_CH2_ON: scope_set_display(2, v != 0); break;
     case UI_CH1_VDIV: case UI_CH2_VDIV: vdiv_row(id, v); break;
@@ -558,6 +651,7 @@ SLOW static void op_action(uint16_t id) {
 static bool op_enabled(uint16_t id) {
     if (meas_row(id) >= 0) return true;
     if (id == UI_CH1_FINE || id == UI_CH2_FINE) return scope_can_fine();
+    if (ser_row(id)) return ser_enabled(id);
     if (id == UI_DISP_INTERP) return scope_can_sinc();  // a case more made the switch a table, 0.3 KB larger
     switch (id) {
     case UI_TRIG_LEVEL: case UI_TRIG_COUPLING: return op_get(UI_TRIG_SOURCE) != 2;  // Gen has neither
@@ -654,6 +748,7 @@ static const char *op_text(uint16_t id) {
         scope_channel(ch_of(id), &c);
         return sk_vdiv_fine(&c) ? sk_vdiv_name(&c) : NULL;
     }
+    if (ser_row(id)) return ser_text(id);
     if (id != UI_TB_SCALE) return NULL;
     scope_info(&si);
     return timebase_is_fine(si.timebase) ? sk_timebase_name(si.timebase) : NULL;
@@ -1124,6 +1219,8 @@ static void fill(ui_scope_view_t *v) {
     v->trig_edge = t.edge;
     if (t.gen) copy(v->trig_level, sizeof v->trig_level, "Gen");
     else ui_scope_level_text(v->trig_level, t.level_uv);
+    const char *warn = t.kind == SCOPE_TK_SERIAL ? ser_warning(NULL) : NULL;
+    if (warn) copy(v->trig_level, sizeof v->trig_level, warn);
     v->key_colour[0] = v->key_colour[1] = sk_channel() == 2 ? UI_CH2 : UI_CH1;
     v->key_colour[2] = t.gen ? UI_ACCENT : t.source == 2 ? UI_CH2 : UI_CH1;
     v->key_colour[3] = cu->on ? UI_PINK : 0;
@@ -1213,6 +1310,7 @@ void scope_ui_init(const char *version) {
     if (!keys_ready) sk_init();
     keys_ready = true;
     ui_trigout_offer(scope_can_trgout());
+    ui_serial_offer(scope_can_serial());
     trig_rows_kind = 0xFE;
     ui_acq_offer(scope_can_hires(), scope_can_average(), scope_can_segments());
     ui_disp_offer(scope_can_clear());
@@ -1581,6 +1679,7 @@ bool scope_ui_poll(uint32_t now) {
 #endif
     if (now - last_draw < (dlog_app_on() ? 500U : draw_ms) || (!force && now - last_check < CHECK_MS)) return false;
     last_check = now;
+    ser_warn(now);
     fill(&view);
     if (!force && gfx_view_hash(&view, sizeof view) == shown) {
         return false;

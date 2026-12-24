@@ -122,7 +122,7 @@ def vl_build(name, jobs):
 
 # seconds alone, 2026-12-17: the longest start first
 SLOW = {"panel": 900, "frame": 75, "acq": 60, "top": 47, "bus": 40, "count": 34, "capture": 32, "trace": 600,
-        "front": 28, "gen": 90, "freq": 45, "bustop": 20, "benchtop": 47, "acfilter": 146, "ref": 60, "start": 185,
+        "front": 28, "gen": 90, "freq": 45, "bustop": 20, "benchtop": 47, "acfilter": 146, "ref": 60, "start": 185, "uart": 185,
         "persist": 600, "live": 600, "curve": 140}
 
 

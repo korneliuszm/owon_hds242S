@@ -450,7 +450,7 @@ static void test_trig_kinds(void) {
     CHECK(!strcmp(q("TRIG:WHEN?"), "GRE") && !strcmp(q("TRIG:TIME:LOW?"), "1.000000000e-06"));
     CHECK(!strcmp(q("TRIG:TIME:UPP?"), "1.000000000e-05") && !strcmp(q("TRIG:NEDG:EDGE?"), "2"));
     CHECK(!strcmp(q("TRIG:HOLD?"), "0.000000000e+00") && err() == 0);
-    static const char *const refused[] = {"TRIG:MODE RUNT", "TRIG:MODE WIND", "TRIG:MODE TIM", "TRIG:MODE NEDG",
+    static const char *const refused[] = {"TRIG:MODE RUNT", "TRIG:MODE WIND", "TRIG:MODE TIM", "TRIG:MODE NEDG", "TRIG:MODE SBUS1",
                                           "TRIG:WHEN LESS", "TRIG:TIME:LOW 5us", "TRIG:TIME:UPP 1ms",
                                           "TRIG:HOLD 1us", "TRIG:NEDG:EDGE 3", "TRIG:LEV:LOW 0.1", "TRIG:LEV:HIGH 1"};
     for (unsigned i = 0; i < sizeof refused / sizeof refused[0]; i++) {
@@ -464,8 +464,8 @@ static void test_trig_kinds(void) {
     kinds_ours = true;
     q("TRIG:MODE RUNT");  // from the defaults (GRE): the runt ignores the condition, so it is taken
     CHECK(err() == 0 && trig.kind == SCOPE_TK_RUNT && trig.when == SCOPE_WHEN_GREATER);
-    static const char *const modes[] = {"EDGE", "PULSe", "RUNT", "WINDow", "SLOPe", "TIMeout", "NEDGe"};
-    static const char *const mode_replies[] = {"EDGE", "PULS", "RUNT", "WIND", "SLOP", "TIM", "NEDG"};
+    static const char *const modes[] = {"EDGE", "PULSe", "RUNT", "WINDow", "SLOPe", "TIMeout", "NEDGe", "SBUS1"};
+    static const char *const mode_replies[] = {"EDGE", "PULS", "RUNT", "WIND", "SLOP", "TIM", "NEDG", "SBUS1"};
     for (unsigned k = 0; k < SCOPE_TK_COUNT; k++) {
         char line[24] = "TRIG:MODE ";
         strcat(line, modes[k]);
@@ -473,7 +473,7 @@ static void test_trig_kinds(void) {
         CHECK(err() == 0 && trig.kind == (enum scope_trig_kind)k && !strcmp(q("TRIG:MODE?"), mode_replies[k]));
     }
     q("TRIG:MODE VID");  // no video trigger here
-    CHECK(err() == -241 && trig.kind == SCOPE_TK_NTH);
+    CHECK(err() == -241 && trig.kind == SCOPE_TK_SERIAL);
     // Our runt has no width condition (provisional, 2026-12-19: chosen for the owner, to confirm): RUNT over any
     // condition is taken, a condition other than ANY over RUNT is -221
     q("TRIG:MODE PULS");

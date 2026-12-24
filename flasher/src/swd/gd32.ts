@@ -8,6 +8,7 @@ import { DATA_FLASH, FPGA_FLASH, SPI_CODE } from './spicode';
 export const FLASH_PAGE = 0x800;
 export const RAM_BASE = 0x20000000;
 export const MAILBOX_ADDR = 0x2000fff0;
+export const GPIOB_CTL1 = 0x40010c04;
 export const STAGE0_BASE = 0x0800c800;
 export const STAGE0_SIZE = 0x800;
 export const COMMIT_PAGE = 0x0807c800;
@@ -184,7 +185,9 @@ async function inSpiRead(sw: Swd) {
   const pc = await sw.readCoreReg(REG_PC), n = DATA_FLASH.code.length;
   if (pc < SPI_CODE || pc >= SPI_CODE + n) return false;
   const ram = await sw.readBlock(SPI_CODE, n);
-  return (same(ram, DATA_FLASH.code) || same(ram, FPGA_FLASH.code)) && (await sw.read32(STAGE0_BASE)) !== 0xffffffff;
+  // At its entry it may have been cut short while the code was written, first word first
+  const ours = ({ code }: { code: Uint8Array }) => same(ram, code) || (pc === SPI_CODE && same(ram.subarray(0, 4), code.subarray(0, 4)));
+  return (ours(DATA_FLASH) || ours(FPGA_FLASH)) && (await sw.read32(STAGE0_BASE)) !== 0xffffffff;
 }
 
 // Right after connecting. A probe may stop the core by itself (yapicoprobe, 2026-12-19): it is started again where safe
@@ -193,6 +196,8 @@ export async function contact(sw: Swd, r: Report): Promise<'running' | 'resumed'
   if (!(await sw.halted())) return 'running';
   if (await inSpiRead(sw)) {
     await holdPower(sw);
+    // PB12-15 may still drive the FPGA's configuration flash, and a core reset leaves them: floating, as both firmwares do
+    await sw.write32(GPIOB_CTL1, (((await sw.read32(GPIOB_CTL1)) & 0xffff) | 0x44440000) >>> 0);
     if (!(await sw.resetRun())) throw new SwdError('the core did not start again: switch the scope off and on');
     r.log('the scope was stopped in a full backup cut short: started again');
     return 'resumed';

@@ -50,11 +50,31 @@ struct scope_channel {
     uint32_t uv, rec_uv;
 };
 
-// Trigger kinds, our gateware's TRG_MODE kinds 0-6 (docs/gateware-registers.md); stock's gateware has Edge only
+// Trigger kinds, our gateware's TRG_MODE kinds 0-7 (docs/gateware-registers.md); stock's gateware has Edge only
 enum scope_trig_kind {
     SCOPE_TK_EDGE, SCOPE_TK_PULSE, SCOPE_TK_RUNT, SCOPE_TK_WINDOW, SCOPE_TK_SLOPE, SCOPE_TK_TIMEOUT, SCOPE_TK_NTH,
+    SCOPE_TK_SERIAL,  // UART (scope_can_serial)
     SCOPE_TK_COUNT
 };
+// The UART trigger: what it waits for, a data byte's comparison, and which frame after a silence (Keysight's 4000X)
+enum scope_serial_event { SCOPE_SE_START, SCOPE_SE_STOP, SCOPE_SE_DATA, SCOPE_SE_PARITY, SCOPE_SE_FRAMING, SCOPE_SE_COUNT };
+enum scope_serial_qual { SCOPE_SQ_EQUAL, SCOPE_SQ_NOT, SCOPE_SQ_GREATER, SCOPE_SQ_LESS, SCOPE_SQ_COUNT };  // TRG_COND's order
+#define SCOPE_SER_BURST_MAX 4096U
+#define SCOPE_SER_IDLE_US 1000U           // the default; 1 us to 10 s
+#define SCOPE_SER_IDLE_US_MAX 10000000U
+struct scope_serial {  // no padding: compared whole
+    uint8_t event, qual, value;
+    bool ascii;        // the value is shown as a character: the screen's only
+    uint32_t burst;    // the Nth frame after a silence of idle_us, 0 any frame
+    uint32_t idle_us;
+};
+struct scope_serial_line {  // its format, the decoder's (sertrig.c)
+    uint32_t baud;     // 0: not known
+    uint8_t bits, parity;  // 5-8; 0 none, 1 odd, 2 even
+    bool inverted;     // the line idles low
+};
+// Whether it can trigger. Without a baud rate the gateware takes, the start bit's edge triggers in its place
+enum scope_serial_state { SCOPE_SER_OK, SCOPE_SER_NO_BAUD, SCOPE_SER_FAST, SCOPE_SER_NO_PARITY, SCOPE_SER_STATES };
 // A pulse width's or a slope's time t against the limits, strictly, as OpenOSC's TRIG:WHEN: t > lower, t < upper,
 // between, outside, or any t. Greater is 0, the stored default.
 enum scope_when {
@@ -79,6 +99,7 @@ struct scope_trigger {
     int64_t level_uv;  // of the source channel, at the probe tip, in microvolts as stock keeps it; the coupling in use
     int level_mv;      // the same in whole mV
     enum scope_trig_coupling coupling;  // stock's reg 0x2F: 0 DC, 1 AC
+    bool ac;           // the level is AC's (or LF reject's): not with the UART trigger, which is DC whatever the coupling
     enum scope_trig_kind kind;
     enum scope_when when;
     uint32_t low_ns, up_ns;  // the limits; Timeout's time and the Nth edge's idle time are the lower one
@@ -244,6 +265,11 @@ bool scope_set_trig_time(bool upper, uint32_t ns);
 bool scope_set_holdoff(uint32_t ns);
 bool scope_set_nth(unsigned n);
 bool scope_set_noise_reject(bool on);
+bool scope_can_serial(void);              // the UART trigger: our gateware, FEATURES bit 10
+void scope_serial(struct scope_serial *s);
+bool scope_set_serial(const struct scope_serial *s);  // false: a value out of range, or none here
+void scope_set_serial_line(const struct scope_serial_line *l);  // nothing is written where it is the same
+enum scope_serial_state scope_serial_state(uint32_t *baud);  // of the settings, whatever the kind; baud: the line's
 bool scope_set_trigger2_uv(int64_t uv);   // the second level, as scope_set_trigger_uv
 int64_t scope_trig_level_round(int64_t uv);  // the level those keep of uv: whole counts within the screen
 bool scope_trig_two_levels(void);         // the kind set uses the second level

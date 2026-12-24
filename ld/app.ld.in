@@ -11,7 +11,7 @@
    the fast flash since the gateware support took it: the capture path, decoders and command tables stay hot. */
 #define FORK_COLD(X) X(mbdiag_view) X(mbdiag_scpi) X(debug_scpi) X(shots_scpi) X(sysmenu) X(scope_keys) \
   X(menu_scope) X(menu) X(shots) X(msc) X(mbdiag) X(dlog) X(dlog_app) X(fft_app)
-#define COLD_FILES(X) X(trigout) X(settings) X(settings_record) X(settings_log) X(dataflash_policy) X(dflash_report) X(dflash_etest) \
+#define COLD_FILES(X) X(trigout) X(sertrig) X(settings) X(settings_record) X(settings_log) X(dataflash_policy) X(dflash_report) X(dflash_etest) \
   X(settings_level) X(autoset) X(meter_scpi) X(meterloop) X(meterclamp) X(meteralarm) X(tcmeter) X(tc) X(selfcal_scpi) X(selfcal_hw) X(selfcal) X(loader_mgr) X(loader_update) \
   X(refs) X(refs_app) X(clock_scpi) X(genwave) X(gen_scpi) X(power_scpi) X(menu_scpi) X(selfcal_ui) X(usb_info) \
   X(gateware_scpi) X(gwinstall) X(gwstore) X(stockfat) X(gwauto) X(gateware_ui) X(fpgaflash) X(spi1_hw) \
