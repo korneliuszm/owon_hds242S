@@ -350,15 +350,14 @@ static void history(int n, float mid, float swing, float noise, unsigned seed) {
 
 // The cards as meter_ui.c fills them for FUNC (the state pill's name)
 static void meter_cards(const char *f) {
-    bool cur = f[strlen(f) - 1] == 'A';
-    bool v = !strcmp(f, "DC V") || !strcmp(f, "AC V") || !strcmp(f, "AC Hz") || strstr(f, "mV"), ma = strstr(f, "mA");
+    bool cur = f[strlen(f) - 1] == 'A' || !strcmp(f, "4-20mA");
+    bool v = !strcmp(f, "DC V") || !strcmp(f, "AC V") || !strcmp(f, "AC Hz") || strstr(f, "mV");
     bool res = !strcmp(f, "RES") || !strcmp(f, "CONT") || !strcmp(f, "DIODE") || !strcmp(f, "CAP");
-    mv.key_title[0] = "V/mV", mv.key_title[1] = "Res/Cap", mv.key_title[2] = "A", mv.key_title[3] = cur ? "mA" : "Battery";
+    mv.key_title[0] = "V/mV", mv.key_title[1] = "Res/Cap", mv.key_title[2] = "A/mA/Loop", mv.key_title[3] = "Battery";
     mv.key_value[0] = "DC/AC/Hz";
     mv.key_value[1] = UI_OHM_WIDE UI_SPEAKER UI_DIODE " F";
-    bool amps = cur && !ma;
-    mv.key_value[2] = "DC/AC", mv.key_value[3] = cur ? "DC/AC/Loop" : "AA/Li-ion";
-    mv.key_sel = (int8_t)(v ? 0 : res ? 1 : amps ? 2 : ma ? 3 : -1);
+    mv.key_value[2] = "DC/AC", mv.key_value[3] = "AA/Li-ion";
+    mv.key_sel = (int8_t)(v ? 0 : res ? 1 : cur ? 2 : -1);
 }
 
 static void meter_view(const char *func, int sel, const char *range, const char *reading, const char *unit) {
@@ -515,7 +514,6 @@ static void meter_screens(const char *dir) {
     meter_view("4-20mA", 3, "", "12.000", "mA");
     mv.jack = "mA jack";
     mv.current = mv.big = true;
-    mv.key_value[3] = "DC/AC/Loop";
     strcpy(mv.loop, "30.0" UI_DEGREE "C 50.0%");
     ui_meter_draw(&mv);
     save(dir, "meter-loop");

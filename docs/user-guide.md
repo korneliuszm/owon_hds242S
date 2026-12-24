@@ -662,7 +662,7 @@ python tools/host/mbdiag.py resume
 On entering the meter screen for the first time the firmware restarts the meter chip (U15) and then selects the last
 function used, from the stored settings (DC V without them). A current function (DC/AC A or mA) is never taken up
 from the stored settings at boot: DC V instead, because the current path puts a shunt across the leads. Current is
-selected only by F3 (A), F4 from a current function (mA), or an explicit SCPI command. Once selected, it stays across a visit to another
+selected only by F3 (A/mA) or an explicit SCPI command. Once selected, it stays across a visit to another
 screen: coming back to the meter returns to current with its red band (the leads are switched to volts while another
 screen shows).
 
@@ -721,8 +721,8 @@ Each needs two readings in a row and sounds once per contact: lift the leads (OL
 (an LED, a reversed junction) stay silent, and nothing sounds in hold, relative or auto hold. The bands are rough:
 junctions shift with temperature and current. It is kept over power-off; `SYST:DMM:CONT DIODEBEEP,ON|OFF`.
 
-**4-20 mA loop** (OpenOSC's current loop): F4 in mA steps mA DC, mA AC, then the loop, then mA DC again (the card
-reads `DC/AC/Loop`). The loop is mA DC on the mA jack, so the status bar reads `4-20mA` and the big digits keep the
+**4-20 mA loop** (OpenOSC's current loop): F3's last step, after A DC, A AC, mA DC and mA AC (the card
+reads `A/mA/Loop`). The loop is mA DC on the mA jack, so the status bar reads `4-20mA` and the big digits keep the
 current; the state row adds where it sits in a transmitter's span: `50.0%` at 12 mA on the default 0..100 span, or the
 value in units and the percentage (`30.0°C 50.0%` with the -40..100 °C preset). The percentage is (mA - 4) x 100 / 16,
 so it runs below 0 and above 100 outside the span; tags follow it: `OPEN` under 1 mA either way (the value then
@@ -796,8 +796,8 @@ Back and a range chosen by hand (a key, `:DMM:RANGE`) restart the statistics, an
 |---|---|
 | F1 (V) | DC V; again: AC V; again: AC Hz (frequency of the AC input, with Hz, kHz or MHz, once enabled; no range keys there); again: DC mV; again: AC mV; again: DC V |
 | F2 (Res/Cap) | Resistance, then continuity, then diode, then capacitance |
-| F3 (A) | Current, DC 10 A; again: AC 10 A (and back). The A jack |
-| F4 (Battery, mA) | The [battery test](#battery-test): AA, AAA, 18650 and lithium packs. From a current function: DC mA, then AC mA (the mA jack) |
+| F3 (A/mA) | Current: DC 10 A; again: AC 10 A (the A jack); again: DC mA; again: AC mA; again: the 4-20 mA loop (the mA jack); again: DC 10 A. The state row names the jack |
+| F4 (Battery) | The [battery test](#battery-test): AA, AAA, 18650 and lithium packs; from any function |
 | Measure | Range step (manual, then the next range, as Owon's key does) |
 | Auto | Autorange |
 | Down, Up | Show the trend, hide it (the big view) |
