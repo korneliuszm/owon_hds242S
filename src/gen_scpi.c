@@ -1,5 +1,5 @@
 // The generator over SCPI in OpenOSC's names (SOURce:FUNCtion|FREQuency|VOLTage|PULSe:DCYCle, OUTPut), on gen.c; our
-// additions (offset, ramp symmetry, the UART test source, the pulse shape) under SOURce where OpenOSC has none.
+// additions (offset, ramp symmetry, the UART test source, the pulse shapes) under SOURce where OpenOSC has none.
 #include "gen_scpi.h"
 
 #include <stdint.h>
@@ -16,12 +16,13 @@
 #define ERR_STATE -221
 
 // OpenOSC's shape words where we have the shape; PULSe is ours (its duty: SOURce:PULSe:DCYCle). ARBitrary plays the
-// host's table (SOURce:ARBitrary:DATA) once one is loaded, or the library shape SOURce:ARBitrary:WAVE picks
-static const char *const shape_names[] = {"SINusoid", "SQUare", "RAMP", "PULSe", "TRIangle", "HALF", "POSitive", "ARBitrary", NULL};
-enum { SHAPE_ARB_WORD = 7 };
+// host's table (SOURce:ARBitrary:DATA) once one is loaded, or the library shape SOURce:ARBitrary:WAVE picks.
+// TIMed is ours: the pulse of SOURce:TIMed:HIGH and LOW
+static const char *const shape_names[] = {"SINusoid", "SQUare", "RAMP", "PULSe", "TRIangle", "HALF", "POSitive", "ARBitrary", "TIMed", NULL};
+enum { SHAPE_ARB_WORD = 7, SHAPE_TIMED_WORD };
 _Static_assert(GEN_TRI == 4, "the words up to TRIangle are gen.h's shapes");
-static const char *const shape_replies[] = {"SIN", "SQU", "RAMP", "PULS", "TRI", "ARB"};
-_Static_assert(sizeof shape_replies / sizeof shape_replies[0] == GEN_ARB + 1, "a reply per shape");
+static const char *const shape_replies[] = {"SIN", "SQU", "RAMP", "PULS", "TRI", "ARB", "TIM"};
+_Static_assert(sizeof shape_replies / sizeof shape_replies[0] == GEN_SHAPES, "a reply per shape");
 
 // The library's words: genwave_names in capitals (genwave.h's order), then USER, the host's table
 static const char *const wave_words[] = {"STAIRUP", "STAIRDN", "STAIRUD", "EXPRISE", "EXPFALL", "LOG", "SINC", "GAUSS",
@@ -37,6 +38,7 @@ static int s_shape(const scpi_req_t *req) {
     int c = scpi_param_choice(req->params, shape_names);
     if (c < 0) return SCPI_ERR_ILLEGAL_VALUE;
     if (c == SHAPE_ARB_WORD) c = GEN_ARB;
+    else if (c == SHAPE_TIMED_WORD) c = GEN_TIMED;
     else if (c > GEN_TRI) return ERR_HARDWARE;  // OpenOSC's shapes we have not built
     return gen_select_shape((enum gen_shape)c) ? SCPI_OK : ERR_RANGE;
 }
@@ -44,7 +46,7 @@ static int s_shape(const scpi_req_t *req) {
 static int q_shape(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
     enum gen_shape s = gen_shape_now();
-    scpi_out_str(out, shape_replies[s <= GEN_ARB ? s : 0]);
+    scpi_out_str(out, shape_replies[s < GEN_SHAPES ? s : 0]);
     return SCPI_OK;
 }
 
@@ -70,16 +72,17 @@ static int s_value(const scpi_req_t *req) {
     int what = (int)(intptr_t)req->ctx;
     if (!req->params[0]) return SCPI_ERR_MISSING_PARAM;
     if (!oscfmt_parse(req->params, what == G_FREQ ? "Hz" : "V", &v)) return SCPI_ERR_DATA_TYPE;
+    if (what == G_FREQ && gen_shape_now() == GEN_TIMED) return ERR_CONFLICT;  // its times set it
     bool ok = what == G_FREQ ? gen_set_out_freq(v)  // the host's table: the rate that repeats it at v
               : what == G_AMP ? gen_set_amplitude(oscfmt_round(v * 1e3))
                               : gen_set_offset(oscfmt_round(v * 1e3));
     return ok ? SCPI_OK : ERR_RANGE;
 }
 
-// Hz (the host's table: what it repeats at); Vpp and volts at the load (OUTP:LOAD)
+// Hz (the host's table and the timed pulse: what it repeats at); Vpp and volts at the load (OUTP:LOAD)
 static int q_value(const scpi_req_t *req, scpi_out_t *out) {
     int what = (int)(intptr_t)req->ctx;
-    double f = user_plays() ? gen_out_freq() : gen_freq();
+    double f = user_plays() || gen_shape_now() == GEN_TIMED ? gen_out_freq() : gen_freq();
     scpi_out_sci(out, what == G_FREQ ? f : (what == G_AMP ? gen_amplitude_mv() : gen_offset_mv()) * 1e-3, 6);
     return SCPI_OK;
 }
@@ -165,6 +168,30 @@ static int s_sym(const scpi_req_t *req) {  // the ramp's rising part, 0-100 %
 static int q_sym(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
     scpi_out_int(out, gen_symmetry());
+    return SCPI_OK;
+}
+
+// The unit it reads best in: the largest that gives it whole to the thousandth, from 1 up; else the smallest that holds it
+static struct gentime time_of(uint64_t ns) {
+    for (uint32_t u = GENTIME_S + 1U; u-- > 0;) {
+        uint64_t one = u == GENTIME_S ? 1000000U : u == GENTIME_MS ? 1000U : 1U;
+        if (ns >= 1000U * one && ns % one == 0 && ns / one <= GENTIME_MILLI_MAX) return (struct gentime){(uint32_t)(ns / one), u};
+    }
+    uint64_t one = ns / 1000U < GENTIME_MILLI_MAX ? 1000U : 1000000U;
+    return (struct gentime){(uint32_t)((ns + one / 2U) / one), one == 1000U ? GENTIME_MS : GENTIME_S};
+}
+
+static int s_time(const scpi_req_t *req) {  // the timed pulse's high (ctx 1) or low time, 1 us to 9999.999 s
+    double v;
+    if (!req->params[0]) return SCPI_ERR_MISSING_PARAM;
+    if (!oscfmt_parse(req->params, "s", &v)) return SCPI_ERR_DATA_TYPE;
+    if (!(v > 0 && v < 10000.0)) return ERR_RANGE;  // NaN too
+    uint64_t ns = (uint64_t)(v * 1e9 + 0.5);
+    return ns >= GENTIME_NS_MIN && gen_set_time(req->ctx != NULL, time_of(ns)) ? SCPI_OK : ERR_RANGE;
+}
+
+static int q_time(const scpi_req_t *req, scpi_out_t *out) {
+    scpi_out_sci(out, (double)gentime_ns(gen_time(req->ctx != NULL)) * 1e-9, 6);
     return SCPI_OK;
 }
 
@@ -255,6 +282,8 @@ static const scpi_cmd_t cmds[] = {
     {":SOURce:VOLTage:OFFSet", s_value, q_value, (void *)(intptr_t)G_OFFSET},
     {":SOURce:PULSe:DCYCle", s_duty, q_duty, NULL},
     {":SOURce:RAMP:SYMMetry", s_sym, q_sym, NULL},
+    {":SOURce:TIMed:HIGH", s_time, q_time, (void *)(intptr_t)1},
+    {":SOURce:TIMed:LOW", s_time, q_time, NULL},
     {":SOURce:UART", s_uart, NULL, NULL},
     {":OUTPut", s_output, q_output, NULL},
     {":OUTPut:STARtup", s_startup, q_startup, NULL},

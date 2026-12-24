@@ -405,10 +405,18 @@ Status bar with `GEN`, `ON`/`OFF`, shape (a library shape by its name) and the f
 that load; a preview of two periods scaled to the signal (the smallest of +-20 mV ... +-5 V in 1-2-5 steps that holds
 both levels) with the levels and the period above and below it, and at 50 Ω the open-circuit amplitude (twice the
 figures: what an unloaded jack carries); rows Shape, Frequency, Amplitude, Offset, Duty (pulse),
-Symmetry (ramp) or Wave (Arb), Load, Output; card keys. Changes apply as they are made.
+Symmetry (ramp) or Wave (Arb), Load, Output; card keys. Changes apply as they are made (Timed's times with Apply).
 
-Shapes: Sine, Square, Ramp, Pulse, Triangle and Arb. **Triangle** rises and falls for half the period each; the
+Shapes: Sine, Square, Ramp, Pulse, Triangle, Arb and Timed. **Triangle** rises and falls for half the period each; the
 ramp's own Symmetry is kept apart from it (`SOUR:FUNC TRI`).
+
+Shape **Timed** is a pulse given by its two times instead of a frequency and a duty: **High time** and **Low time**, each
+1 µs to 9999.999 s, exact to 8 ns. For 1 s every 30 s set 1 s and 29 s; for 1 ms every 10 ms, 1 ms and 9 ms (the
+period, their sum, stands in the status bar and under the preview). F2 edits the high time and F3 the low one; in the editor
+F2 changes the **unit** (µs, ms, s) and keeps the number, and the time plays only once Apply is pressed, so no value on the
+way reaches the circuit. Switching the output on starts with the high time (under Owon's FPGA design with the low one). A new time counts from the next edge; a
+shorter one in place of more than 1 s brings that edge at once. Amplitude, Offset and Load are the other shapes': for
+0 V and 5 V set 5 Vpp and an offset of 2.5 V (`SOUR:FUNC TIM`, `SOUR:TIM:HIGH`, `SOUR:TIM:LOW`).
 
 Shape **Arb** plays a library shape, chosen on the Wave row (Left/Right): StairUp, StairDn, StairUD (eight or five steps),
 ExpRise, ExpFall, Log, Sinc, Gauss, Lorentz, HSine (half-wave rectified sine), AmpALT and AttALT (ten cycles under a rising or
@@ -430,7 +438,7 @@ restart Arb plays its library shape.
 | Right | Shape or Wave: next; Load: High-Z or 50 Ω; Output: on/off; a number: edit it in place (number editor as in the menus) |
 | Left | Shape or Wave: previous; Load: High-Z or 50 Ω |
 | F1 | Next shape |
-| F2, F3 | Edit frequency (a waveform of your own: its sample rate; Up/Down on the 1-2-...-9 grid, Left/Right a decade, F2 for digits: see Settings and menus), amplitude |
+| F2, F3 | Edit frequency (a waveform of your own: its sample rate; Timed: F2 the high time, F3 the low one; Up/Down on the 1-2-...-9 grid, Left/Right a decade, F2 for digits: see Settings and menus), amplitude |
 | F4, Play/Pause, Auto | Output on / off |
 | Mode | The scope (at the key's release); held: the meter |
 

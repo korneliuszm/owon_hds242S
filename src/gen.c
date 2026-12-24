@@ -57,6 +57,7 @@ static long amp_mv = 1000, off_mv = 0;  // stock's saved 1 Vpp, 0 V; frequency o
 static double over;  // :DEBug:GEN:FREQuency: the sine's frequency past GEN_FREQ_MAX_HZ, 0 = none; never saved
 static unsigned load_ohm;  // 0 High-Z, else 50: amplitude and offset are at the load, as stock's (080182E4)
 static bool user;          // GEN_ARB plays the host's table (genuser.c), not the library shape; never saved
+static struct gentime high = {1000, GENTIME_MS}, low = {9000, GENTIME_MS};  // GEN_TIMED's; settings_record.h's defaults
 static uint32_t srate = GENUSER_RATE_DEFAULT;  // that table's samples a second (OpenOSC's SOUR:ARB:SRAT); never saved
 
 // mV at the load to mV open-circuit: Gen Out is a 50 ohm source (stock's trunc(mv / (R / (R + 50))))
@@ -137,7 +138,10 @@ bool gen_present(void) { return !absent; }
 bool gen_can_play(void) { return !absent && !blocked; }
 
 static bool user_plays(void) { return shape == GEN_ARB && user && genuser_points(); }
-static double fnow(void) { return over > 0 ? over : user_plays() ? (double)srate / genuser_points() : freq; }
+static double fnow(void) {
+    if (shape == GEN_TIMED) return 1e9 / (double)(gentime_ns(high) + gentime_ns(low));
+    return over > 0 ? over : user_plays() ? (double)srate / genuser_points() : freq;
+}
 
 static void load_sine(void) {
     // Rotation recurrence instead of sin(): one step of 2*pi/8192, renormalised every 1024 points.
@@ -161,12 +165,13 @@ static void load_sine(void) {
 }
 
 // Square as stock: 2296 low, an 1800-step rise, 2296 high, an 1800-step fall (fpga-registers.md, "Table shapes")
-static void load_square(void) {
+// FLIP: high first, 0x3FFF there for 0
+static void load_square(uint16_t flip) {
     table_start();
-    for (int i = 0; i < 2296; i++) table_put(0);
-    for (int i = 0; i < 1800; i++) table_put((uint16_t)((i * 0x3FFF + 900) / 1800));
-    for (int i = 0; i < 2296; i++) table_put(0x3FFF);
-    for (int i = 0; i < 1800; i++) table_put((uint16_t)(0x3FFF - (i * 0x3FFF + 900) / 1800));
+    for (int i = 0; i < 2296; i++) table_put(flip);
+    for (int i = 0; i < 1800; i++) table_put((uint16_t)((i * 0x3FFF + 900) / 1800) ^ flip);
+    for (int i = 0; i < 2296; i++) table_put(0x3FFF ^ flip);
+    for (int i = 0; i < 1800; i++) table_put((uint16_t)(0x3FFF - (i * 0x3FFF + 900) / 1800) ^ flip);
     loaded = true;
 }
 
@@ -226,8 +231,13 @@ static void load_user(void) {
 
 static bool square_by_table(void) { return shape == GEN_SQUARE && freq >= SQUARE_TABLE_HZ; }
 
+// The timed pulse starts with its high time, not after a low one of up to hours. Our gateware's square starts at entry 0
+// and plays the table's levels, so the table's halves are swapped; stock's forces low, then high, whatever the table.
+static bool high_first(void) { return group != 0; }
+
 static void load_shape(void) {
-    if (shape == GEN_SQUARE && !square_by_table()) load_square();
+    if (shape == GEN_TIMED) load_square(high_first() ? 0x3FFF : 0);
+    else if (shape == GEN_SQUARE && !square_by_table()) load_square(0);
     else if (shape == GEN_SQUARE || shape == GEN_PULSE) load_pulse(shape == GEN_SQUARE ? 50 : duty);
     else if (shape == GEN_RAMP || shape == GEN_TRI) load_ramp(shape == GEN_TRI ? 50 : symmetry);
     else if (user_plays()) load_user();
@@ -236,7 +246,7 @@ static void load_shape(void) {
 }
 
 static uint16_t engine(void) {  // 0 table, 1 square, 2 ramp, 3 pulse
-    return square_by_table() ? 3 : shape == GEN_ARB ? 0 : shape == GEN_TRI ? 2 : (uint16_t)shape;
+    return square_by_table() ? 3 : shape == GEN_TIMED ? 1 : shape == GEN_ARB ? 0 : shape == GEN_TRI ? 2 : (uint16_t)shape;
 }
 
 static void write48(uint8_t reg, uint64_t v) {
@@ -245,11 +255,25 @@ static void write48(uint8_t reg, uint64_t v) {
     fpga_write((uint8_t)(reg + 2), (uint16_t)(v >> 32));
 }
 
+#define SQUARE_STEP 0x0E38E38E38E3ULL  // stock's fixed step through the edge table: 9 clocks from a level to the other
+
+// 85-87 hold the engine's second level, 88-8A the first, each its count and 10 clocks more (the half period below)
+static void write_times(void) {
+    uint64_t h = (gentime_ns(high) + 4U) / 8U - 10U, l = (gentime_ns(low) + 4U) / 8U - 10U;
+    write48(0x85, high_first() ? l : h);
+    write48(0x88, high_first() ? h : l);
+}
+
 static void write_step(void) {
+    if (shape == GEN_TIMED) {
+        write_times();
+        write48(GEN_STEP, SQUARE_STEP);
+        return;
+    }
     if (shape == GEN_SQUARE && !square_by_table()) {
         // Fixed step through the edge table; the half period in 8 ns steps sets the frequency.
         // 125 MHz / (2f) - 10 matches stock's F41A at 1 kHz and 0267 at 100 kHz.
-        write48(GEN_STEP, 0x0E38E38E38E3ULL);
+        write48(GEN_STEP, SQUARE_STEP);
         long half = (long)(125e6 / (2.0 * freq) + 0.5) - 10;  // the override is sine only
         if (half < 1) half = 1;
         write48(0x85, (uint64_t)half);
@@ -301,14 +325,17 @@ static void set_shape(enum gen_shape s) {
 }
 
 bool gen_load(enum gen_shape s, bool out) {
-    static const char *const names[] = {"sine", "square", "ramp", "pulse", "triangle", "library"};
-    if (s > GEN_ARB) return false;
+    static const char *const names[] = {"sine", "square", "ramp", "pulse", "triangle", "library", "timed pulse"};
+    if (s >= GEN_SHAPES) return false;
+    bool timed = s == GEN_TIMED || shape == GEN_TIMED;
     set_shape(s);
     if (lent) {  // loaded once given back
         if (R.back) R.next = out;
         return true;
     }
     if (out) group_open();
+    // Off while it is written: the timed pulse then starts whole, and no hold of its (up to hours) is left for the square
+    if (timed && on) write_output(false);
     load_shape();
     write_step();
     write_levels(out);
@@ -322,7 +349,7 @@ bool gen_load(enum gen_shape s, bool out) {
 bool gen_shape(enum gen_shape s) { return gen_load(s, true); }
 
 bool gen_select_shape(enum gen_shape s) {
-    if (s > GEN_ARB) return false;
+    if (s >= GEN_SHAPES) return false;
     if (loaded) return gen_load(s, on);
     set_shape(s);  // loaded by the first gen_output(true)
     return true;
@@ -366,6 +393,32 @@ bool gen_set_duty(int pct) {
 }
 
 int gen_duty(void) { return duty; }
+
+#define LONG_HOLD_NS 1000000000U
+
+bool gen_set_time(bool of_high, struct gentime t) {
+    if (!gentime_ok(t)) return false;
+    struct gentime *at = of_high ? &high : &low;
+    uint64_t was = gentime_ns(*at);
+    *at = t;
+    if (!loaded || shape != GEN_TIMED) return true;
+    // The engine takes a time as its level begins. A long one that is now shorter isn't waited out: another engine drops
+    // the hold, and with the step 0 the level stands meanwhile; the step then moves it on to the other level.
+    bool drop = on && was > LONG_HOLD_NS && gentime_ns(t) < was;
+    if (drop) {
+        write48(GEN_STEP, 0);
+        fpga_write(GEN_ENGINE, 0);
+    }
+    write_times();
+    if (drop) {
+        fpga_write(GEN_ENGINE, 1);
+        write48(GEN_STEP, SQUARE_STEP);
+    }
+    write_levels(on);  // flatness follows the frequency
+    return true;
+}
+
+struct gentime gen_time(bool of_high) { return of_high ? high : low; }
 
 // GEN_ARB's table again, with its frequency and the levels' flatness at it
 static void reload_arb(void) {
@@ -440,7 +493,7 @@ bool gen_set_freq(double hz) {
     if (uart_kept > 0) return uart_kept = hz, true;  // the UART source keeps its rate; the next shape takes this
     freq = hz;
     over = 0;
-    if (loaded) {
+    if (loaded && shape != GEN_TIMED) {
         if (shape == GEN_PULSE || shape == GEN_SQUARE) load_shape();  // edges follow f; square may change engine
         write_step();
         write_levels(on);  // flatness follows the frequency

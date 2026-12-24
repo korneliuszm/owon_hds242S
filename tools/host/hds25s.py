@@ -31,7 +31,7 @@ LIBUSB = ["/opt/homebrew/lib/libusb-1.0.dylib", "/usr/local/lib/libusb-1.0.dylib
 DIVS_H = 12          # horizontal divisions on screen
 COUNTS_PER_DIV = 25  # vertical: int8 sample counts per division
 SI = {"n": 1e-9, "u": 1e-6, "µ": 1e-6, "m": 1e-3, "": 1.0, "k": 1e3, "K": 1e3, "M": 1e6, "G": 1e9}
-AWG_MODES = ["SIN", "SQU", "RAMP", "PULS", "TRI"]  # SOURce:FUNCtion words (OpenOSC's, PULSe ours)
+AWG_MODES = ["SIN", "SQU", "RAMP", "PULS", "TRI", "TIM"]  # SOURce:FUNCtion words (OpenOSC's, PULSe and TIMed ours)
 # FUNC? replies -> our short names; and the CONF command for each
 DMM_NAMES = {"VOLT": "DCV", "VOLT AC": "ACV", "CURR": "DCA", "CURR AC": "ACA", "RES": "RES", "CONT": "CONT",
              "DIOD": "DIOD", "CAP": "CAP"}
@@ -688,13 +688,15 @@ class HDS25S:
             out["duty_pct"] = f("SOUR:PULS:DCYC?")
         if mode == "RAMP":
             out["symmetry_pct"] = f("SOUR:RAMP:SYMM?")
+        if mode == "TIM":
+            out["high_s"], out["low_s"] = f("SOUR:TIM:HIGH?"), f("SOUR:TIM:LOW?")
         return out
 
     def awg_set(self, mode: str | None = None, freq: float | None = None, ampl: float | None = None,
                 offs: float | None = None, output: bool | None = None, *, duty: float | None = None,
-                symmetry: float | None = None):
+                symmetry: float | None = None, high: float | None = None, low: float | None = None):
         """Volts (Vpp) and Hz. mode: one of AWG_MODES; it leaves the output as it is. duty applies to PULS,
-        symmetry to RAMP."""
+        symmetry to RAMP, high and low (seconds, 1e-6 to 9999.999) to TIM, which has no freq."""
         if mode is not None:
             self.write(f"SOUR:FUNC {mode}")
         if freq is not None:
@@ -707,5 +709,9 @@ class HDS25S:
             self.write(f"SOUR:PULS:DCYC {_num(duty)}")
         if symmetry is not None:
             self.write(f"SOUR:RAMP:SYMM {_num(symmetry)}")
+        if high is not None:
+            self.write(f"SOUR:TIM:HIGH {_num(high)}")
+        if low is not None:
+            self.write(f"SOUR:TIM:LOW {_num(low)}")
         if output is not None:
             self.write(f"OUTP {'ON' if output else 'OFF'}")

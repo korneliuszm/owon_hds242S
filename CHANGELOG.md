@@ -6,6 +6,10 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
 
 ## Unreleased
 
+- Generator: shape **Timed**, a pulse given by its high and its low time, each a number with its unit (us, ms or s; 1 us to
+  9999.999 s): 1 s in every 30, or 1 ms in every 10, exact to 8 ns. Amplitude, offset and load work as for the other shapes.
+  `SOUR:FUNC TIM`, `SOUR:TIM:HIGH`, `SOUR:TIM:LOW`. The times are kept in the settings; an older build plays the pulse instead.
+
 - Merged FreeHDS 0.24.0 into the HDS242S V12 version: the UART trigger (with that release's FPGA image) and its other changes, below.
   `:SBUS1:UART:TRIGger:BASE` and `DEC:UART:RAD` stay two settings: the trigger's value and the decoder's display.
 - Merged FreeHDS 0.23.0 into the HDS242S V12 version, run on one unit, under Owon's FPGA design and under ours. The V12 board keeps Owon's:

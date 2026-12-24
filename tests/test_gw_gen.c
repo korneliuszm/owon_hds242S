@@ -115,11 +115,57 @@ static void triangle(void) {
     gen_output(false);
 }
 
+// Clocks until the DAC is past its middle (HIGH) or not, at most MOST
+static unsigned until(bool high, unsigned most) {
+    unsigned n = 0;
+    for (; n < most; n++) {
+        struct gw_pins p;
+        gw_get_pins(&p);
+        if (((p.dac & 0x3FFF) > 0x2000) == high) break;
+        gw_run_clocks(1);
+    }
+    return n;
+}
+
+// The timed pulse: high first, both times to the clock, and a long low one shortened isn't waited out
+static void timed(void) {
+    boot();
+    CHECK(gen_set_amplitude(2000));
+    CHECK(gen_set_time(true, (struct gentime){20000, GENTIME_US}) && gen_set_time(false, (struct gentime){2000, GENTIME_S}));
+    full("timed pulse", gen_load(GEN_TIMED, false));
+    gen_output(true);
+    unsigned first = until(true, 1000), high = until(false, 5000);
+    printf("timed: high after %u clocks, for %u\n", first, high);
+    CHECK(first < 200 && high >= 2490 && high <= 2505);  // the first also shows until the next level's edge only
+    gw_run_clocks(20000);
+    CHECK(until(true, 50000) == 50000);  // 2 s of low
+    CHECK(gen_set_time(false, (struct gentime){1, GENTIME_MS}));  // to 1 us
+    CHECK(until(true, 2000) < 200);
+    until(false, 5000);
+    for (int k = 0; k < 3; k++) {
+        unsigned l = until(true, 5000), h = until(false, 5000);
+        printf("timed: low %u, high %u clocks\n", l, h);
+        CHECK(l == 125 && h == 2500);
+    }
+    CHECK(gen_set_time(true, (struct gentime){1500, GENTIME_US}) && gen_set_time(false, (struct gentime){40, GENTIME_MS}));
+    until(true, 6000), until(false, 6000), until(true, 6000), until(false, 6000);
+    unsigned l = until(true, 9000), h = until(false, 9000);
+    printf("timed: low %u, high %u clocks\n", l, h);
+    CHECK(l == 5000 && h == 188);  // 1.5 us: 187.5 clocks
+    // Two seconds of low again, then the square: none of it is left
+    CHECK(gen_set_time(false, (struct gentime){2000, GENTIME_S}));
+    gw_run_clocks(10000);
+    CHECK(gen_set_freq(9000) && gen_load(GEN_SQUARE, true));
+    until(true, 20000), until(false, 20000);
+    CHECK(until(true, 20000) == 6944 && until(false, 20000) == 6944);
+    gen_output(false);
+}
+
 int main(int argc, char **argv) {
     static const struct {
         const char *name;
         void (*run)(void);
-    } parts[] = {{"tables", tables}, {"triangle", triangle}};
+    } parts[] = {{"tables", tables}, {"triangle", triangle}, {"timed", timed}};
     unsigned ran = 0;
     for (unsigned i = 0; i < sizeof parts / sizeof parts[0]; i++) {
         bool want = argc < 2;

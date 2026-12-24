@@ -72,7 +72,12 @@ void meter_ui_redraw(void) { meter_redraws++; }
 bool gen_is_on(void) { return false; }
 int gen_lent(void) { return 0; }
 bool gen_present(void) { return true; }
-enum gen_shape gen_shape_now(void) { return GEN_SINE; }
+static enum gen_shape shape = GEN_SINE;
+static struct gentime times[2] = {{9000, GENTIME_MS}, {1000, GENTIME_MS}};
+static int time_sets;
+enum gen_shape gen_shape_now(void) { return shape; }
+bool gen_set_time(bool high, struct gentime t) { return times[high] = t, time_sets++, true; }
+struct gentime gen_time(bool high) { return times[high]; }
 double gen_freq(void) { return freq; }
 long gen_amplitude_mv(void) { return 1000; }
 long gen_offset_mv(void) { return 0; }
@@ -130,6 +135,30 @@ int main(void) {
     before = freq_sets;
     gen_ui_key(KEY_UP, t);
     CHECK(freq_sets == before + 1, "the edit is still open after the release (Up changed the frequency, did not move a row)");
+
+    // The timed pulse: F2 and F3 edit its high and low time. Nothing changes before Apply, F2 there is the unit, and Back
+    // leaves the time as it was
+    gen_ui_key(KEY_BACK, t);
+    shape = GEN_TIMED;
+    gen_ui_enter();
+    gen_ui_key(KEY_F2, t);  // 1 ms
+    gen_ui_key(KEY_LEFT, t);
+    gen_ui_key(KEY_UP, t);  // the units digit
+    gen_ui_key(KEY_F2, t);
+    CHECK(time_sets == 0, "no value on the way is played");
+    gen_ui_key(KEY_F1, t);
+    CHECK(time_sets == 1 && times[1].milli == 2000 && times[1].unit == GENTIME_S, "2 s: %u of unit %u", times[1].milli, times[1].unit);
+    gen_ui_key(KEY_F3, t);
+    gen_ui_key(KEY_UP, t);
+    gen_ui_key(KEY_BACK, t);
+    CHECK(time_sets == 1 && times[0].milli == 9000 && times[0].unit == GENTIME_MS, "Back: the low time kept");
+    times[0] = (struct gentime){1, GENTIME_S};
+    gen_ui_key(KEY_F3, t);
+    gen_ui_key(KEY_F2, t);  // s to us: 0.001 us isn't played, the least is 1 us
+    gen_ui_key(KEY_F1, t);
+    CHECK(time_sets == 2 && times[0].milli == 1000 && times[0].unit == GENTIME_US, "held at 1 us");
+    shape = GEN_SINE;
+    gen_ui_enter();
 
     // the other screens still just redraw
     mode = MODE_SCOPE;

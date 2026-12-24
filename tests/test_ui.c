@@ -556,6 +556,15 @@ static void test_gen_screen(void) {
     CHECK(ui_gen_rows(&v, rows) == 7 && rows[4] == UI_GEN_ROW_DUTY && rows[5] == UI_GEN_ROW_LOAD);
     v.shape = UI_GEN_RAMP;
     CHECK(ui_gen_rows(&v, rows) == 7 && rows[4] == UI_GEN_ROW_SYM);
+    v.shape = UI_GEN_TIMED;  // the high and low time in the frequency's place
+    CHECK(ui_gen_rows(&v, rows) == 7 && rows[1] == UI_GEN_ROW_HIGH && rows[2] == UI_GEN_ROW_LOW && rows[3] == UI_GEN_ROW_AMP);
+    char t[16];
+    CHECK(!strcmp(ui_gen_time(t, (struct gentime){29000, GENTIME_S}), "29s") && !strcmp(ui_gen_time(t, (struct gentime){250, GENTIME_S}), "0.25s") &&
+          !strcmp(ui_gen_time(t, (struct gentime){GENTIME_MILLI_MAX, GENTIME_MS}), "9999.999ms") &&
+          !strcmp(ui_gen_time(t, (struct gentime){1000, GENTIME_US}), "1" UI_MICRO "s"));
+    CHECK(!strcmp(ui_gen_time(t, ui_gen_period((struct gentime){1000, GENTIME_S}, (struct gentime){29000, GENTIME_S})), "30s") &&
+          !strcmp(ui_gen_time(t, ui_gen_period((struct gentime){1000, GENTIME_MS}, (struct gentime){9000, GENTIME_MS})), "10ms") &&
+          !strcmp(ui_gen_time(t, ui_gen_period((struct gentime){GENTIME_MILLI_MAX, GENTIME_S}, (struct gentime){GENTIME_MILLI_MAX, GENTIME_S})), "19999.998s"));
     v.shape = UI_GEN_ARB;  // a library shape: its Wave row, its name in the status bar and on F1
     v.arb = 6;
     CHECK(ui_gen_rows(&v, rows) == 7 && rows[4] == UI_GEN_ROW_WAVE && !strcmp(ui_gen_shape_label(&v), "Sinc"));
@@ -810,7 +819,8 @@ static void test_softkey_fit(void) {
 
     // The generator's cards (ui_gen_draw): every shape and library shape, the frequency in its card's short form
     // (the exact one only when it fits), every amplitude in mV, the output
-    for (int i = 0; i < UI_GEN_ARB; i++) CHECK(card_fits("Wave", ui_shape_names[i]));
+    for (int i = 0; i < UI_GEN_SHAPES; i++) CHECK(i == UI_GEN_ARB || card_fits("Wave", ui_shape_names[i]));
+    CHECK(card_fits("High time", "9999s") && card_fits("Unit", "ms"));
     for (int i = 0; genwave_names[i]; i++) CHECK(card_fits("Wave", genwave_names[i]));
     static const float hz[] = {0.001f, 0.123f, 99.999f, 999.999f, 1234.567f, 99999.99f, 123456.7f, 999999.9f,
                                1234567.0f, 23456789.0f, 25e6f};

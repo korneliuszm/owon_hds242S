@@ -19,7 +19,7 @@ uint32_t gen_ui_state(void);  // as scope_ui_state: the System menu's depth, edi
 // The one place the generator's settings are read and set from the UI (this screen and the scope's Generator menu):
 // rows are UI_GEN_ROW_* (src/ui/gen_screen.h), values in the screen's units (Hz, mV, %), clamped to the shape's limits
 int32_t gen_ui_value(uint8_t row);
-void gen_ui_apply(uint8_t row, int32_t v);
+void gen_ui_apply(uint8_t row, int32_t v);  // the times (HIGH, LOW): thousandths of the editor's unit
 void gen_ui_shape(enum gen_shape s);  // the output stays as it was
 
 #endif

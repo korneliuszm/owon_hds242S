@@ -69,6 +69,19 @@ int main(void) {
     CHECK(gen_set_symmetry(10) && gen_shape_now() == GEN_TRI, "a symmetry set meanwhile is the ramp's");
     CHECK(gen_load(GEN_RAMP, false) && regs[0x8B] == 2 && gen_shape_now() == GEN_RAMP && gen_symmetry() == 10, "ramp again");
     CHECK(gen_load(GEN_SINE, false) && regs[0x8B] == 0, "sine: table engine");
+    // The timed pulse: the square's engine under stock's FPGA design, each level's own count, low first
+    static const struct gentime s1 = {1000, GENTIME_S}, s29 = {29000, GENTIME_S}, ms1 = {1000, GENTIME_MS}, ms9 = {9000, GENTIME_MS};
+    CHECK(gen_set_time(true, s1) && gen_set_time(false, s29) && gen_load(GEN_TIMED, true) && regs[0x8B] == 1, "timed: square engine");
+    CHECK(r48(0x85) == 125000000ULL - 10 && r48(0x88) == 29 * 125000000ULL - 10 && r48(0x80) == 0x0E38E38E38E3ULL,
+          "1 s, 29 s: %llu, %llu", r48(0x85), r48(0x88));
+    CHECK(gen_out_freq() > 0.033333 && gen_out_freq() < 0.033334 && gen_freq() == 100, "30 s; the others keep 100 Hz");
+    CHECK(gen_set_freq(200) && r48(0x85) == 125000000ULL - 10 && gen_freq() == 200, "a frequency is the others'");
+    CHECK(gen_set_time(false, ms9) && gen_set_time(true, ms1) && regs[0x8B] == 1 && r48(0x80) == 0x0E38E38E38E3ULL, "playing on");
+    CHECK(r48(0x85) == 125000 - 10 && r48(0x88) == 9 * 125000 - 10, "1 ms, 9 ms: %llu, %llu", r48(0x85), r48(0x88));
+    CHECK(!gen_set_time(true, (struct gentime){999, GENTIME_US}) && !gen_set_time(true, (struct gentime){0, GENTIME_S}) &&
+              !gen_set_time(true, (struct gentime){GENTIME_MILLI_MAX + 1, GENTIME_S}) &&
+              !gen_set_time(true, (struct gentime){1000, GENTIME_UNITS}) && gen_time(true).milli == 1000, "out of range refused");
+    CHECK(gen_load(GEN_SINE, false) && regs[0x8B] == 0, "sine again");
     CHECK(gen_set_freq(1e6) && regs[0x8B] == 0, "sine frequency change leaves the engine alone");
 
     printf(fails ? "%d failures\n" : "gen square: all checks passed\n", fails);

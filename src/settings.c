@@ -12,6 +12,7 @@
 #include "flash.h"
 #include "gd32f303.h"
 #include "gen.h"
+#include "hot.h"
 #include "genwave.h"
 #include "hw.h"
 #include "ilv.h"
@@ -183,8 +184,9 @@ static void collect(struct settings *s) {
     settings_set_dim(s, (unsigned)powermgr_dim());
     s->autooff = (uint8_t)powermgr_autooff();
     s->meter_func = (uint8_t)meter_saved_func();
-    enum gen_shape shape = gen_shape_now();  // older builds take sine for Arb and the ramp for the triangle
-    s->gen_shape = (uint8_t)(shape == GEN_ARB ? GEN_SINE : shape == GEN_TRI ? GEN_RAMP : shape);
+    enum gen_shape shape = gen_shape_now();  // older builds take sine for Arb, the ramp for the triangle, the pulse for the timed one
+    s->gen_shape = (uint8_t)(shape == GEN_ARB ? GEN_SINE : shape == GEN_TRI ? GEN_RAMP : shape == GEN_TIMED ? GEN_PULSE : shape);
+    settings_set_timed(&s->timed, gen_time(true), gen_time(false), shape == GEN_TIMED);
     s->gen_tri = shape == GEN_TRI;
     settings_set_arb(s, (uint8_t)((shape == GEN_ARB ? SETTINGS_ARB_ON : 0U) | (unsigned)gen_arb()));
     s->gen_duty = (uint8_t)gen_duty();
@@ -266,6 +268,15 @@ static void apply_serial(const struct settings_serial *b) {
     if (on != (t.kind == SCOPE_TK_SERIAL)) scope_set_trig_kind(on ? SCOPE_TK_SERIAL : SCOPE_TK_EDGE);
 }
 
+SLOW static void time_kv(struct tw *w, const char *key, struct gentime t) {  // "generator_high=0.250s"
+    static const char *const units[GENTIME_UNITS] = {"us\n", "ms\n", "s\n"};
+    tw_str(w, key);
+    tw_u(w, t.milli / 1000U);
+    tw_chr(w, '.');
+    for (uint32_t d = 100; d; d /= 10) tw_chr(w, (char)('0' + t.milli / d % 10));
+    tw_str(w, units[t.unit]);
+}
+
 // Each setting through the setter its menu, key or SCPI command uses, only where it differs (an unchanged
 // boot writes nothing new to the FPGA): CH2 before its range and the trigger source, the source before its level.
 void settings_text(struct tw *w) {
@@ -334,13 +345,17 @@ void settings_text(struct tw *w) {
     tw_kvu(w, "references", settings_refs(&s));
     tw_kvu(w, "readouts", s.readouts);
     uint8_t arb = settings_arb(&s);
-    tw_kv(w, "generator_shape", arb & SETTINGS_ARB_ON ? "library" : s.gen_tri ? "triangle" : shapes[s.gen_shape > 3 ? 0 : s.gen_shape]);
+    struct gentime high, low;
+    bool timed = settings_timed(&s.timed, &high, &low) && s.gen_shape == GEN_PULSE;
+    tw_kv(w, "generator_shape", arb & SETTINGS_ARB_ON ? "library" : s.gen_tri ? "triangle" : timed ? "timed" : shapes[s.gen_shape > 3 ? 0 : s.gen_shape]);
     tw_kv(w, "generator_library_shape", genwave_names[arb & SETTINGS_ARB_WAVE]);
     tw_kvu(w, "generator_hz", (uint32_t)s.gen_freq_hz);
     tw_kvi(w, "generator_amplitude_mv", s.gen_amp_mv);
     tw_kvi(w, "generator_offset_mv", s.gen_offset_mv);
     tw_kv(w, "generator_load", settings_more(&s) & SETTINGS_M_GEN_LOAD ? "50_ohm" : "high_z");
     tw_kvu(w, "generator_duty_pct", s.gen_duty);
+    time_kv(w, "generator_high=", high);
+    time_kv(w, "generator_low=", low);
     tw_kvu(w, "generator_symmetry_pct", s.gen_symmetry);
     tw_kvu(w, "meter_function", s.meter_func);
     tw_kvu(w, "meter_trend_span", s.trend_span);
@@ -497,8 +512,13 @@ static void apply(const struct settings *s) {
     gen_set_duty(s->gen_duty);
     gen_set_symmetry(s->gen_symmetry);
     gen_set_arb((int)(settings_arb(s) & SETTINGS_ARB_WAVE));
+    struct gentime high, low;
+    bool timed = settings_timed(&s->timed, &high, &low);
+    gen_set_time(true, high);
+    gen_set_time(false, low);
     gen_select_shape(settings_arb(s) & SETTINGS_ARB_ON            ? GEN_ARB
                      : s->gen_tri && s->gen_shape == GEN_RAMP ? GEN_TRI
+                     : timed && s->gen_shape == GEN_PULSE     ? GEN_TIMED
                                                               : (enum gen_shape)s->gen_shape);
 
     decode_set_proto((enum decode_proto)settings_dec_proto(s));

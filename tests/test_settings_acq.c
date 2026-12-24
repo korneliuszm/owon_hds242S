@@ -127,6 +127,9 @@ bool gen_set_offset(long mv) { return (void)mv, true; }
 bool gen_set_symmetry(int p) { return (void)p, true; }
 enum gen_shape gen_shape_now(void) { return shape_now; }
 int gen_symmetry(void) { return 50; }
+static struct gentime times[2] = {{9000, GENTIME_MS}, {1000, GENTIME_MS}};
+bool gen_set_time(bool high, struct gentime t) { return times[high] = t, true; }
+struct gentime gen_time(bool high) { return times[high]; }
 const char *const genwave_names[] = {"sine", 0};
 unsigned logs_app_interval(void) { return 0; }
 void logs_app_set_interval(unsigned i) { (void)i; }
@@ -310,6 +313,21 @@ static void later_blocks(struct settings s) {
     got = stored_rec();
     CHECK(loop_cfg.low == 0 && loop_cfg.high == 1000 && memcmp((char *)&got + at, (const char *)&zero + at, n) == 0);
     CHECK(shape_now == GEN_SINE && decode_radix() == DECODE_HEX);
+    // The timed pulse: the pulse for older builds, its times in their units
+    shape_now = GEN_TIMED, times[true] = (struct gentime){1000, GENTIME_S}, times[false] = (struct gentime){29000, GENTIME_S};
+    settle();
+    got = stored_rec();
+    CHECK(got.gen_shape == GEN_PULSE && got.timed.on == 1);
+    CHECK(strcmp(text_value("generator_shape="), "timed") == 0 && strcmp(text_value("generator_high="), "1.000s") == 0 &&
+          strcmp(text_value("generator_low="), "29.000s") == 0);
+    shape_now = GEN_SINE, times[true] = (struct gentime){1000, GENTIME_MS}, times[false] = (struct gentime){9000, GENTIME_MS};  // the boot state
+    settings_init(MODE_SCOPE);
+    CHECK(shape_now == GEN_TIMED && times[true].milli == 1000 && times[true].unit == GENTIME_S && times[false].milli == 29000 &&
+          times[false].unit == GENTIME_S);
+    settings_defaults();
+    got = stored_rec();
+    CHECK(shape_now == GEN_SINE && times[true].milli == 1000 && times[true].unit == GENTIME_MS && times[false].milli == 9000);
+    CHECK(memcmp((char *)&got + at, (const char *)&zero + at, n) == 0);
     s.gen_shape = GEN_RAMP, s.gen_tri = 1, s.dec_ascii = 1;  // past the 232 bytes written: the ramp, hex
     CHECK(slog_write(&ring_fl, SETTINGS_VERSION, &s, 232));
     loop_cfg = (struct meterloop)METERLOOP_DEFAULT;
