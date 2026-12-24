@@ -146,8 +146,9 @@ the USB drive is built (item 10 above).
      everything kept in the first 512 KB with only the base and the record's address differing. The second bank has its own FMC registers.
   4. The browser flasher and `mcuflash.py` choose by the chip, never by the model name, which is the same.
 - **No FFT on the scope** (owner, 2026-12-17; it was "to try" since 2026-12-05): the panel has one.
-- **Thin trace** (issue #10, 2026-12-24): built and simulated ([gateware-firmware.md](gateware-firmware.md#thin-trace)), to be run on an HDS242S: its look, a
-  steep edge, persistence, two levels of brightness, On and Off while stopped; then a release's image.
+- **Thin trace** (issue #10): built and checked on an HDS242S 2026-12-24 ([gateware-firmware.md](gateware-firmware.md#thin-trace)). Left: a release with its image.
+- **A rare pulse bright instead of dim** for up to 2 s after Persistence is switched on, now and then (HDS242S, 2026-12-24: 2 of 55 tries with image 0D95FD02, 6 of 78
+  with 3F13C152, 4 pictures each): cause not found. `featcheck.py`'s `dim` can fail by it on a good image.
 - **sin(x)/x interpolation** (owner, 2026-12-21): built and checked on an HDS242S ([gateware-firmware.md](gateware-firmware.md#interpolation)). Left:
   - The bumps on fast slopes with one channel, in both modes: run Self calibration under our gateware (its image step matches the ADC's halves) and look again.
   - A fast edge without the probe (5 ns, one and two channels): the ringing against the computed 4 and 12 %.

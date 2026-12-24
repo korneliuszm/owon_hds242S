@@ -6,7 +6,7 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
 
 ## Unreleased
 
-- **Thin trace** (FreeHDS's own FPGA design, needs the next image; by Korneliusz, issue #10; not yet run on a scope): Settings > Display > Thin trace, or
+- **Thin trace** (FreeHDS's own FPGA design, needs the next image; by Korneliusz, issue #10; checked on an HDS242S): Settings > Display > Thin trace, or
   `DISP:CONT THINTRACE,ON`, draws the traces with a pen of one pixel instead of three. Off by default, kept over power-off;
   muted with an older FPGA image.
 

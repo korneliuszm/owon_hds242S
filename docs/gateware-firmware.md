@@ -716,11 +716,15 @@ read before the new picture), `without` (the bit read as 0: lines, 250 MS/s poin
 ## Thin trace
 
 Display > Thin trace (`DISP:CONT THINTRACE`, our own name: OpenOSC has none), off by default, with an image that has FEATURES bit 11
-(issue #10, whose author measured 4.2 px with ours and 1.3 with stock V12's on a quiet line). **Not yet run on a scope.** TRACE_INTERP bit 1:
+(issue #10, whose author measured 4.2 px with ours and 1.3 with stock V12's on a quiet line). TRACE_INTERP bit 1:
 each column draws its own span, not a row wider each way nor joined with its neighbours'. So noise keeps its height, and a line gets
 thinner by two rows or a little more. It is part of the view (`struct look`) and of what places the trace (`struct placed`), as the curve
 is: applied at once, running and stopped, and persistence starts again. Readings, `WAV:VIEW?` and the 600 points don't depend on it, and
 references are one pixel thick anyway. Stored in the switches block's last spare byte (offset 251, 1 on).
+
+**Checked on an HDS242S** (2026-12-24, image 3F13C152), rows lit a column, off and on: a quiet line 3.1 and 1.0 with both channels, 4.6 and
+2.6 with CH1 alone; a 1 kHz sine 9.1 and 3.8, a square 9.7 and 4.1. No empty column, edges joined, no band left with Persistence, kept over a
+restart. The owner: looks good, off stays the default.
 
 Tests: `tb_trace` (half its pictures thin), `test_gw_curve` `thin`, `test_settings_acq`, `test_record`, `test_menu_scpi`.
 
