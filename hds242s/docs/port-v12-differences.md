@@ -105,6 +105,9 @@ released image of 0.23.0 (BUILD `32AC5CA2`, the whole image's CRC-32 `0x8A0003DC
   (4.64 V). A trace moved from -3.5 to +2 divisions keeps its reading within about 0.05 division, so the position period is right. Trigger and Modbus
   decode as before; 408.5 kS/s at 5 ms/div where stock's gave 100.
 - Not checked: the meter, the ADC clock's phase and edges (this board's ADC is marked MXT2144), the fast timebases, the loader's picture, self calibration.
+- **0.24.0's image (BUILD `0D95FD02`, CRC-32 `0xAD230231`) since 2026-12-24**, with the firmware of `8a14c26`: every pad as in 0.23.0's but the read-back of six
+  data lines; written over the running 0.23.0 and loaded by `reload`. CH2 as before (one 1.88 Vpp of a 2 Vpp 1 MHz sine in the first run, not seen again in
+  ten). UART trigger on a 9600 baud line: a sent byte 10 of 10, one never sent 0 of 10, the start bit, and the first and second byte after 5 ms of silence.
 - TD 4.6.8 can't build the design: it uses 125 ERAM9K of the chip's 64. The author's TD 2026.2 is needed.
 
 What was known before:
