@@ -6,7 +6,7 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
 
 ## Unreleased
 
-- **Thin trace** (FreeHDS's own FPGA design, needs the image of release `thin-trace-test1` or later; by Korneliusz, issue #10; merged from FreeHDS's `thin-trace` branch; checked by its author on an HDS242S, not yet on the V12): Settings > Display > Thin trace, or
+- **Thin trace** (FreeHDS's own FPGA design, needs the image of release `thin-trace-test1` or later; by Korneliusz, issue #10; merged from FreeHDS's `thin-trace` branch; checked by its author on an HDS242S, and on the V12): Settings > Display > Thin trace, or
   `DISP:CONT THINTRACE,ON`, draws the traces with a pen of one pixel instead of three. Off by default, kept over power-off;
   muted with an older FPGA image.
 - **The OpenOSC Panel's Decoder shows what the scope decodes**, for every protocol: `DEC:RES?` and `DEC:DATA?` now answer in OpenOSC's
