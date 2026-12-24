@@ -103,9 +103,10 @@ add_test(NAME beep COMMAND test_beep)
 # Serial decoders (src/decode/), decode_scpi.c on a fake deep read
 set(DECODE_SOURCES ../src/decode/decode.c ../src/decode/uart.c ../src/decode/i2c.c ../src/decode/spi.c ../src/decode/lin.c ../src/decode/can.c ../src/decode/modbus.c ../src/decode/onewire.c ../src/decode/mdio.c ../src/decode/ir.c ../src/decode/ws2812.c)
 add_executable(test_decode test_decode.c ${DECODE_SOURCES})
-add_executable(test_decode_scpi test_decode_scpi.c ../src/autouart.c ../src/autouart_app.c ../src/decode_scpi.c ../src/scpi.c ${DECODE_SOURCES})
+add_executable(test_decode_scpi test_decode_scpi.c ../src/autouart.c ../src/autouart_app.c ../src/decode_scpi.c ../src/decode_csv.c ../src/scpi.c ${DECODE_SOURCES})
+add_executable(test_decode_csv test_decode_csv.c ../src/decode_csv.c ../src/scpi.c)
 add_executable(test_autouart test_autouart.c ../src/autouart.c ${DECODE_SOURCES})
-foreach(t decode decode_scpi autouart)
+foreach(t decode decode_scpi decode_csv autouart)
   target_include_directories(test_${t} PRIVATE ../src)
   target_compile_options(test_${t} PRIVATE ${HOST_FLAGS})
   target_link_options(test_${t} PRIVATE -fsanitize=address,undefined)
@@ -233,7 +234,7 @@ set(gw_sources_gw_selfcal ../src/selfcal.c ../src/selfcal_hw.c ../src/trigout.c 
   ../src/genwave.c ../src/model.c)
 set(gw_sources_gw_trgout ../src/trigout.c ../src/gen.c ../src/genuser.c ../src/genwave.c ../src/model.c ../src/gen_scpi.c
   ../src/zoyi_scpi.c ../src/osc_scpi.c ../src/scpi.c ../src/oscfmt.c)
-set(gw_sources_gw_serial ../src/sertrig.c ../src/decode_scpi.c ../src/autouart.c ../src/autouart_app.c ../src/zoyi_scpi.c ../src/osc_scpi.c ../src/scpi.c ../src/oscfmt.c ${DECODE_SOURCES})
+set(gw_sources_gw_serial ../src/sertrig.c ../src/decode_scpi.c ../src/decode_csv.c ../src/autouart.c ../src/autouart_app.c ../src/zoyi_scpi.c ../src/osc_scpi.c ../src/scpi.c ../src/oscfmt.c ${DECODE_SOURCES})
 set(gw_sources_gw_gen ../src/gen.c ../src/genuser.c ../src/genwave.c ../src/model.c)
 set(gw_sources_gw_refs ../src/refs_app.c ../src/frame.c ../src/scope_keys.c ../src/oscfmt.c ../src/scpi.c ${UI_SOURCES})
 # The long ones in parts that run side by side, each a run of its own: every function the test's table names, a+b two in
@@ -780,7 +781,7 @@ add_test(NAME record COMMAND test_record)
 
 # settings.c's Acquire block under stock's gateware: a stored Hi-res kept until another mode is picked, then given up;
 # Restore defaults through the real decode_scpi.c
-add_executable(test_settings_acq test_settings_acq.c ../src/settings.c ../src/decode_scpi.c ../src/autouart.c ../src/autouart_app.c ../src/scpi.c ${DECODE_SOURCES} ${SCOPE_SOURCES} ../src/settings_record.c
+add_executable(test_settings_acq test_settings_acq.c ../src/settings.c ../src/decode_scpi.c ../src/decode_csv.c ../src/autouart.c ../src/autouart_app.c ../src/scpi.c ${DECODE_SOURCES} ${SCOPE_SOURCES} ../src/settings_record.c
   ../src/settings_level.c ../src/settings_log.c ../src/crc32.c ../src/meterfmt.c ../src/meterloop.c ../src/meterclamp.c ../src/meteralarm.c ../src/battery.c ../src/textwin.c)
 target_include_directories(test_settings_acq PRIVATE ../src)
 target_compile_options(test_settings_acq PRIVATE ${HOST_FLAGS}
@@ -792,7 +793,7 @@ set_target_properties(test_settings_acq PROPERTIES C_STANDARD 11)
 add_test(NAME settings_acq COMMAND test_settings_acq)
 # The same file under our gateware's core (gw_model.cmake): the trigger block applied, collected and changed
 if(TARGET gw_model)
-  add_executable(test_gw_settings test_settings_acq.c ../src/settings.c ../src/decode_scpi.c ../src/autouart.c ../src/autouart_app.c ../src/scpi.c ${DECODE_SOURCES} ${SCOPE_SOURCES} ../src/settings_record.c
+  add_executable(test_gw_settings test_settings_acq.c ../src/settings.c ../src/decode_scpi.c ../src/decode_csv.c ../src/autouart.c ../src/autouart_app.c ../src/scpi.c ${DECODE_SOURCES} ${SCOPE_SOURCES} ../src/settings_record.c
     ../src/settings_level.c ../src/settings_log.c ../src/crc32.c ../src/meterfmt.c ../src/meterloop.c ../src/meterclamp.c ../src/meteralarm.c ../src/battery.c ../src/textwin.c)
   target_include_directories(test_gw_settings PRIVATE ../src)
   target_compile_options(test_gw_settings PRIVATE ${HOST_FLAGS}

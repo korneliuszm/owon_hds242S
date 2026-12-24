@@ -178,10 +178,10 @@ class Tests(unittest.TestCase):
 
     def test_decode_items(self):
         body = b"110,629,48,0,48\n630,1149,69,1,69!\n"
-        replies = {"DEC:DATA?": b"#2" + f"{len(body):02d}".encode() + body + b"\n"}
+        replies = {"DEC:DATA:RAW?": b"#2" + f"{len(body):02d}".encode() + body + b"\n"}
         s = hds25s.HDS25S(link=FakeLink(lambda cmd: replies[cmd]), lock=False)
         self.assertEqual(s.decode_items(), [(110, 629, 0x48, 0, "48"), (630, 1149, 0x69, 1, "69!")])
-        replies = {"DEC:DATA?": b"NAN\n", "DEC:RES?": b"NONE,UART,0,500000,0,0,0,0,0,0\n"}
+        replies = {"DEC:DATA:RAW?": b"NAN\n", "DEC:RES:RAW?": b"NONE,UART,0,500000,0,0,0,0,0,0\n"}
         s = hds25s.HDS25S(link=FakeLink(lambda cmd: replies[cmd]), lock=False)
         with self.assertRaises(hds25s.HDS25SError):
             s.decode_items()

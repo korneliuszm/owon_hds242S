@@ -597,15 +597,15 @@ class HDS25S:
         self.write("DEC:UART:SCAN:ABOR")
 
     def decode_items(self) -> list[tuple[int, int, int, int, str]]:
-        """The scope screen's last serial decode (DEC:DATA?; a protocol must be on with DEC:PROT, and a decode run
+        """The scope screen's last serial decode (DEC:DATA:RAW?; a protocol must be on with DEC:PROT, and a decode run
         since the last setting change, about every 0.5 s): (start, end, value, flags, text) per item, samples
         in the record. HDS25SError while there is none yet."""
-        data = self.query_raw("DEC:DATA?")
+        data = self.query_raw("DEC:DATA:RAW?")
         if data.startswith(b"NAN"):
-            raise HDS25SError(f"no decode yet: {self.query('DEC:RES?')}")
+            raise HDS25SError(f"no decode yet: {self.query('DEC:RES:RAW?')}")
         rows = []
         if not self.binary_ok():
-            raise HDS25SError("DEC:DATA? needs USB: the scope's UART cuts binary replies at the first zero byte")
+            raise HDS25SError("DEC:DATA:RAW? needs USB: the scope's UART cuts binary replies at the first zero byte")
         for line in self.query_ieee_bytes(data).decode("ascii").splitlines():
             a, b, v, f, text = line.split(",", 4)
             rows.append((int(a), int(b), int(v, 16), int(f), text))
