@@ -83,6 +83,8 @@ struct scope_hw {
     void (*persist)(bool on);
     bool (*can_sinc)(void);         // scope_can_sinc, and its setting; NULL: never (stock's)
     void (*sinc)(bool on);
+    bool (*can_thin)(void);         // scope_can_thin, and its setting; NULL: never (stock's)
+    void (*thin)(bool on);
     void (*clear)(void);            // scope_clear_display; NULL: nothing adds up on the screen (stock's)
     // the record length asked, taken at the next capture, depth_max: the whole memory; NULL: stock's only
     void (*set_depth)(uint32_t values);
@@ -135,7 +137,8 @@ extern const struct scope_hw *scope_hw;       // the one in use; stock's until s
 #define SCOPE_HW_F_TRGOUT 256U       // trigger out (3C, 3D) and the generator as the trigger's source
 #define SCOPE_HW_F_INTERP 512U       // DD, the sin(x)/x curve
 #define SCOPE_HW_F_SERIAL 1024U      // 3F, trigger kind 7: UART
-#define SCOPE_HW_FEATURES_USED 2047U  // this build's: the log names an image that lacks one
+#define SCOPE_HW_F_THIN 2048U        // DD bit 1, a pen of one pixel
+#define SCOPE_HW_FEATURES_USED 4095U  // this build's: the log names an image that lacks one
 bool scope_hw_ours(uint16_t id0, uint16_t id1, uint16_t ready);
 bool scope_hw_read_ours(void);  // reads the three in that order; gateware.c's check too
 void scope_hw_choose(void);     // once, at scope_init

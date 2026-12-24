@@ -1006,7 +1006,7 @@ int main(int argc, char **argv) {
     save(argv[1], "scope-segment-long");
     view.cal_fb = false;
     view.seg[0] = 0;
-    for (unsigned ours = 0; ours < 2; ours++) {  // Display: stock's rows, then ours with three more
+    for (unsigned ours = 0; ours < 2; ours++) {  // Display: stock's rows, then ours with four more
         ui_disp_offer(ours);
         store[UI_DISP_PERSIST & 0xFF] = store[UI_DISP_INTERP & 0xFF] = 1;
         ui_menu_open(&m, &ui_settings_menu, &ops);
@@ -1019,6 +1019,9 @@ int main(int argc, char **argv) {
         press(&m, (const int[]){KEY_DOWN, KEY_DOWN}, 2);
         ui_scope_draw(&view, &m);
         save(argv[1], "menu-display-interpolation");
+        press(&m, (const int[]){KEY_DOWN}, 1);
+        ui_scope_draw(&view, &m);
+        save(argv[1], "menu-display-thin");
     }
     ui_disp_offer(false);
     ui_acq_offer(false, false, false);

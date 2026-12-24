@@ -15,7 +15,7 @@ enum {
     UI_ACQ_MODE = 0x50, UI_ACQ_AVG, UI_ACQ_SEGS, UI_ACQ_SEG_SHOW,  // Averages: our gateware's (the MCU has no RAM for them; owner, 2026-12-01)
     UI_MEAS_SOURCE = 0x60, UI_MEAS_SPAN, UI_MEAS_COUNTER, UI_MEAS_FREQ, UI_MEAS_PERIOD, UI_MEAS_PKPK,
     UI_MEAS_MAX, UI_MEAS_MIN, UI_MEAS_MEAN, UI_MEAS_RMS, UI_MEAS_RISE, UI_MEAS_FALL, UI_MEAS_DUTY, UI_MEAS_AMP,
-    UI_DISP_GRID = 0x71, UI_DISP_READOUTS, UI_DISP_CURSORS, UI_DISP_PERSIST, UI_DISP_CLEAR, UI_DISP_INTERP,
+    UI_DISP_GRID = 0x71, UI_DISP_READOUTS, UI_DISP_CURSORS, UI_DISP_PERSIST, UI_DISP_CLEAR, UI_DISP_INTERP, UI_DISP_THIN,
     UI_SYS_BRIGHTNESS = 0x80, UI_SYS_DIM, UI_SYS_AUTOOFF, UI_SYS_BEEP, UI_SYS_DEFAULTS,
     UI_SYS_ABOUT, UI_SYS_SELFCAL, UI_SYS_TRIMS, UI_SYS_TRIMRESET, UI_SYS_WAKE, UI_SYS_SCHEME,
     UI_SYS_FPGA,
@@ -36,7 +36,7 @@ enum {
 
 // Acquire's rows for the gateware in use, once at boot: what it lacks isn't shown
 void ui_acq_offer(bool hires, bool average, bool segments);
-// Display's the same way: Persistence, Clear display and Interpolation only where they can be (our gateware)
+// Display's the same way: Persistence, Clear display, Interpolation and Thin trace only where they can be (our gateware)
 void ui_disp_offer(bool ours);
 // Trigger out's page at the end of Trigger's rows and Gen among its sources (our gateware), once at boot
 void ui_trigout_offer(bool on);

@@ -462,6 +462,27 @@ static void interpolation(struct settings s, bool ours) {
     CHECK(stored_rec().interp == 0);
 }
 
+// Display > Thin trace in that block's last spare byte: 1 on, anything else off, the default; the rest as Interpolation
+static void thin_trace(struct settings s, bool ours) {
+    static const uint8_t held[] = {0, 1, 2, 0xFF};
+    for (unsigned k = 0; k < sizeof held; k++) {
+        s.thin = held[k];
+        bool on = held[k] == 1;
+        CHECK(slog_write(&ring_fl, SETTINGS_VERSION, &s, sizeof s));
+        settings_init(MODE_SCOPE);
+        CHECK(scope_can_thin() == ours && scope_thin() == (ours && on));
+        CHECK(strcmp(text_value("thin_trace="), on ? "on" : "off") == 0);
+        scope_set_range_ch(1, k % 2 ? 5 : 6);  // a change stores
+        settle();
+        CHECK(stored_rec().ch1_range == (k % 2 ? 5 : 6) && stored_rec().thin == on);
+    }
+    CHECK(scope_set_thin(true) == ours);
+    settle();
+    CHECK(stored_rec().thin == ours && scope_set_thin(false) == ours);
+    settle();
+    CHECK(stored_rec().thin == 0);
+}
+
 // Both traces' positions over a restart, and with them levels past 4 divisions from 0 V, to the count at a step and at a
 // fine V/div, while an older build's fields hold 4 divisions; without them the trace is centred
 static void positions(bool ours) {
@@ -775,6 +796,7 @@ int main(void) {
     ext_block();
     dim_kept();
     interpolation(s, true);
+    thin_trace(s, true);
     fine_timebase(s, true);
     positions(true);
     fine_vdiv(s, true);
@@ -875,6 +897,7 @@ int main(void) {
     ext_block();
     dim_kept();
     interpolation(s, false);
+    thin_trace(s, false);
     fine_timebase(s, false);
     positions(false);
     fine_vdiv(s, false);

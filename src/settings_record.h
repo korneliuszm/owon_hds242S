@@ -120,7 +120,7 @@ struct settings {
     uint8_t dec_ascii;       // 1: Decode > Format ASCII
     // Zero and any content accepted until 2026-12-21: Display > Interpolation, 1 Linear, anything else Sinc
     uint8_t interp;
-    uint8_t spare_e;         // written as zero, any content accepted
+    uint8_t thin;            // the same until 2026-12-24: Display > Thin trace, 1 on, anything else off
     // Offset 252 (2026-12-17, here since 2026-12-20): Timebase > Trig point, a block of its own; zeros are the defaults.
     // It ends at 256, the most 0.19.0 read: it skips what this build writes as damaged (learnings.md)
     uint8_t tref;            // 0 the centre, else 1 + enum scope_tref

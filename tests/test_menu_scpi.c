@@ -402,6 +402,11 @@ int main(void) {
     greyed[UI_DISP_INTERP & 0xFF] = true;
     q("DISP:CONT INTERPOLATION,1");
     CHECK(err() == -221 && store[UI_DISP_INTERP & 0xFF] == 0 && !strcmp(q("DISP:CONT? INTERPOLATION"), "0,\"Linear\""));
+    q("DISP:CONT THINTRACE,ON");
+    CHECK(err() == 0 && store[UI_DISP_THIN & 0xFF] == 1 && !strcmp(q("DISP:CONT? THINTRACE"), "1,\"On\""));
+    greyed[UI_DISP_THIN & 0xFF] = true;
+    q("DISP:CONT THINTRACE,0");
+    CHECK(err() == -221 && store[UI_DISP_THIN & 0xFF] == 1);
     greyed[UI_DISP_PERSIST & 0xFF] = greyed[UI_DISP_CLEAR & 0xFF] = true;
     store[UI_DISP_PERSIST & 0xFF] = 0;
     q("DISP:CONT PERSISTENCE,1");

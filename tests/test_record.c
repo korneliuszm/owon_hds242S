@@ -329,8 +329,9 @@ int main(void) {
         CHECK(store(&fl, &sw, sizeof sw) && load(&fl, &r, &defaults) == ALL && r.interp == v && r.gen_tri == 1 && r.dec_ascii == 1);
     }
     CHECK(store(&fl, &sw, 248) && load(&fl, &r, &defaults) == 9 && r.interp == 0);  // a shorter record: Sinc
-    sw.gen_tri = 0, sw.interp = 0, sw.spare_e = 0x77;  // the spare byte: any content
-    CHECK(store(&fl, &sw, sizeof sw) && load(&fl, &r, &defaults) == ALL && r.dec_ascii == 1);
+    sw.gen_tri = 0, sw.interp = 0, sw.thin = 0x77;  // Thin trace, the second, the same way (2026-12-24)
+    CHECK(offsetof(struct settings, thin) == 251 && defaults.thin == 0);
+    CHECK(store(&fl, &sw, sizeof sw) && load(&fl, &r, &defaults) == ALL && r.dec_ascii == 1 && r.thin == 0x77);
 
     // The trigger point's place at 252: its own block, so a 136-byte record (0.19.0's) or 252 bytes give the centre and a
     // bad one nothing else

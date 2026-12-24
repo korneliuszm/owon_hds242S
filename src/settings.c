@@ -51,6 +51,7 @@ static struct busy_wait busy;
 static uint8_t acq_stored;          // the acquisition byte applied last: what this gateware can't take is kept from it
 static uint8_t persist_stored;      // Persistence as applied last, kept where this gateware has none
 static uint8_t interp_stored;       // Interpolation the same way
+static uint8_t thin_stored;         // and Thin trace
 static bool vernier_stored;         // Timebase > Fine, the same way
 
 // The timebase a record holds: its fine one where that is valid and `timebase` its nearest step
@@ -237,6 +238,7 @@ static void collect(struct settings *s) {
                            (scope_acq() == SCOPE_ACQ_AVG ? SETTINGS_V_ON : 0U));
     s->persist = scope_can_persist() ? scope_persist() : persist_stored;
     s->interp = scope_can_sinc() ? !scope_sinc() : interp_stored;
+    s->thin = scope_can_thin() ? scope_thin() : thin_stored;
     // Stock's gateware can't take the kinds: its block stays as stored, so a fall back to stock loses none
     // (provisional, 2026-12-19: chosen for the owner, to confirm)
     if (scope_can_trig_kinds()) collect_trig(&s->trig, &t, &src);
@@ -379,6 +381,7 @@ void settings_text(struct tw *w) {
     tw_kvu(w, "segments", scope_segments_value(settings_segs(&s)));
     tw_kv(w, "persistence", s.persist == 1 ? "infinite" : "off");
     tw_kv(w, "interpolation", s.interp == 1 ? "linear" : "sinc");
+    tw_kv(w, "thin_trace", s.thin == 1 ? "on" : "off");
     tw_kv(w, "measure_span", s.disp & SETTINGS_D_SPAN_RECORD ? "record" : "screen");
     tw_kv(w, "grid", s.flags & SETTINGS_F_NO_GRID ? "off" : "on");
     tw_kv(w, "key_beep", s.flags & SETTINGS_F_BEEP ? "on" : "off");
@@ -434,6 +437,8 @@ static void apply(const struct settings *s) {
     if (scope_persist() != persist_stored) scope_set_persist(persist_stored != 0);  // refused under stock's
     interp_stored = s->interp == 1;
     if (scope_sinc() == interp_stored) scope_set_sinc(!interp_stored);  // the same
+    thin_stored = s->thin == 1;
+    if (scope_thin() != thin_stored) scope_set_thin(thin_stored != 0);
     scope_info(&si);
     vernier_stored = s->vernier == 1;
     if (scope_vernier() != vernier_stored) scope_set_vernier(vernier_stored);  // refused under stock's; before the timebase

@@ -28,11 +28,11 @@ static int failures, checks;
         }                                                                   \
     } while (0)
 
-static bool older;  // FEATURES reads without INTERP
+static uint16_t lacks;  // the FEATURES bits an older image reads without: 0x800 the thin pen, 0xA00 INTERP too
 static unsigned n_interp, n_ctrl, n_persist;  // writes of TRACE_INTERP, TRACE_CTRL, TRACE_PERSIST
 static int interp = -1;                       // the last to TRACE_INTERP
 
-uint16_t fpga_read(uint8_t index) { return index == 0x0F && older ? gw_read(index) & ~0x200U : gw_read(index); }
+uint16_t fpga_read(uint8_t index) { return index == 0x0F ? gw_read(index) & (uint16_t)~lacks : gw_read(index); }
 void fpga_write(uint8_t index, uint16_t value) {
     if (index == 0xDD) n_interp++, interp = value;
     n_ctrl += index == 0xD0;
@@ -169,19 +169,21 @@ static void expect(int ch, bool lines, int8_t *pts) {
     }
 }
 
-// Columns of CH1 on the panel that don't show the points: the pen is three columns wide, a row wider each way
+// Columns of CH1 on the panel that don't show the points: the pen is three columns wide, a row wider each way,
+// the thin one a column's own span
 static unsigned off_panel(const int8_t *pts, double gain, int pos, int rec_pos) {
     const uint16_t *px = gw_panel_frame();
     unsigned bad = 0;
+    int pen = scope_thin() ? 0 : 1;
     for (int c = 1; c < 299; c++) {
         int hi = -999, lo = 999;
         bool all = true;
-        for (int k = c - 1; k <= c + 1; k++) {
+        for (int k = c - pen; k <= c + pen; k++) {
             all = all && (pts[2 * k] || pts[2 * k + 1]);  // none there: 0, 0
             hi = pts[2 * k] > hi ? pts[2 * k] : hi, lo = pts[2 * k + 1] < lo ? pts[2 * k + 1] : lo;
         }
         if (!all) continue;
-        double top = 119 - (hi + 1 - rec_pos) * gain - pos - 2, bottom = 119 - (lo - rec_pos) * gain - pos + 2;
+        double top = 119 - (hi + 1 - rec_pos) * gain - pos - 1 - pen, bottom = 119 - (lo - rec_pos) * gain - pos + 1 + pen;
         top = top > 217 ? 217 : top, bottom = bottom < 22 ? 22 : bottom;  // drawn along the edge
         bool seen = false, stray = false;
         for (int y = 20; y < 220; y++) {
@@ -204,7 +206,7 @@ static void same(const char *what, bool exact, bool lines) {
     int chs = sc.ch2.on ? 2 : 1;
     scope_channel(1, &c);
     scope_window(&w);
-    CHECK(fpga_read(0xDD) == !lines);
+    CHECK(fpga_read(0xDD) == ((lines ? 0 : 1) | (scope_thin() ? 2 : 0)));
     for (int ch = 1; ch <= chs; ch++) CHECK(!(fpga_read(0xD0) & 0x40) && scope_read_screen(ch, early[ch - 1], POINTS) == (int)POINTS);
     wait_drawn();
     for (int ch = 1; ch <= chs; ch++) {
@@ -222,6 +224,7 @@ static void same(const char *what, bool exact, bool lines) {
 static void back(void) {  // as boot left it
     scope_set_acq(SCOPE_ACQ_SAMPLE);
     scope_set_sinc(true);
+    scope_set_thin(false);
     scope_set_display(2, false);
     scope_set_vdiv_vernier(1, false);
     scope_set_range_ch(1, 4);
@@ -434,8 +437,56 @@ static void setting(void) {
     back();
 }
 
+static unsigned lit(void) {  // CH1's pixels
+    const uint16_t *px = gw_panel_frame();
+    unsigned n = 0;
+    for (int k = 0; k < 320 * 240; k++) n += px[k] == 0xF800;
+    return n;
+}
+
+// Thin trace: at once, running and stopped, with the curve and lines; the picture, points and readings where they were;
+// persistence starts again; kept over an init, and set aside under an image without FEATURES bit 11
+static void thin(void) {
+    period = 47;
+    CHECK(scope_can_thin() && !scope_thin() && at_ns(20) && scope_set_persist(true));
+    poll_ms(300);
+    unsigned c = n_ctrl, p = n_persist;
+    CHECK(scope_set_thin(false) && n_ctrl == c && n_persist == p);  // no change
+    CHECK(scope_set_thin(true) && interp == 3 && n_ctrl > c && n_persist > p);
+    CHECK(scope_set_thin(false) && interp == 1 && scope_set_persist(false));
+    poll_ms(40);
+    scope_run(false);
+    poll_ms(40);
+    read_record();
+    CHECK(scope_set_sinc(false));
+    same("wide, Linear", true, true);
+    unsigned wide = lit();
+    CHECK(scope_set_thin(true));
+    same("thin, Linear", true, true);
+    unsigned slim = lit();
+    CHECK(scope_set_sinc(true));
+    same("thin, Sinc", true, false);
+    printf("CH1's pixels: %u wide, %u thin\n", wide, slim);
+    CHECK(slim >= 298 && slim + 2 * 290 < wide && fabs(period_read() - 47) < 1.5);
+    amp = 0;  // a flat line, two channels (with one, the ADC's halves differ by their trims): one row
+    scope_set_display(2, true);
+    run();
+    poll_ms(300);  // Auto's own trigger
+    CHECK(lit() >= 298 && lit() <= 300);
+    lacks = 0x800;
+    scope_init();
+    run();
+    CHECK(!scope_can_thin() && !scope_set_thin(false) && at_ns(20) && fpga_read(0xDD) == 1);
+    lacks = 0;
+    scope_init();
+    run();
+    CHECK(scope_can_thin() && scope_thin() && at_ns(20) && fpga_read(0xDD) == 3);
+    back();
+}
+
 // An image without FEATURES bit 9: lines, as before; the setting is refused and its register never written
 static void without(void) {
+    CHECK(!scope_can_thin() && !scope_set_thin(true) && !scope_thin());
     CHECK(!scope_can_sinc() && !scope_set_sinc(false) && !scope_set_sinc(true) && scope_sinc() && n_interp == 0);
     period = 47;
     scope_set_vernier(true);
@@ -458,12 +509,12 @@ struct part {
     const char *name;
     void (*run)(void);
 };
-static const struct part parts[] = {{"exact", exact}, {"formats", formats}, {"readings", readings}, {"setting", setting}, {"without", without}};
+static const struct part parts[] = {{"exact", exact}, {"formats", formats}, {"readings", readings}, {"setting", setting}, {"thin", thin}, {"without", without}};
 #define PARTS (sizeof parts / sizeof parts[0])
 
 int main(int argc, char **argv) {  // the parts named, "without" alone; all but that one without a name
     unsigned ran = 0;
-    older = argc == 2 && !strcmp(argv[1], "without");
+    lacks = argc == 2 && !strcmp(argv[1], "without") ? 0xA00 : 0;
     boot();
     for (unsigned i = 0; i < PARTS; i++) {
         bool wanted = argc < 2 && parts[i].run != without;

@@ -285,8 +285,9 @@ static const ui_item_t disp_items[] = {
     {"Persistence", UI_ITEM_CHOICE, UI_DISP_PERSIST, persists},  // from here on: ui_disp_offer
     {"Clear display", UI_ITEM_ACTION, UI_DISP_CLEAR, 0},
     {"Interpolation", UI_ITEM_CHOICE, UI_DISP_INTERP, interps},
+    {"Thin trace", UI_ITEM_TOGGLE, UI_DISP_THIN, 0},
 };
-#define DISP_STOCK (COUNT(disp_items) - 3U)
+#define DISP_STOCK (COUNT(disp_items) - 4U)
 static ui_page_t disp_page = {"Display", disp_items, DISP_STOCK, 0};
 
 void ui_disp_offer(bool ours) { disp_page.count = (uint8_t)(ours ? COUNT(disp_items) : DISP_STOCK); }

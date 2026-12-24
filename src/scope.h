@@ -184,6 +184,11 @@ bool scope_persist(void);
 bool scope_can_sinc(void);
 bool scope_set_sinc(bool on);
 bool scope_sinc(void);
+// Display > Thin trace: a pen of one pixel instead of three (off, the default). Our gateware only, from FEATURES bit 11;
+// set returns false without it
+bool scope_can_thin(void);
+bool scope_set_thin(bool on);
+bool scope_thin(void);
 // Display > Clear display: drops what has added up on the screen (persistence, a picture kept after a Stop), the last
 // capture stays. What else accumulates later (averages, statistics) is dropped here too. False where nothing does
 bool scope_can_clear(void);
