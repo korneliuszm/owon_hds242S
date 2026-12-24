@@ -5,6 +5,9 @@
 // - AG: RX interrupt off, acquisition stopped (0801050C(1)); PB9 high, so the Play/Pause light is off.
 // Outside DMM stock's loop clears 0xAA bit 0 once the keep-alive is over (08035A78). The generator output is
 // left as it is by every switch. Details and our differences: docs/internals.md "Mode switching versus stock".
+#ifdef BOARD_HDS242S_V12
+#include "xy_app.h"
+#endif
 #include "modes.h"
 
 #include <string.h>
@@ -103,6 +106,9 @@ static void leave(enum app_mode m) {
     case MODE_SCOPE:
         au_cancel();
         autoset_cancel();  // its measurements would stop with this screen
+#ifdef BOARD_HDS242S_V12
+        xy_app_cancel();   // the tester gives the generator and the channels back
+#endif
         selfcal_cancel();
         scope_ui_single_save_clear();  // a save not yet started would show another screen
         scope_wish = scope_runs_on();

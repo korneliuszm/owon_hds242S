@@ -422,6 +422,16 @@ The record is read by `deep_read` while the view is shown; replies are `9.91e+37
 | `:FFT:MARKer:DATA?` | `Hz,dBV,Vrms` at the marker |
 | `:FFT:INFO?` | `state,points,sample rate` (state `OK`, `NONE`, `SLOW` for timebases of 20 ms/div and slower, `CHOFF`, `FAILED`) |
 
+## X-Y and component tester
+
+Ours (OpenOSC has none), HDS242S V12 builds only.
+
+| Command | Reply / effect |
+|---|---|
+| `:XY:DISPlay OFF\|XY\|COMPonent`, `?` | Analyze > X-Y > Show. `COMPonent` is `-221` off the scope screen, during Auto Setup or Self calibration, or while the trigger's pulse holds Gen Out |
+| `:XY:FREQuency 50\|500\|5000`, `?` | The tester's test frequency |
+| `:XY:RESistor 100\|1000\|10000\|100000`, `?` | The series resistor fitted, ohms |
+
 ## Self calibration
 
 `src/selfcal_scpi.c`: the two steps of Settings > System > Self calibration (user guide), without their prompts. The caller

@@ -633,8 +633,9 @@ add_test(NAME fonts COMMAND test_fonts)
 
 # Screen previews to PNG in build-host/ui-preview/ (needs zlib; skipped without it)
 find_package(ZLIB)
+set(XY_SOURCES ../src/xy.c ../src/fft.c ../src/genwave.c)  # ui_preview draws the X-Y view with them
 if(ZLIB_FOUND)
-  add_executable(ui_preview ui_preview.c ../src/png_enc.c ../src/crc32.c ${UI_SOURCES})
+  add_executable(ui_preview ui_preview.c ../src/png_enc.c ../src/crc32.c ${UI_SOURCES} ${XY_SOURCES})
   target_include_directories(ui_preview PRIVATE ../src)
   target_compile_options(ui_preview PRIVATE -Wall -Wextra -Werror)
   target_link_libraries(ui_preview PRIVATE ZLIB::ZLIB)
@@ -652,7 +653,7 @@ if(ZLIB_FOUND)
   target_compile_definitions(ui_preview_bands PRIVATE main=preview_main ui_scope_draw=band_scope ui_autouart_draw=band_autouart
     ui_meter_draw=band_meter ui_gen_draw=band_gen ui_loader_screen=band_loader ui_menu_draw=band_menu)
   set_target_properties(ui_preview_bands PROPERTIES C_STANDARD 11)
-  add_executable(test_ui_bands ui_bands.c $<TARGET_OBJECTS:ui_preview_bands> ../src/png_enc.c ../src/crc32.c
+  add_executable(test_ui_bands ui_bands.c $<TARGET_OBJECTS:ui_preview_bands> ${XY_SOURCES} ../src/png_enc.c ../src/crc32.c
     ${UI_SOURCES})
   target_include_directories(test_ui_bands PRIVATE ../src)
   target_compile_options(test_ui_bands PRIVATE ${HOST_FLAGS})
@@ -986,6 +987,14 @@ target_compile_options(test_fft PRIVATE ${HOST_FLAGS})
 target_link_options(test_fft PRIVATE -fsanitize=address,undefined)
 set_target_properties(test_fft PROPERTIES C_STANDARD 11)
 add_test(NAME fft COMMAND test_fft)
+# xy.c: the X-Y picture and the component tester's analysis
+add_executable(test_xy test_xy.c ../src/xy.c ../src/fft.c ../src/genwave.c)
+target_include_directories(test_xy PRIVATE ../src)
+target_compile_options(test_xy PRIVATE ${HOST_FLAGS})
+target_link_options(test_xy PRIVATE -fsanitize=address,undefined)
+target_link_libraries(test_xy PRIVATE m)
+set_target_properties(test_xy PROPERTIES C_STANDARD 11)
+add_test(NAME xy COMMAND test_xy)
 
 if(FREEHDS_BOARD STREQUAL "HDS242S_V12")
   add_executable(test_mbdiag test_mbdiag.c ../src/mbdiag.c ../src/mbdiag_app.c ../src/mbdiag_view.c

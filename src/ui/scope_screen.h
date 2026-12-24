@@ -69,6 +69,20 @@ typedef struct {
     char step[10];     // "10dB/div"
     char axis[5][9];   // frequency labels, left to right
 } ui_fft_t;
+
+#define UI_XY_W 300  // the X-Y view's picture: the grid's 12 x 8 divisions, 1 bit a pixel, UI_XY_STRIDE bytes a row
+#define UI_XY_H 200
+#define UI_XY_STRIDE 38
+// The X-Y view and the component tester over the grid (the traces hidden): the picture, two lines over its top
+typedef struct {
+    bool on, tester;
+    uint8_t state;        // 0 reading, 1 ok, 2 timebase too slow, 3 a channel is off, 4 read failed
+    const uint8_t *bits;  // state 1
+    uint32_t seq;         // changes with the picture
+    char head[40];        // what is shown, and the tester's frequency and resistor
+    char value[32];       // the tester's finding
+    char scale[24];       // the tester's volts and amperes a division
+} ui_xy_t;
 #endif
 
 // Plain data, no pointers into itself, so views compare by their bytes (gfx_view_hash; clear it before filling)
@@ -143,6 +157,7 @@ typedef struct {
     uint32_t ref_sig;        // changes when a reference's points do: the view then differs
 #ifdef BOARD_HDS242S_V12
     ui_fft_t fft;
+    ui_xy_t xy;
 #endif
     uint8_t ref_below;       // bit n: Rn+1's line is drawn below the frame (our gateware's slots): only its tag here,
     int16_t ref_tag_y[4];    // at this row (the middle of its last column; UI_REF_NO_TAG none)

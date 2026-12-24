@@ -72,7 +72,7 @@ set_property(CACHE FREEHDS_BOARD PROPERTY STRINGS HDS25S HDS242S_V12)
 if(FREEHDS_BOARD STREQUAL "HDS242S_V12")
   set(BOARD_DEFS -DBOARD_HDS242S_V12)
   add_compile_definitions(BOARD_HDS242S_V12)
-  list(APPEND APP_SOURCES src/fft.c src/fft_app.c src/mbdiag.c src/mbdiag_app.c src/mbdiag_view.c src/mbdiag_scpi.c)  # the scope's FFT view (its work area is in the upper 32 KB of RAM)
+  list(APPEND APP_SOURCES src/fft.c src/fft_app.c src/xy.c src/xy_app.c src/mbdiag.c src/mbdiag_app.c src/mbdiag_view.c src/mbdiag_scpi.c)  # the scope's FFT view (its work area is in the upper 32 KB of RAM)
 elseif(NOT FREEHDS_BOARD STREQUAL "HDS25S")
   message(FATAL_ERROR "FREEHDS_BOARD=${FREEHDS_BOARD}: HDS25S or HDS242S_V12")
 endif()
@@ -210,6 +210,11 @@ set_source_files_properties(src/fastmem.c PROPERTIES COMPILE_OPTIONS "-ffreestan
 # The diagnostic pages' strings and tables go after the fast flash with their code (ld/app.ld.in). Merged string
 # sections can't: ld emits them where the first file's strings are
 set_source_files_properties(src/mbdiag_view.c src/decode_csv.c PROPERTIES COMPILE_OPTIONS "-fno-merge-constants")
+# The V12's image ends close below the loader slots: scope_ui.c's switches as compares are 900 bytes smaller, and
+# none of them is on a data path
+if(FREEHDS_BOARD STREQUAL "HDS242S_V12")
+  set_source_files_properties(src/scope_ui.c PROPERTIES COMPILE_OPTIONS "-fno-jump-tables")
+endif()
 
 add_app(app COMPOSITE)
 

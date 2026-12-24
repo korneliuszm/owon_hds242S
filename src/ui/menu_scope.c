@@ -289,6 +289,17 @@ static const ui_item_t fft_items[] = {
     {"Marker", UI_ITEM_CHOICE, UI_FFT_MARKER, fft_markers},
 };
 static PAGE(fft_page, "FFT", fft_items);
+
+// The X-Y view and the component tester (xy_app.c)
+static const char *const xy_modes[] = {"Off", "X-Y", "Component", 0};
+static const char *const xy_freqs[] = {"50Hz", "500Hz", "5kHz", 0};
+static const char *const xy_resistors[] = {"100\x81", "1k\x81", "10k\x81", "100k\x81", 0};  // \x81: UI_OHM
+static const ui_item_t xy_items[] = {
+    {"Show", UI_ITEM_CHOICE, UI_XY_MODE, xy_modes},
+    {"Test freq", UI_ITEM_CHOICE, UI_XY_FREQ, xy_freqs},
+    {"Resistor", UI_ITEM_CHOICE, UI_XY_RES, xy_resistors},
+};
+static PAGE(xy_page, "X-Y", xy_items);
 #endif
 
 // Cursors, Measurements and Decode on F1-F3 (F4 closes)
@@ -298,6 +309,7 @@ static const ui_item_t analyze_items[] = {
     {"Decode", UI_ITEM_MENU, 0, &dec_page},
 #ifdef BOARD_HDS242S_V12
     {"FFT", UI_ITEM_MENU, 0, &fft_page},
+    {"X-Y", UI_ITEM_MENU, 0, &xy_page},
 #endif
     {"Auto Setup", UI_ITEM_ACTION, UI_AN_AUTOSET, 0},
     {"Home view", UI_ITEM_ACTION, UI_AN_HOME, 0},

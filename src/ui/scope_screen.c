@@ -234,6 +234,10 @@ static void decode_table(const ui_scope_view_t *v) {
     }
 }
 
+static void vdots(int x, int y, int h, int step, uint8_t c) {
+    for (int i = 0; i < h; i += step) gfx_pixel(x, y + i, c);
+}
+
 #ifdef BOARD_HDS242S_V12
 // The FFT view: the grid replaced by a plot of 7 divisions between a readout row and a frequency axis. Entries (the V12
 // FPGA's run budget) stay low: horizontal lines only, the curve joined column to column, filled below it unless lean.
@@ -283,11 +287,37 @@ static void fft_plot(const ui_fft_t *f) {
         gfx_text(lx, ly, f->axis[i], &font_small, UI_MUTED);
     }
 }
+
+static void xy_plot(const ui_xy_t *p) {
+    const int x = UI_GRID_X, y = UI_GRID_Y, px = x + 1, py = y + 1, fh = font_small.height;
+    gfx_fill(x, y, UI_GRID_W, UI_GRID_H, UI_BG);
+    if (!gfx_rows_visible(y, UI_GRID_H)) return;
+    for (int gy = 0; gy <= UI_XY_H; gy += 25) {  // dots at the divisions, the axes denser
+        for (int gx = 0; gx <= UI_XY_W; gx += 25) gfx_pixel(x + gx + (gx < UI_XY_W), y + gy + (gy < UI_XY_H), UI_FRAME);
+    }
+    gfx_hdots(px, y + UI_XY_H / 2 + 1, UI_XY_W, 5, UI_FRAME);
+    vdots(x + UI_XY_W / 2 + 1, py, UI_XY_H, 5, UI_FRAME);
+    if (p->state == 1 && p->bits) {
+        uint8_t c = p->tester ? UI_CH2 : UI_ACCENT;
+        for (int r = 0; r < UI_XY_H; r++) {
+            if (!gfx_rows_visible(py + r, 1)) continue;
+            const uint8_t *row = p->bits + r * UI_XY_STRIDE;
+            for (int i = 0, from = -1; i <= UI_XY_W; i++) {
+                bool lit = i < UI_XY_W && (row[i >> 3] >> (i & 7) & 1);
+                if (lit && from < 0) from = i;
+                else if (!lit && from >= 0) gfx_hline(px + from, py + r, i - from, c), from = -1;
+            }
+        }
+    } else {
+        static const char *const msg[] = {"Reading...", "", "Timebase too slow", "Turn both channels on", "Read failed"};
+        gfx_text_box(px, py + 60, UI_XY_W, fh, msg[p->state < 5 ? p->state : 4], &font_small, UI_TEXT, GFX_CENTRE);
+    }
+    gfx_text(px + 3, py + 2, p->head, &font_small, UI_MUTED);
+    gfx_text_box(px, py + 2, UI_XY_W - 3, fh, p->scale, &font_small, UI_MUTED, GFX_RIGHT);
+    gfx_text(px + 3, py + 4 + fh, p->value, &font_small, UI_TEXT);
+}
 #endif
 
-static void vdots(int x, int y, int h, int step, uint8_t c) {
-    for (int i = 0; i < h; i += step) gfx_pixel(x, y + i, c);
-}
 
 // Cursor name in a small box ("T1", "V2"): filled while the arrows move it, outlined otherwise
 #define CUR_TAG_W 14
@@ -546,7 +576,7 @@ void ui_scope_draw(const ui_scope_view_t *v, const ui_menu_t *menu) {
     }
     bool fft_on = false;
 #ifdef BOARD_HDS242S_V12
-    fft_on = v->fft.on;
+    fft_on = v->fft.on || v->xy.on;  // either takes the grid
 #endif
     if (v->refs && !gfx_lean && !fft_on) references(v);
 
@@ -576,7 +606,8 @@ void ui_scope_draw(const ui_scope_view_t *v, const ui_menu_t *menu) {
     if (v->seg[0]) ui_tag(UI_GRID_X + 3, UI_GRID_Y + 3, 11, v->seg, &font_small, UI_PANEL, UI_TEXT);
     if (fft_on) {
 #ifdef BOARD_HDS242S_V12
-        fft_plot(&v->fft);
+        if (v->xy.on) xy_plot(&v->xy);
+        else fft_plot(&v->fft);
 #endif
     } else if (v->decode[0] && v->dec_table && !gfx_lean) decode_table(v);
     else if (v->decode[0] && !gfx_lean) decode_strip(v, dec_y);

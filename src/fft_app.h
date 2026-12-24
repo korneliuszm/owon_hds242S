@@ -39,6 +39,9 @@ struct fft_info {
 void fft_app_info(struct fft_info *i);
 uint32_t fft_app_rev(void);  // changes when what fft_app_info reports does
 
+// The work area (FFT_WORK_LEN floats in the upper RAM), lent to the X-Y view while the FFT is off; the spectrum is gone
+float *fft_app_lend(void);
+
 // Arrows: Left/Right move the cursor (and take the marker off the peak), Up/Down the top of the plot. True if used.
 bool fft_app_key(int key, unsigned rep);
 

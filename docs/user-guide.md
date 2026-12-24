@@ -446,6 +446,31 @@ restart Arb plays its library shape.
 
 On the HDS242S (V12 board) **Analyze > FFT > Show** replaces the waveform with a spectrum of CH1 or CH2: 0 Hz to half the sample rate across 300 columns, a 7-division plot of 10 dB each (or linear volts). Settings: source, window (Hann, Blackman, rectangular), points (1K, 2K, 4K), unit, and the top level (Auto, or a fixed dBV or volts). The pink marker sits on the peak and its frequency and level show at the top right; Left/Right move it, Up/Down change the top level. F1-F3 hand the arrows back to the menu. Back closes the view. The spectrum refreshes about twice a second while running, once when stopped. Timebases of 20 ms/div and slower have no record to read ("too slow"). Settings are not kept over power-off. Commands: [scpi.md](scpi.md#fft).
 
+## X-Y and component tester
+
+HDS242S (V12 board) only: **Analyze > X-Y > Show**.
+
+**X-Y** draws CH1 across and CH2 up, 25 pixels a division each way. Each channel's V/div and position work as usual and scale and move the figure. Two sines of related frequencies give Lissajous figures. A very dense picture (noise) is drawn as points. Back closes the view.
+
+**Component** shows the current-voltage curve of a part, driven by the generator through a series resistor:
+
+```
+Gen Out ----+---- resistor ----+---- part ----+
+            |                  |              |
+           CH1                CH2          ground (Gen Out, CH1, CH2)
+```
+
+- CH1 goes on Gen Out, CH2 on the joint of the resistor and the part. All three grounds are one: connect them to the part's other end.
+- Use direct leads (1x), not 10x probes: the tester takes both channels as 1x.
+- Test only parts that are out of circuit, and discharge a capacitor first.
+- Up/Down choose the resistor you fitted (100 ohm, 1k, 10k, 100k), Left/Right the test frequency (50 Hz, 500 Hz, 5 kHz). Play holds the curve. Back and F1-F3 leave.
+
+The voltage is across the part (500 mV a division), the current through it (the scale shows at the top right). Under them: Open, Short, R, C, L, R with C or L, or Diode with the voltage across it at the most current each way. Treat the values as estimates (about 5-10 %).
+
+The generator gives at most 2.5 V each way, so a Zener or a blue or white LED that needs more reads as Open in that direction. Small capacitors need the higher frequencies and resistors; the cable's own capacitance (about 100 pF a metre) is part of what is measured.
+
+While it runs, the tester sets the generator (sine, 5 Vpp, 0 V, High-Z), both channels (on, 1 V/div, DC, 1x, bandwidth limit, position 0), the timebase and Auto sweep, and gives everything back when you leave. Nothing of it is saved.
+
 ## Serial decode
 
 Not in stock. System > Decode chooses the protocol (Off, UART, I2C, SPI, RS-232, RS-485, LIN, CAN, Modbus, 1-Wire, MDIO, IR, WS2812), its source channel (UART or RS-232

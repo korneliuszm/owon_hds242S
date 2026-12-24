@@ -45,6 +45,9 @@
 #include "scope_ui.h"
 #include "scpi.h"
 #include "selfcal.h"
+#ifdef BOARD_HDS242S_V12
+#include "xy_app.h"
+#endif
 #include "selfcal_hw.h"
 #include "selfcal_scpi.h"
 #include "settings.h"
@@ -209,6 +212,9 @@ static bool loader_requested, uart_loader_requested;
 // Into a loader through a jump: every output and DMA off first, since the loader drives nothing, and the self
 // calibration's settings and trims back
 static __attribute__((noreturn)) void leave_for_loader(uint32_t base, uint32_t mailbox) {
+#ifdef BOARD_HDS242S_V12
+    xy_app_cancel();    // the component tester's borrowed settings back first
+#endif
     selfcal_cancel();
     beep_stop();                         // beep_poll ends a sound only in this loop
     trigout_end();                       // Gen Out lent to the trigger's pulse: ramped down and given back
@@ -318,6 +324,9 @@ static void key_event(keyev_t *kev, const keyev_event_t *ev, uint16_t code, uint
 static void power_off(const char *why, const char *title) {
     log_printf("power off: %s", why);  // only read if a poll lands before the rail drops
     autoset_cancel();  // else the settings written below would be their temporary ones
+#ifdef BOARD_HDS242S_V12
+    xy_app_cancel();    // the component tester's borrowed settings back first
+#endif
     selfcal_cancel();
     trigout_end();     // Gen Out ramped down, or it would jump
     shots_abort();     // the last frame is drawn over the one a save holds
@@ -417,6 +426,9 @@ int main(void) {
         if (!res_replying() && gateware_reload_due()) {
             log_printf("the FPGA loads again, then we start over");
             autoset_cancel();  // as power_off: their temporary settings aren't the ones to keep
+#ifdef BOARD_HDS242S_V12
+            xy_app_cancel();    // the component tester's borrowed settings back first
+#endif
             selfcal_cancel();
             scope_relay_release();  // no relay pulse held through the write
             settings_flush();       // nothing changed just before is lost: the reload no longer waits for a quiet moment
@@ -499,7 +511,11 @@ int main(void) {
 
         // A flash write stalls the CPU (an erase up to 800 ms): not while a key is down or a loader is asked for
         bool quiet = code == KEYS_IDLE && !key && !loader_requested && !uart_loader_requested && res_flash_may_write();
+#ifdef BOARD_HDS242S_V12
+        settings_poll(now, quiet && !xy_app_borrowing());  // never the tester's borrowed settings
+#else
         settings_poll(now, quiet);
+#endif
         dflash_etest_poll();  // :DEBug:DFLASH:ETEST: a polled erase soak, a small step a pass
         loader_mgr_poll(now, quiet, battery_mv(), usb_configured());  // keeps the loader slots current
         board_idle();  // USB, USART0 and the 1 ms tick wake it
