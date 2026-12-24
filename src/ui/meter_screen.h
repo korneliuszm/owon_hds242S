@@ -40,6 +40,10 @@ typedef struct {
     char dbm[20];          // AC V and AC mV with Meter > dBm on: "-12.3dBm", "-12.3dBm 600" UI_OHM; "" for none
     char loop[32];         // the 4-20 mA loop: "122.0" UI_DEGREE "F 50.0%", "50.0% LOW", "OPEN"; "" for none
     char clamp[16];        // a current clamp's factor, "100mV/A"; "" for none
+    uint8_t batt;          // the battery test (battest.h) in place of the reading: enum battest_state + 1; 0 off
+    uint8_t batt_percent;  // its bar
+    const char *batt_kind; // what it is by its voltage, "" unknown
+    char batt_volts[12];   // "1.52 V"; "" while it waits
     const char *note;      // a note under the reading: "SETTLING", "FAILED", "MISMATCH" (only with -DMETER_NOTES); NULL for none
     uint8_t note_colour;
     char min[16], max[16], avg[16];  // in the reading's unit and decimals, the unit left out

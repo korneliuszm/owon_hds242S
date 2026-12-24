@@ -280,6 +280,7 @@ reading (none yet, the link stalled) is `NAN` with `-230`.
 |---|---|
 | `CONF:VOLT:DC\|AC`, `CONF:MVOL:DC\|AC`, `CONF:CURR:DC\|AC`, `CONF:MCUR:DC\|AC`, `CONF:RES`, `CONF:CONT`, `CONF:DIOD`, `CONF:CAP` (`CONF:TEMP`: `-113`, the thermocouple was removed 2026-12-01) | Switch function; current is entered too (an explicit request, owner 2026-11-29). No parameter (`-108`) |
 | `CONF:LOOP` | The 4-20 mA loop (OpenOSC 0.23.30): mA DC with the loop's view, as F4's third step in mA; `CONF:MCUR:DC` goes back to mA DC's own view without a switch. The reading stays the current in amperes; the screen adds the span's percentage, the value in units and the tags `OPEN` (under 1 mA), `LOW`, `HIGH` and, with `LOOPNAMUR`, `FAULT LO` (1-3.6 mA) and `FAULT HI` (21 mA on) |
+| `CONF:BATT` | The battery test (ours): DC V with F4's view of a battery; `CONF:VOLT:DC` goes back to DC V's own view without a switch. Readings and `FUNC?` stay DC V's. `-221` off the meter screen, `-108` with a parameter |
 | `FUNC?` | `"VOLT"`, `"VOLT AC"`, `"CURR"`, `"CURR AC"`, `"RES"`, `"CONT"`, `"DIOD"`, `"CAP"` (mV and mA are the volts and current functions), `"LOOP"` in the loop |
 | `FUNC2 FREQ\|NONE`, `?` | U15's frequency on AC volts (`05`): `FREQ` from AC volts only (`-221` elsewhere); `?` `"FREQ"` or `"NONe"` |
 | `AUTO [ON\|OFF]`, `?` | `06`; OFF: `03` if in autorange (manual at the present range); `?` `1`/`0` from the newest frame. `-221` without ranges (diode, continuity, current, temperature) |

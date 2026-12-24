@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "battery.h"
+#include "battest.h"
 #include "beep.h"
 #include "board.h"
 #include "frame.h"
@@ -145,6 +146,9 @@ static uint8_t dbm_ref;  // Settings > Meter > dBm: 0 off, else meterfmt_dbm_ohm
 static uint32_t hv_seq, fed_ms;  // fed_ms: when the last frame the session took arrived (the key light's blip)
 static bool hv_shown;
 static struct meterloop loop_cfg = METERLOOP_DEFAULT;
+static bool batt_on;  // the battery test's view: dropped in meter_ui_tick once DC V is no longer the target
+static struct battest batt;
+static uint32_t batt_seq;  // the last frame it took, or one from before it started
 static bool loop_on;  // the loop view: dropped in meter_ui_tick once mA DC is no longer the target
 
 // The reading on the loop: not a relative delta, OL or none
@@ -239,6 +243,35 @@ static void hv_update(uint32_t now) {
     if (meter_link() == METER_LINK_OK) meterfmt_hv_update(&hv_state, &d, hv_dc, hv_ac);  // stale: kept
 }
 
+// Each frame the session took, but for a held reading; without the meter chip it waits
+static void batt_update(uint32_t now) {
+    struct meter_decoded d;
+    struct meter_session s;
+    uint32_t seq = meter_fed(&d);
+    if (meter_link() != METER_LINK_OK) battest_reset(&batt);
+    if (!seq || seq == batt_seq) return;
+    batt_seq = seq;
+    meter_session(&s);
+    if (!s.hold && d.valid && d.func == METER_DCV) battest_feed(&batt, (float)d.value, d.ol, now);
+}
+
+// The view of the battery test: its own tag and picture, nothing of DC V's that would need explaining
+static void batt_fill(ui_meter_view_t *v) {
+    copy(v->func, sizeof v->func, "BATTERY");
+    v->ranged = v->autohold = v->held = v->rel = false;
+    v->range[0] = v->clamp[0] = 0;
+    v->batt = (uint8_t)(battest_state(&batt) + 1);
+    v->batt_percent = (uint8_t)battest_percent(&batt);
+    v->batt_kind = battest_kind(&batt);
+    if (battest_state(&batt) == BATTEST_WAIT) return;
+    if (batt.mv >= 1000000) {
+        copy(v->batt_volts, sizeof v->batt_volts, "OL");
+        return;
+    }
+    meterfmt_fixed(v->batt_volts, sizeof v->batt_volts, (double)batt.mv / 1000.0, 2);
+    copy(v->batt_volts + strlen(v->batt_volts), sizeof v->batt_volts - strlen(v->batt_volts), " V");
+}
+
 static void fill(ui_meter_view_t *v, uint32_t now) {
     struct meter_reading r;
     struct meter_session s;
@@ -308,6 +341,7 @@ static void fill(ui_meter_view_t *v, uint32_t now) {
     }
     if (s.rel) eng(v->rel_ref, sizeof v->rel_ref, s.rel_ref, base);
     if (meter_ui_loop()) loop_fill(v, &s);
+    if (meter_ui_battery()) batt_fill(v);
 #if METER_NOTES
     if (meter_failed()) {
         v->note = "FAILED";
@@ -338,15 +372,15 @@ static void fill(ui_meter_view_t *v, uint32_t now) {
 
     // OpenOSC's groups (meterfmt_f_key): the unit over the group; the top bar names the function (owner, 2026-12-05)
     bool cur = meter_is_current(t), fq = meter_freq_enabled();
-    v->key_title[0] = "V", v->key_title[1] = "Res/Cap", v->key_title[2] = "A", v->key_title[3] = cur ? "mA" : "mV";
+    v->key_title[0] = "V/mV", v->key_title[1] = "Res/Cap", v->key_title[2] = "A", v->key_title[3] = cur ? "mA" : "Battery";
     v->key_value[0] = fq ? "DC/AC/Hz" : "DC/AC";
     v->key_value[1] = UI_OHM_WIDE UI_SPEAKER UI_DIODE " F";
-    v->key_value[2] = v->key_value[3] = "DC/AC";
-    if (cur) v->key_value[3] = "DC/AC/Loop";  // F4 in current: mA DC, mA AC, the 4-20 mA loop
-    v->key_sel = (int8_t)(t == METER_DCV || t == METER_ACV || t == METER_FREQ ? 0
+    v->key_value[2] = "DC/AC";
+    v->key_value[3] = cur ? "DC/AC/Loop" : "AA/Li-ion";  // F4 in current: mA DC, mA AC, the 4-20 mA loop
+    v->key_sel = (int8_t)(meter_ui_battery() ? 3 : t == METER_DCV || t == METER_ACV || t == METER_FREQ || t == METER_DCMV || t == METER_ACMV ? 0
                           : t == METER_OHM || t == METER_CONT || t == METER_DIODE || t == METER_CAP ? 1
                           : t == METER_DCA || t == METER_ACA ? 2
-                          : t == METER_DCMV || t == METER_ACMV || t == METER_DCMA || t == METER_ACMA ? 3 : -1);
+                          : t == METER_DCMA || t == METER_ACMA ? 3 : -1);
 }
 
 void meter_ui_init(void) {
@@ -439,7 +473,7 @@ static void autohold_toggle(const struct meter_session *s, uint32_t now) {
 }
 
 void meter_ui_hold(int key, uint32_t now) {
-    if (key != KEY_TRIG || ui_menu_is_open(&menu) || sysmenu_msg_shown()) return;
+    if (key != KEY_TRIG || meter_ui_battery() || ui_menu_is_open(&menu) || sysmenu_msg_shown()) return;
     meter_autohold(trig_was_autohold);
     if (trig_was_hold) meter_hold(true);
     struct meter_session s;
@@ -474,9 +508,11 @@ static void trend_key(int key, uint32_t now) {
 
 void meter_ui_tick(uint32_t now) {
     if (loop_on && meter_target() != METER_DCMA) loop_on = false;  // another function, by a key, SCPI or a resume
+    if (batt_on && meter_target() != METER_DCV) batt_on = false;
     struct meter_reading r;
     bool have = meter_latest(&r);
     if (have) hv_update(now);
+    if (batt_on) batt_update(now);
     hv_shown = hv_on && have && hv_state.on;
     alarm_tick(now);
 }
@@ -618,6 +654,21 @@ static void op_action(uint16_t id) {
 
 bool meter_ui_loop(void) { return loop_on && meter_target() == METER_DCMA; }
 void meter_ui_set_loop(bool on) { loop_on = on && meter_target() == METER_DCMA; }
+bool meter_ui_battery(void) { return batt_on && meter_target() == METER_DCV; }
+bool meter_ui_set_battery(bool on) {
+    batt_on = false;
+    if (!on) return true;
+    if (modes_current() != MODE_METER || meter_target() != METER_DCV) return false;
+    struct meter_decoded d;
+    struct meter_reading r;
+    meter_hold(false);
+    meter_rel(false);
+    if (meter_latest(&r) && r.d.func == METER_DCV && !r.d.autorange) meter_autorange();  // a range chosen by hand may be too coarse
+    battest_reset(&batt);
+    batt_seq = meter_fed(&d);
+    batt_on = true;
+    return true;
+}
 const struct meterloop *meter_ui_loop_settings(void) { return &loop_cfg; }
 void meter_ui_set_loop_settings(const struct meterloop *c) {
     loop_cfg = meterloop_valid(c) ? *c : (struct meterloop)METERLOOP_DEFAULT;
@@ -642,9 +693,22 @@ static void on_key(int key, uint32_t now) {
     enum meter_func t = meter_target();
     struct meter_session s;
     meter_session(&s);
+    if (meter_ui_battery()) {  // F1 back to volts, F2 and F3 their groups; no other key has a meaning in it
+        if (key == KEY_F1) {
+            batt_on = false;
+            meter_clear_stats();
+            trend_reset();
+        }
+        if (key != KEY_F2 && key != KEY_F3) return;
+    }
     switch (key) {
         case KEY_F1: case KEY_F2: case KEY_F3: case KEY_F4: {  // F3 (A) and F4 from current: the current keys
             enum meter_func f = meterfmt_f_key(key - KEY_F1, t, meter_freq_enabled());
+            if (key == KEY_F4 && !meter_is_current(t)) {
+                if (t != f) meter_select(f, false);
+                meter_ui_set_battery(true);
+                break;
+            }
             bool loop = key == KEY_F4 && t == METER_ACMA;  // F4 in mA: DC, AC, the loop (mA DC), then DC
             if (!(key == KEY_F4 && loop_on)) meter_select(f, meter_is_current(f));  // loop to mA DC: no switch
             loop_on = loop;

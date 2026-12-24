@@ -44,6 +44,14 @@ target_link_options(test_meter PRIVATE -fsanitize=address,undefined)
 set_target_properties(test_meter PROPERTIES C_STANDARD 11)
 add_test(NAME meter COMMAND test_meter)
 
+# The meter's battery test (battest.c)
+add_executable(test_battest test_battest.c ../src/battest.c)
+target_include_directories(test_battest PRIVATE ../src)
+target_compile_options(test_battest PRIVATE ${HOST_FLAGS})
+target_link_options(test_battest PRIVATE -fsanitize=address,undefined)
+set_target_properties(test_battest PROPERTIES C_STANDARD 11)
+add_test(NAME battest COMMAND test_battest)
+
 # The meter's 4-20 mA loop (meterloop.c) against OpenOSC's documented examples
 add_executable(test_meterloop test_meterloop.c ../src/meterloop.c ../src/meterfmt.c)
 target_include_directories(test_meterloop PRIVATE ../src)
@@ -151,7 +159,7 @@ set(UI_SOURCES ../src/ui/gfx.c ../src/ui/fonts.c ../src/ui/fonts_text.c ../src/u
   ../src/meterloop.c ../src/meterclamp.c ../src/meteralarm.c ../src/meterfmt.c)  # meterloop.c: the loop page's names
 
 # meter_ui.c, included by the test, over the real toolkit and beep.c with a fake meter
-add_executable(test_meter_ui test_meter_ui.c ../src/beep.c ${UI_SOURCES})
+add_executable(test_meter_ui test_meter_ui.c ../src/beep.c ../src/battest.c ${UI_SOURCES})
 target_include_directories(test_meter_ui PRIVATE ../src)
 target_compile_options(test_meter_ui PRIVATE ${HOST_FLAGS} "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_fpga.h")
 target_link_options(test_meter_ui PRIVATE -fsanitize=address,undefined)

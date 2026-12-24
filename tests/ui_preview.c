@@ -6,6 +6,7 @@
 #include <string.h>
 #include <zlib.h>
 
+#include "battest.h"
 #include "keys.h"
 #include "frame.h"
 #include "lcd_runs.h"
@@ -350,14 +351,14 @@ static void history(int n, float mid, float swing, float noise, unsigned seed) {
 // The cards as meter_ui.c fills them for FUNC (the state pill's name)
 static void meter_cards(const char *f) {
     bool cur = f[strlen(f) - 1] == 'A';
-    bool v = !strcmp(f, "DC V") || !strcmp(f, "AC V") || !strcmp(f, "AC Hz"), mv_ = strstr(f, "mV") || strstr(f, "mA");
+    bool v = !strcmp(f, "DC V") || !strcmp(f, "AC V") || !strcmp(f, "AC Hz") || strstr(f, "mV"), ma = strstr(f, "mA");
     bool res = !strcmp(f, "RES") || !strcmp(f, "CONT") || !strcmp(f, "DIODE") || !strcmp(f, "CAP");
-    mv.key_title[0] = "V", mv.key_title[1] = "Res/Cap", mv.key_title[2] = "A", mv.key_title[3] = cur ? "mA" : "mV";
+    mv.key_title[0] = "V/mV", mv.key_title[1] = "Res/Cap", mv.key_title[2] = "A", mv.key_title[3] = cur ? "mA" : "Battery";
     mv.key_value[0] = "DC/AC/Hz";
     mv.key_value[1] = UI_OHM_WIDE UI_SPEAKER UI_DIODE " F";
-    bool amps = cur && !mv_;
-    mv.key_value[2] = mv.key_value[3] = "DC/AC";
-    mv.key_sel = (int8_t)(v ? 0 : res ? 1 : amps ? 2 : mv_ ? 3 : -1);
+    bool amps = cur && !ma;
+    mv.key_value[2] = "DC/AC", mv.key_value[3] = cur ? "DC/AC/Loop" : "AA/Li-ion";
+    mv.key_sel = (int8_t)(v ? 0 : res ? 1 : amps ? 2 : ma ? 3 : -1);
 }
 
 static void meter_view(const char *func, int sel, const char *range, const char *reading, const char *unit) {
@@ -539,6 +540,32 @@ static void meter_screens(const char *dir) {
         save(dir, "meter-loop-settings");
     }
     mv.jack = 0;
+
+    // the battery test (meter_ui.c batt_fill), a screen per state
+    static const struct {
+        const char *name, *kind, *volts;
+        uint8_t state, percent;
+    } cells[] = {
+        {"meter-battery-wait", "", "", BATTEST_WAIT, 5},
+        {"meter-battery-good", "AA / AAA", "1.58 V", BATTEST_GOOD, 100},
+        {"meter-battery-low", "AA / AAA", "1.25 V", BATTEST_LOW, 60},
+        {"meter-battery-flat", "AA / AAA", "1.02 V", BATTEST_FLAT, 20},
+        {"meter-battery-18650", "Li-ion 18650", "3.95 V", BATTEST_GOOD, 70},
+        {"meter-battery-pack", "Li-ion pack 4S", "14.32 V", BATTEST_LOW, 30},
+        {"meter-battery-unsure", "9V block, or empty 3S pack", "9.31 V", BATTEST_UNSURE, 100},
+        {"meter-battery-high", "", "48.20 V", BATTEST_HIGH, 100},
+        {"meter-battery-reversed", "", "-1.52 V", BATTEST_REVERSED, 5},
+    };
+    for (unsigned i = 0; i < sizeof cells / sizeof cells[0]; i++) {
+        meter_view("DC V", 0, "", "1.580", "V");
+        strcpy(mv.func, "BATTERY");
+        mv.big = true, mv.ranged = false, mv.key_sel = 3;
+        mv.batt = (uint8_t)(cells[i].state + 1), mv.batt_percent = cells[i].percent;
+        mv.batt_kind = cells[i].kind;
+        strcpy(mv.batt_volts, cells[i].volts);
+        ui_meter_draw(&mv);
+        save(dir, cells[i].name);
+    }
 
     // a current clamp (meter_ui.c fill), and the widest state row with it: the reference gives way
     meter_view("CLAMP AC", 0, "200mV", "12.345", "A");
