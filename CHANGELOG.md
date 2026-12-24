@@ -8,7 +8,8 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
 
 - Meter: F4 is a **battery test**. It notices the battery by itself, names what it is by its voltage (AA / AAA, Li-ion 18650, lithium packs
   2S, 3S, 4S and 6S) and shows a large battery with a coloured bar and a face: green, yellow or red. The kind and the voltage stand small under it. It also tells no battery,
-  one the wrong way round, and a voltage it can't place. `CONF:BATT`. The millivolt functions moved to F1: DC V, AC V, AC Hz, DC mV, AC mV. F4 from a current function is still mA.
+  one the wrong way round, and a voltage it can't place. `CONF:BATT`. The millivolt functions moved to F1: DC V, AC V, AC Hz, DC mV, AC mV. F4 is the test from every
+  function; F3 now steps all of current: DC A, AC A, DC mA, AC mA, the 4-20 mA loop.
 
 - Generator: shape **Timed**, a pulse given by its high and its low time, each a number with its unit (us, ms or s; 1 us to
   9999.999 s): 1 s in every 30, or 1 ms in every 10, exact to 8 ns. Amplitude, offset and load work as for the other shapes.

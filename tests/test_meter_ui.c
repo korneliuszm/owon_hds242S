@@ -419,18 +419,30 @@ static void battery(void) {
     pass(500);
     CHECK(view.batt == BATTEST_WAIT + 1 && autoranges > 0);  // the frames here say manual
 
-    // Another function by key or SCPI ends it; F4 from current stays mA, never the test
+    // Another function by key or SCPI ends it
     meter_ui_key(KEY_F2, now);
     pass(100);
     CHECK(target == METER_OHM && !view.batt);
     CHECK(!meter_ui_set_battery(true) && !meter_ui_battery());  // only on DC V
     CHECK(current_selects == 0);
-    meter_ui_key(KEY_F3, now), meter_ui_key(KEY_F4, now);
-    pass(100);
-    CHECK(target == METER_DCMA && !view.batt && !strcmp(view.key_title[3], "mA"));
-    meter_ui_key(KEY_F1, now);
-    pass(100);
-    CHECK(target == METER_DCV && !view.batt);
+    // F3 steps every current function and the loop, its card lit and F4's the battery test's all along
+    static const struct {
+        enum meter_func f;
+        const char *tag;
+    } amps[] = {{METER_DCA, "DC A"}, {METER_ACA, "AC A"}, {METER_DCMA, "DC mA"}, {METER_ACMA, "AC mA"}, {METER_DCMA, "4-20mA"}, {METER_DCA, "DC A"}};
+    for (int i = 0; i < 6; i++) {
+        meter_ui_key(KEY_F3, now);
+        pass(100);
+        CHECK(target == amps[i].f && !strcmp(view.func, amps[i].tag) && view.key_sel == 2 && view.current && !view.batt);
+        CHECK(!strcmp(view.key_title[3], "Battery") && meter_ui_loop() == (i == 4));
+    }
+    for (int steps = 1; steps <= 5; steps++) {  // F4 from each: the test, out of current
+        meter_ui_key(KEY_F1, now);
+        for (int i = 0; i < steps; i++) meter_ui_key(KEY_F3, now);
+        meter_ui_key(KEY_F4, now);
+        pass(100);
+        CHECK(target == METER_DCV && view.batt == BATTEST_WAIT + 1 && view.key_sel == 3 && !view.current && !meter_ui_loop());
+    }
 }
 
 int main(int argc, char **argv) {

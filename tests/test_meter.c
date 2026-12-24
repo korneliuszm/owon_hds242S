@@ -1147,14 +1147,14 @@ static void test_trend(void) {
     CHECK(t.n == 3 && t.lo[1] == 0.0f && t.hi[1] == 99.0f);  // 60 s of samples: three 15 s columns closed, a fourth open
 }
 
-// F1-F4: only F3, and F4 from current, reach a current function; every key stays in its group and cycles it
+// F1-F4: only F3 reaches a current function; every key stays in its group and cycles it
 static void test_f_key(void) {
     for (int f = 0; f < METER_FUNC_COUNT; f++) {
         enum meter_func t = (enum meter_func)f;
         for (int k = 0; k < 4; k++) {
             for (int fq = 0; fq < 2; fq++) {
                 enum meter_func n = meterfmt_f_key(k, t, fq);
-                CHECK(!meterfmt_is_current(n) || k == 2 || (k == 3 && meterfmt_is_current(t)));
+                CHECK(meterfmt_is_current(n) == (k == 2) && (k != 3 || n == METER_DCV));
                 CHECK(n != METER_FREQ || (fq && k == 0));
             }
         }
@@ -1165,7 +1165,8 @@ static void test_f_key(void) {
     CHECK(meterfmt_f_key(1, METER_DIODE, false) == METER_CAP && meterfmt_f_key(1, METER_CAP, false) == METER_OHM);
     CHECK(meterfmt_f_key(2, METER_DCV, false) == METER_DCA && meterfmt_f_key(2, METER_DCA, false) == METER_ACA);
     CHECK(meterfmt_f_key(3, METER_OHM, false) == METER_DCV && meterfmt_f_key(3, METER_DCMV, false) == METER_DCV);  // the battery test's
-    CHECK(meterfmt_f_key(3, METER_ACA, false) == METER_DCMA && meterfmt_f_key(3, METER_DCMA, false) == METER_ACMA);
+    CHECK(meterfmt_f_key(2, METER_ACA, false) == METER_DCMA && meterfmt_f_key(2, METER_DCMA, false) == METER_ACMA &&
+          meterfmt_f_key(2, METER_ACMA, false) == METER_DCA && meterfmt_f_key(3, METER_ACA, false) == METER_DCV);
 }
 
 int main(void) {

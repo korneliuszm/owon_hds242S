@@ -371,16 +371,15 @@ static void fill(ui_meter_view_t *v, uint32_t now) {
     }
 
     // OpenOSC's groups (meterfmt_f_key): the unit over the group; the top bar names the function (owner, 2026-12-05)
-    bool cur = meter_is_current(t), fq = meter_freq_enabled();
-    v->key_title[0] = "V/mV", v->key_title[1] = "Res/Cap", v->key_title[2] = "A", v->key_title[3] = cur ? "mA" : "Battery";
+    bool fq = meter_freq_enabled();
+    v->key_title[0] = "V/mV", v->key_title[1] = "Res/Cap", v->key_title[2] = "A/mA/Loop", v->key_title[3] = "Battery";
     v->key_value[0] = fq ? "DC/AC/Hz" : "DC/AC";
     v->key_value[1] = UI_OHM_WIDE UI_SPEAKER UI_DIODE " F";
-    v->key_value[2] = "DC/AC";
-    v->key_value[3] = cur ? "DC/AC/Loop" : "AA/Li-ion";  // F4 in current: mA DC, mA AC, the 4-20 mA loop
+    v->key_value[2] = "DC/AC";  // the 4-20 mA loop comes after mA AC
+    v->key_value[3] = "AA/Li-ion";
     v->key_sel = (int8_t)(meter_ui_battery() ? 3 : t == METER_DCV || t == METER_ACV || t == METER_FREQ || t == METER_DCMV || t == METER_ACMV ? 0
                           : t == METER_OHM || t == METER_CONT || t == METER_DIODE || t == METER_CAP ? 1
-                          : t == METER_DCA || t == METER_ACA ? 2
-                          : t == METER_DCMA || t == METER_ACMA ? 3 : -1);
+                          : meter_is_current(t) ? 2 : -1);
 }
 
 void meter_ui_init(void) {
@@ -702,15 +701,17 @@ static void on_key(int key, uint32_t now) {
         if (key != KEY_F2 && key != KEY_F3) return;
     }
     switch (key) {
-        case KEY_F1: case KEY_F2: case KEY_F3: case KEY_F4: {  // F3 (A) and F4 from current: the current keys
+        case KEY_F1: case KEY_F2: case KEY_F3: case KEY_F4: {  // F3: the only current key
             enum meter_func f = meterfmt_f_key(key - KEY_F1, t, meter_freq_enabled());
-            if (key == KEY_F4 && !meter_is_current(t)) {
+            if (key == KEY_F4) {
                 if (t != f) meter_select(f, false);
                 meter_ui_set_battery(true);
                 break;
             }
-            bool loop = key == KEY_F4 && t == METER_ACMA;  // F4 in mA: DC, AC, the loop (mA DC), then DC
-            if (!(key == KEY_F4 && loop_on)) meter_select(f, meter_is_current(f));  // loop to mA DC: no switch
+            bool loop = key == KEY_F3 && t == METER_ACMA;  // F3: A DC, A AC, mA DC, mA AC, the loop (mA DC), then A DC
+            if (loop) f = METER_DCMA;
+            else if (key == KEY_F3 && meter_ui_loop()) f = METER_DCA;
+            meter_select(f, meter_is_current(f));
             loop_on = loop;
             break;
         }
