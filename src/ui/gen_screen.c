@@ -4,6 +4,7 @@
 
 #include "../genwave.h"
 #include "../hot.h"
+#include "fonts.h"
 #include "menu_scope.h"
 
 // Preview panel under the status bar, settings rows below it, card keys at the bottom (the editor's need them)
@@ -23,7 +24,8 @@ _Static_assert(ROWS_Y + UI_GEN_ROWS_MAX * ROW_H <= UI_KEYS_Y, "generator rows ru
 int ui_gen_rows(const ui_gen_view_t *v, uint8_t rows[UI_GEN_ROWS_MAX]) {
     int n = 0;
     rows[n++] = UI_GEN_ROW_SHAPE;
-    rows[n++] = v->shape == UI_GEN_ARB && v->codes ? UI_GEN_ROW_RATE : UI_GEN_ROW_FREQ;
+    if (v->shape == UI_GEN_TIMED) rows[n++] = UI_GEN_ROW_HIGH, rows[n++] = UI_GEN_ROW_LOW;
+    else rows[n++] = v->shape == UI_GEN_ARB && v->codes ? UI_GEN_ROW_RATE : UI_GEN_ROW_FREQ;
     rows[n++] = UI_GEN_ROW_AMP;
     rows[n++] = UI_GEN_ROW_OFFSET;
     if (v->shape == UI_GEN_PULSE) rows[n++] = UI_GEN_ROW_DUTY;
@@ -59,6 +61,24 @@ const char *ui_gen_shape_label(const ui_gen_view_t *v) {
     if (v->shape == UI_GEN_ARB && v->codes) return genwave_choices[GENWAVE_USER];
     if (v->shape == UI_GEN_ARB) return genwave_names[v->arb < GENWAVE_COUNT ? v->arb : 0];
     return ui_shape_names[v->shape < UI_GEN_SHAPES ? v->shape : 0];
+}
+
+const char *const ui_gen_time_units[GENTIME_UNITS] = {UI_MICRO "s", "ms", "s"};
+
+SLOW char *ui_gen_time(char *out, struct gentime t) {
+    ui_fmt_fixed(out, (int32_t)t.milli, 3);
+    char *e = out + strlen(out);
+    while (e[-1] == '0') e--;
+    if (e[-1] == '.') e--;
+    strcpy(e, ui_gen_time_units[t.unit < GENTIME_UNITS ? t.unit : 0]);
+    return out;
+}
+
+SLOW struct gentime ui_gen_period(struct gentime high, struct gentime low) {
+    uint64_t ns = gentime_ns(high) + gentime_ns(low);
+    if (ns < 1000000U) return (struct gentime){(uint32_t)ns, GENTIME_US};
+    if (ns < 1000000000U) return (struct gentime){(uint32_t)((ns + 500U) / 1000U), GENTIME_MS};
+    return (struct gentime){(uint32_t)((ns + 500000U) / 1000000U), GENTIME_S};
 }
 
 // The preview's full scale: the smallest 1-2-5 step from 20 mV to 5 V that holds both levels
@@ -114,7 +134,9 @@ static void status_bar(const ui_gen_view_t *v) {
                v->on ? UI_BLACK : UI_TEXT) + 6;
     char f[24];
     x = gfx_text(x, ui_readout_y(0), ui_gen_shape_label(v), &font_small, UI_TEXT) + 6;
-    x = gfx_text(x, ui_readout_y(0), freq_exact(f, v->freq_hz, v->freq_mhz, hz_units), &font_small, UI_TEXT) + 6;
+    if (v->shape == UI_GEN_TIMED) ui_gen_time(f, ui_gen_period(v->high, v->low));
+    else freq_exact(f, v->freq_hz, v->freq_mhz, hz_units);
+    x = gfx_text(x, ui_readout_y(0), f, &font_small, UI_TEXT) + 6;
     if (v->load50) gfx_text(x, ui_readout_y(0), "50" UI_OHM, &font_small, UI_ACCENT);  // the figures are at 50 ohm
 
     int r = GFX_W - 2 - 17;
@@ -145,12 +167,19 @@ static __attribute__((noinline)) void user_wave(const ui_gen_view_t *v, int32_t 
     }
 }
 
+// The timed pulse's high part of a period, at least two columns of either level: 1 s in an hour is still seen
+SLOW static float timed_part(const ui_gen_view_t *v) {
+    float h = (float)gentime_ns(v->high), r = h / (h + (float)gentime_ns(v->low)), least = 4.0f / PLOT_W;
+    return r < least ? least : r > 1 - least ? 1 - least : r;
+}
+
 // Two periods of the shape; bands that miss it skip the maths
 static __attribute__((noinline)) void shape_wave(const ui_gen_view_t *v, int32_t full, uint8_t c) {
     int py = 0;
+    float part = v->shape == UI_GEN_TIMED ? timed_part(v) : 0;
     for (int i = 0; i < PLOT_W && gfx_rows_visible(PREV_Y, PREV_H); i++) {
         float p = (float)(2 * i % PLOT_W) / PLOT_W;
-        float w = ui_gen_wave(v->shape, p, v->duty, v->symmetry, v->arb);
+        float w = part > 0 ? (p < part ? 1.0f : -1.0f) : ui_gen_wave(v->shape, p, v->duty, v->symmetry, v->arb);
         int y = mv_y(v->offset_mv + (int32_t)(w * v->amp_mv / 2), full);
         if (i) gfx_line(PLOT_X + i - 1, py, PLOT_X + i, y, c);
         py = y;
@@ -189,9 +218,10 @@ static void preview(const ui_gen_view_t *v) {
         r -= 10;
     }
 
-    if (view_hz(v) > 0) {
+    if (view_hz(v) > 0 || v->shape == UI_GEN_TIMED) {
         char t[24];
-        ui_fmt_si_short(t, 1.0f / view_hz(v), "s");
+        if (v->shape == UI_GEN_TIMED) ui_gen_time(t, ui_gen_period(v->high, v->low));
+        else ui_fmt_si_short(t, 1.0f / view_hz(v), "s");
         int x = PREV_X + PREV_W - 6 - gfx_text_width(t, &font_small);
         int y = PREV_Y + PREV_H - 3 - font_small.height;
         gfx_text(x, y, t, &font_small, UI_TEXT);
@@ -216,7 +246,7 @@ static void preview(const ui_gen_view_t *v) {
 
 static const char *row_name(uint8_t row) {
     static const char *const names[] = {"Shape", "Frequency", "Amplitude", "Offset", "Duty",
-                                        "Symmetry", "Output", "Load", "Wave", "Sample rate"};
+                                        "Symmetry", "Output", "Load", "Wave", "Sample rate", "High time", "Low time"};
     return names[row];
 }
 
@@ -249,6 +279,8 @@ static const char *row_value(const ui_gen_view_t *v, uint8_t row, char *buf) {
     case UI_GEN_ROW_FREQ: return freq_exact(buf, v->freq_hz, v->freq_mhz, hz_units);
     case UI_GEN_ROW_AMP: return ui_fmt_si_short(buf, (float)v->amp_mv / 1000.0f, "Vpp");
     case UI_GEN_ROW_OFFSET: return ui_fmt_si_short(buf, (float)v->offset_mv / 1000.0f, "V");
+    case UI_GEN_ROW_HIGH: return ui_gen_time(buf, v->high);
+    case UI_GEN_ROW_LOW: return ui_gen_time(buf, v->low);
     case UI_GEN_ROW_LOAD: return v->load50 ? "50" UI_OHM : "High-Z";
     case UI_GEN_ROW_DUTY:
     case UI_GEN_ROW_SYM: {
@@ -298,6 +330,11 @@ static void row(const ui_gen_view_t *v, uint8_t id, int y, bool sel) {
     }
 }
 
+SLOW static const char *time_card(char *out, struct gentime t) {  // as the row, rounded only when too long for the card
+    if (gfx_text_width(ui_gen_time(out, t), &font_small) > UI_KEY_W - 6) ui_fmt_si_short(out, (float)gentime_ns(t) * 1e-9f, "s");
+    return out;
+}
+
 // Past the fast flash with what the compiler puts into it, but for the two wave loops (noinline: a pass a column)
 SLOW void ui_gen_draw(const ui_gen_view_t *v) {
     gfx_clip_reset();
@@ -314,6 +351,8 @@ SLOW void ui_gen_draw(const ui_gen_view_t *v) {
     char f[24], a[24];
     if (v->editing) {
         ui_numedit_keys(&v->edit, k);
+        uint8_t id = rows[v->sel < n ? v->sel : n - 1];
+        if (id == UI_GEN_ROW_HIGH || id == UI_GEN_ROW_LOW) k[1] = (ui_key_t){"Unit", v->edit.unit, 0, true};
     } else {
         k[0] = (ui_key_t){"Wave", ui_gen_shape_label(v), 0, true};  // OpenOSC's titles
         bool rate = v->shape == UI_GEN_ARB && v->codes;  // the host's table: its sample rate, as OpenOSC's F2
@@ -324,6 +363,10 @@ SLOW void ui_gen_draw(const ui_gen_view_t *v) {
         }
         k[1] = (ui_key_t){rate ? "Sample rate" : "Frequency", f, 0, true};
         k[2] = (ui_key_t){"Amplitude", ui_fmt_si_short(a, (float)v->amp_mv / 1000.0f, "Vpp"), 0, !v->levels_fixed};
+        if (v->shape == UI_GEN_TIMED) {
+            k[1] = (ui_key_t){"High time", time_card(f, v->high), 0, true};
+            k[2] = (ui_key_t){"Low time", time_card(a, v->low), 0, true};
+        }
         k[3] = (ui_key_t){"Output", v->on ? "ON" : "OFF", v->on ? UI_GREEN : 0, true};
     }
     ui_softkeys(k, UI_KEYS_Y, UI_KEYS_H, -1);

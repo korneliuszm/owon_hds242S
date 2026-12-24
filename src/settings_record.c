@@ -33,7 +33,9 @@ _Static_assert(offsetof(struct settings, ext) == SETTINGS_V1K_LEN, "ext follows 
 _Static_assert(sizeof(struct settings_ext) == 32, "struct settings_ext has padding");
 _Static_assert(offsetof(struct settings, ser) == SETTINGS_V1L_LEN, "ser follows the 288-byte record");
 _Static_assert(sizeof(struct settings_serial) == 24, "struct settings_serial has padding");
-_Static_assert(sizeof(struct settings) == 312, "struct settings has padding");
+_Static_assert(offsetof(struct settings, timed) == SETTINGS_V1M_LEN, "timed follows the 312-byte record");
+_Static_assert(sizeof(struct settings_timed) == 16, "struct settings_timed has padding");
+_Static_assert(sizeof(struct settings) == 328, "struct settings has padding");
 _Static_assert(sizeof(struct settings) <= SLOG_MAX, "struct settings too big for a record");
 
 // The core block (the first 48 bytes): a bad one refuses the record. The later blocks check themselves.
@@ -242,6 +244,41 @@ void settings_set_serial(struct settings_serial *b, const struct scope_serial *v
     b->check = serial_check(b);
 }
 
+#define TIMED_CHECK 0x71U
+
+static uint8_t timed_check(const struct settings_timed *b) {
+    return block_check(b, offsetof(struct settings_timed, check), TIMED_CHECK);
+}
+
+static bool timed_block_valid(const void *block) {
+    struct settings_timed b;
+    memcpy(&b, block, sizeof b);
+    return b.check == timed_check(&b);
+}
+
+static struct gentime time_of(uint32_t v, struct gentime dflt) {
+    struct gentime t = {v & 0xFFFFFFU, v >> 24};
+    return gentime_ok(t) ? t : dflt;  // 0 isn't
+}
+
+static uint32_t time_word(struct gentime t, struct gentime dflt) {
+    return t.milli == dflt.milli && t.unit == dflt.unit ? 0U : t.milli | t.unit << 24;
+}
+
+bool settings_timed(const struct settings_timed *b, struct gentime *high, struct gentime *low) {
+    *high = time_of(b->high, SETTINGS_TIMED_HIGH);
+    *low = time_of(b->low, SETTINGS_TIMED_LOW);
+    return b->on == 1U;
+}
+
+void settings_set_timed(struct settings_timed *b, struct gentime high, struct gentime low, bool on) {
+    memset(b, 0, sizeof *b);
+    b->high = time_word(high, SETTINGS_TIMED_HIGH);
+    b->low = time_word(low, SETTINGS_TIMED_LOW);
+    b->on = on;
+    b->check = timed_check(b);
+}
+
 int settings_pos(const struct settings *s, int ch) {
     int n = (int8_t)(uint8_t)(s->ext.pos[ch == 2] + SCOPE_POS_DEFAULT(ch));
     return n >= -100 && n <= 100 ? n : SCOPE_POS_DEFAULT(ch);
@@ -385,7 +422,8 @@ const struct slog_block settings_blocks[] = {
     {SETTINGS_V1J_LEN, switches_valid},
     {SETTINGS_V1K_LEN, tref_valid},
     {SETTINGS_V1L_LEN, ext_block_valid},
-    {sizeof(struct settings), serial_block_valid},
+    {SETTINGS_V1M_LEN, serial_block_valid},
+    {sizeof(struct settings), timed_block_valid},
 };
 const int settings_block_count = (int)(sizeof settings_blocks / sizeof settings_blocks[0]);
 

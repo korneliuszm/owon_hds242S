@@ -80,6 +80,9 @@ bool gen_set_duty(int pct) {
     return true;
 }
 int gen_duty(void) { return duty; }
+static struct gentime times[2] = {{9000, GENTIME_MS}, {1000, GENTIME_MS}};
+bool gen_set_time(bool high, struct gentime t) { return gentime_ok(t) && (times[high] = t, true); }
+struct gentime gen_time(bool high) { return times[high]; }
 bool gen_set_freq(double hz) {
     if (hz <= 0 || hz > 25e6) return false;
     freq = hz;
@@ -102,7 +105,10 @@ static bool present = true;
 bool gen_present(void) { return present; }
 double gen_freq(void) { return freq; }
 static bool user_plays(void) { return shape == GEN_ARB && user; }
-double gen_out_freq(void) { return user_plays() ? srate / genuser_points() : freq; }
+double gen_out_freq(void) {
+    if (shape == GEN_TIMED) return 1e9 / (double)(gentime_ns(times[0]) + gentime_ns(times[1]));
+    return user_plays() ? srate / genuser_points() : freq;
+}
 bool gen_set_out_freq(double hz) {  // as gen.c's
     if (!user_plays()) return gen_set_freq(hz);
     double r = hz * genuser_points();
@@ -327,6 +333,31 @@ int main(void) {
     CHECK(expect("SOUR:RAMP:SYMM?", "50\n"));
     CHECK(err_of("SOUR:UART 9600,\"hi\"") == 0 && uart_baud == 9600);
     CHECK(err_of("SOUR:UART 9600") == SCPI_ERR_MISSING_PARAM);
+
+    // the timed pulse: seconds, kept in the unit they read best in
+    CHECK(err_of("SOUR:FUNC TIM") == 0 && shape == GEN_TIMED && expect("SOUR:FUNC?", "TIM\n"));
+    static const struct {
+        const char *arg, *reply;
+        struct gentime t;
+    } tm[] = {{"1", "1.000000e+00", {1000, GENTIME_S}}, {"29s", "2.900000e+01", {29000, GENTIME_S}},
+              {"1ms", "1.000000e-03", {1000, GENTIME_MS}}, {"0.25", "2.500000e-01", {250000, GENTIME_MS}},
+              {"1.5s", "1.500000e+00", {1500, GENTIME_S}}, {"1.0005", "1.000500e+00", {1000500, GENTIME_MS}},
+              {"12.345us", "1.234500e-05", {12345, GENTIME_US}}, {"0.000001", "1.000000e-06", {1000, GENTIME_US}},
+              {"9999.999", "9.999999e+03", {9999999, GENTIME_S}}, {"1234.5678", "1.234568e+03", {1234568, GENTIME_S}},
+              {"20.0001234", "2.000000e+01", {20000, GENTIME_S}}};
+    for (unsigned i = 0; i < sizeof tm / sizeof tm[0]; i++) {
+        char cmd[48], want[24];
+        snprintf(cmd, sizeof cmd, "SOUR:TIM:HIGH %s", tm[i].arg);
+        snprintf(want, sizeof want, "%s\n", tm[i].reply);
+        CHECK(err_of(cmd) == 0 && expect("SOUR:TIM:HIGH?", want));
+        CHECK(times[true].milli == tm[i].t.milli && times[true].unit == tm[i].t.unit);
+    }
+    CHECK(err_of("SOUR:TIM:HIGH 1") == 0 && err_of("SOUR:TIM:LOW 29") == 0 && expect("SOUR:TIM:LOW?", "2.900000e+01\n"));
+    CHECK(expect("SOUR:FREQ?", "3.333333e-02\n") && err_of("SOUR:FREQ 50") == -221);  // its times set it
+    CHECK(err_of("SOUR:TIM:LOW 0") == -222 && err_of("SOUR:TIM:LOW 900ns") == -222 && err_of("SOUR:TIM:LOW -1") == -222 &&
+          err_of("SOUR:TIM:LOW 10000") == -222 && err_of("SOUR:TIM:LOW 5V") == SCPI_ERR_DATA_TYPE &&
+          err_of("SOUR:TIM:LOW") == SCPI_ERR_MISSING_PARAM && times[false].milli == 29000);
+    CHECK(err_of("SOUR:FUNC SIN") == 0);
 
     // the output, and its power-up state (always off here)
     CHECK(expect("OUTP?", "0\n"));

@@ -557,7 +557,7 @@ SLOW static void op_set(uint16_t id, int32_t v) {
     case UI_DISP_READOUTS: readouts = v != 0; break;
     case UI_GEN_OUTPUT: gen_output(v != 0); break;
     case UI_GEN_SHAPE:
-        if (v >= GEN_SINE && v <= GEN_ARB) gen_ui_shape((enum gen_shape)v);  // the output stays, as on the generator screen
+        if (v >= GEN_SINE && v < GEN_SHAPES) gen_ui_shape((enum gen_shape)v);  // the output stays, as on the generator screen
         break;
     case UI_GEN_WAVE:  // User with no table loaded is refused
         if (v == GENWAVE_USER) gen_set_user();
@@ -662,11 +662,12 @@ static bool op_enabled(uint16_t id) {
     case UI_CH2_ON: case UI_CH1_VDIV: case UI_CH2_VDIV: case UI_TB_SCALE: case UI_TRIG_EDGE:
     case UI_TRIG_SWEEP: case UI_TRIG_SAVE: case UI_DISP_READOUTS: case UI_SYS_BRIGHTNESS: case UI_SYS_ABOUT:
     case UI_GEN_OUTPUT: case UI_SYS_DIM: case UI_SYS_AUTOOFF: case UI_SYS_DEFAULTS: case UI_SYS_WAKE: case UI_SYS_SCHEME:
-    case UI_GEN_FREQ: case UI_GEN_AMP: case UI_GEN_OFFSET: case UI_GEN_SHAPE: case UI_DEC_PROTO:
+    case UI_GEN_AMP: case UI_GEN_OFFSET: case UI_GEN_SHAPE: case UI_DEC_PROTO:
         return true;
     case UI_DEC_AUTO_UART: return decode_proto() == DECODE_UART || decode_proto() == DECODE_RS232 || decode_proto() == DECODE_RS485 || decode_proto() == DECODE_MODBUS;
     case UI_GEN_LOAD: return !gen_levels_fixed();
     case UI_GEN_WAVE: return gen_shape_now() == GEN_ARB;
+    case UI_GEN_FREQ: return gen_shape_now() != GEN_TIMED;  // its times are set on the generator screen
 #ifdef BOARD_HDS242S_V12
     case UI_DEC_DIAG: return decode_proto() == DECODE_MODBUS;
 #endif

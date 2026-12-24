@@ -20,7 +20,7 @@
 #include "ui_time.h"
 #include "usb.h"
 
-_Static_assert((int)UI_GEN_ARB == (int)GEN_ARB && (int)UI_GEN_SHAPES == (int)GEN_ARB + 1, "the screen's shapes are gen.h's");
+_Static_assert((int)UI_GEN_TIMED == (int)GEN_TIMED && (int)UI_GEN_SHAPES == (int)GEN_SHAPES, "the screen's shapes are gen.h's");
 
 #define DRAW_MS 50U  // at most 20 frames a second, as the other screens
 #define CHECK_MS 10U
@@ -33,6 +33,7 @@ static uint32_t last_draw, last_check, toast_until;
 static uint8_t sel;     // index into ui_gen_rows()
 static bool editing;
 static ui_numedit_t edit;
+static uint32_t edit_unit;  // GENTIME_*, while a time is edited
 
 // System opens the shared System page (the screen shows all the generator's own settings)
 static int32_t sys_get(uint16_t id) {
@@ -59,7 +60,11 @@ static const struct {
     [UI_GEN_ROW_DUTY] = {1, 99, 0, 2, "%", false},
     [UI_GEN_ROW_SYM] = {0, 100, 0, 3, "%", false},
     [UI_GEN_ROW_RATE] = {GENUSER_RATE_MIN, GENUSER_RATE_MAX, 0, 8, "S/s", true},
+    [UI_GEN_ROW_HIGH] = {1, GENTIME_MILLI_MAX, 3, 7, "s", false},  // the timed pulse's: the least and the unit as edited
+    [UI_GEN_ROW_LOW] = {1, GENTIME_MILLI_MAX, 3, 7, "s", false},
 };
+
+static bool is_time(uint8_t row) { return row == UI_GEN_ROW_HIGH || row == UI_GEN_ROW_LOW; }
 
 static bool user_plays(void) { return gen_shape_now() == GEN_ARB && gen_user(); }
 
@@ -71,6 +76,7 @@ int32_t gen_ui_value(uint8_t row) {
     case UI_GEN_ROW_OFFSET: return (int32_t)gen_offset_mv();
     case UI_GEN_ROW_DUTY: return gen_duty();
     case UI_GEN_ROW_SYM: return gen_symmetry();
+    case UI_GEN_ROW_HIGH: case UI_GEN_ROW_LOW: return (int32_t)gen_time(row == UI_GEN_ROW_HIGH).milli;
     default: return 0;
     }
 }
@@ -86,6 +92,7 @@ void gen_ui_apply(uint8_t row, int32_t v) {
     case UI_GEN_ROW_OFFSET: gen_set_offset(v); break;
     case UI_GEN_ROW_DUTY: gen_set_duty((int)v); break;
     case UI_GEN_ROW_SYM: gen_set_symmetry((int)v); break;
+    case UI_GEN_ROW_HIGH: case UI_GEN_ROW_LOW: gen_set_time(row == UI_GEN_ROW_HIGH, (struct gentime){(uint32_t)v, edit_unit}); break;
     default: break;
     }
 }
@@ -110,6 +117,8 @@ static void fill(ui_gen_view_t *v) {
     v->offset_mv = (int32_t)gen_offset_mv();
     v->duty = (uint8_t)gen_duty();
     v->symmetry = (uint8_t)gen_symmetry();
+    v->high = gen_time(true);
+    v->low = gen_time(false);
     v->arb = (uint8_t)gen_arb();
     if (user_plays()) {
         v->codes = genuser_codes();
@@ -172,7 +181,13 @@ static void begin_edit(uint8_t row) {
     int32_t lo = nums[row].min, hi = nums[row].max;  // amplitude and offset: their limits at the load
     if (row == UI_GEN_ROW_AMP) hi = (int32_t)gen_amp_max_mv();
     if (row == UI_GEN_ROW_OFFSET) hi = (int32_t)gen_offset_max_mv(), lo = -hi;
-    ui_numedit_begin(&edit, gen_ui_value(row), lo, hi, nums[row].decimals, nums[row].digits, nums[row].unit);
+    const char *unit = nums[row].unit;
+    if (is_time(row)) {
+        edit_unit = gen_time(row == UI_GEN_ROW_HIGH).unit;
+        lo = (int32_t)gentime_milli_min(edit_unit);
+        unit = ui_gen_time_units[edit_unit];
+    }
+    ui_numedit_begin(&edit, gen_ui_value(row), lo, hi, nums[row].decimals, nums[row].digits, unit);
     if (nums[row].grid) ui_numedit_grid(&edit);
     editing = true;
 }
@@ -185,11 +200,26 @@ static void select_row(uint8_t want) {
     }
 }
 
-// Settings change as they are edited, as in the scope's menus; a refused value snaps back to gen.c's
+// The number stays and its unit changes: 1 ms, 1 s, 1 us
+static void next_unit(void) {
+    edit_unit = (edit_unit + 1U) % GENTIME_UNITS;
+    edit.unit = ui_gen_time_units[edit_unit];
+    edit.min = (int32_t)gentime_milli_min(edit_unit);
+    if (edit.value < edit.min) edit.value = edit.min;
+}
+
+// Settings change as they are edited, as in the scope's menus; a refused value snaps back to gen.c's. The timed pulse's
+// times change only with Apply: every value on the way would play, on a circuit that may count or act on each pulse
 static void edit_key(int key, uint32_t now) {
     uint8_t row = row_at(sel);
+    if (is_time(row) && key == KEY_F2) {
+        next_unit();
+        return;
+    }
     int r = ui_numedit_key(&edit, key);
-    if (r == UI_EDIT_CHANGED || r == UI_EDIT_CANCEL) {
+    if (is_time(row)) {
+        if (r == UI_EDIT_DONE) gen_ui_apply(row, edit.value);
+    } else if (r == UI_EDIT_CHANGED || r == UI_EDIT_CANCEL) {
         gen_ui_apply(row, edit.value);
         edit.value = gen_ui_value(row);
     }
@@ -240,16 +270,18 @@ void gen_ui_key(int key, uint32_t now) {
         select_row(UI_GEN_ROW_SHAPE);
         shape_step(1);
         break;
-    case KEY_F2: {  // the host's table: its sample rate, in the frequency's place
-        uint8_t r = user_plays() ? UI_GEN_ROW_RATE : UI_GEN_ROW_FREQ;
+    case KEY_F2: {  // the host's table: its sample rate, in the frequency's place; the timed pulse: its times on F2 and F3
+        uint8_t r = view.shape == UI_GEN_TIMED ? UI_GEN_ROW_HIGH : user_plays() ? UI_GEN_ROW_RATE : UI_GEN_ROW_FREQ;
         select_row(r);
         begin_edit(r);
         break;
     }
-    case KEY_F3:
-        select_row(UI_GEN_ROW_AMP);
-        begin_edit(UI_GEN_ROW_AMP);
+    case KEY_F3: {
+        uint8_t r = view.shape == UI_GEN_TIMED ? UI_GEN_ROW_LOW : UI_GEN_ROW_AMP;
+        select_row(r);
+        begin_edit(r);
         break;
+    }
     case KEY_F4: case KEY_PLAY: case KEY_AUTO: output_toggle(now); break;
     case KEY_BACK: view.toast[0] = 0; break;
     default: force = false; break;

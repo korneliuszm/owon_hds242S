@@ -6,6 +6,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "gentime.h"
+
 // One limit for every shape (owner, 2026-12-21). The sine (stock 10): -1.6 dB there on the HDS25S, spurs under -36 dB
 // (Tools-Bench hds25s/results/bandwidth.md). The others are far from their shape that high: 5 DAC samples a period,
 // edges 10-20 ns.
@@ -18,7 +20,9 @@
 // Values up to GEN_PULSE are the FPGA engine numbers; GEN_ARB is a library shape (genwave.h) or the host's table
 // (genuser.h) on the table engine
 // GEN_TRI is the ramp engine at 50 %, whatever the ramp's own symmetry (2026-12-14: OpenOSC's SOUR:FUNC TRI)
-enum gen_shape { GEN_SINE, GEN_SQUARE, GEN_RAMP, GEN_PULSE, GEN_TRI, GEN_ARB };
+// GEN_TIMED is a pulse given by its high and its low time (gen_set_time) on the square's engine, which holds each level
+// for a 48-bit count of 8 ns: exact at any ratio, where the table's pulse has 8192 steps a period
+enum gen_shape { GEN_SINE, GEN_SQUARE, GEN_RAMP, GEN_PULSE, GEN_TRI, GEN_ARB, GEN_TIMED, GEN_SHAPES };
 
 // Our gateware's generator group (scope_gen_group), opened by gen_init and kept open; before gen_init. NULL: none.
 void gen_set_group(int (*group)(bool open));
@@ -37,6 +41,10 @@ int gen_symmetry(void);
 bool gen_uart(const char *text, long baud);  // ours: 8N1 frames of text (1-64 bytes) as a decode test source
 bool gen_set_duty(int pct);       // pulse: high time in percent, 1-99 (stock's :FUNCtion:DTYCycle)
 int gen_duty(void);
+// The timed pulse's high or low time; false for one gentime_ok refuses. While it plays, a new time counts from the next
+// edge; a shorter one in place of more than a second brings that edge at once.
+bool gen_set_time(bool high, struct gentime t);
+struct gentime gen_time(bool high);
 bool gen_set_arb(int w);          // the library shape GEN_ARB plays (enum genwave); false for an unknown one
 int gen_arb(void);
 // GEN_ARB plays the host's table (genuser.h) instead: false while none is loaded. gen_set_arb goes back to the library.
@@ -46,10 +54,10 @@ bool gen_user(void);
 void gen_user_loaded(void);       // a new table was taken: GEN_ARB plays it (at once if it is playing)
 bool gen_set_srate(double sps);   // the table's sample rate, whole S/s within genuser.h's limits; not saved
 uint32_t gen_srate(void);
-double gen_out_freq(void);        // what the output repeats at: the table's rate / points, else gen_freq()
+double gen_out_freq(void);        // what the output repeats at: the table's rate / points, the timed pulse's times, else gen_freq()
 bool gen_set_out_freq(double hz); // the table playing: the rate that repeats it at HZ (rounded); else gen_set_freq
 double gen_freq_max(enum gen_shape s);  // the shape's limit in Hz
-bool gen_set_freq(double hz);     // false outside (0, the shape's limit]
+bool gen_set_freq(double hz);     // false outside (0, the shape's limit]; the timed pulse has none: kept for the others
 double gen_freq_clamp(double hz); // hz within the current shape's limit (menus)
 bool gen_set_amplitude(long mv);  // Vpp at the load; false outside the limits or with a fallback record
 bool gen_set_offset(long mv);     // at the load

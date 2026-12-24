@@ -6,6 +6,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "gentime.h"
 #include "ilv.h"
 #include "settings_log.h"
 
@@ -66,6 +67,16 @@ struct settings_serial {
     uint8_t spare[11];         // zero
     uint8_t check;             // settings_serial_seal's
 };
+
+// The generator's timed pulse (2026-12-24), zeros the defaults
+struct settings_timed {
+    uint32_t high, low;  // gentime.h's thousandths, its unit in bits 24-25; 0: the default
+    uint8_t on;          // 1: it is the shape while gen_shape holds the pulse, which older builds play
+    uint8_t check;       // settings_set_timed's
+    uint8_t spare[6];    // zero, any content accepted: for later fields of this block
+};
+#define SETTINGS_TIMED_HIGH ((struct gentime){1000, GENTIME_MS})  // 1 ms in every 10
+#define SETTINGS_TIMED_LOW ((struct gentime){9000, GENTIME_MS})
 
 // Laid out without padding, so two copies compare with memcmp
 struct settings {
@@ -130,6 +141,7 @@ struct settings {
     uint8_t tb_fine[2];
     struct settings_ext ext;  // offset 256 (2026-12-21); 0.20.0 to 0.21.1 leave it out and load all before it
     struct settings_serial ser;  // offset 288 (2026-12-23)
+    struct settings_timed timed;  // offset 312 (2026-12-24)
 };
 #define SETTINGS_MEAS_CORE 9U  // panel rows meas_on keeps: 0.6 refuses a record with more
 #define SETTINGS_METER_FUNC_TEMP 13U  // the removed thermocouple function: a record with it starts in DC V
@@ -157,6 +169,7 @@ struct settings {
 #define SETTINGS_V1J_LEN 252U // the record before `tref`
 #define SETTINGS_V1K_LEN 256U // the record before `ext`: 0.20.0's to 0.21.1's
 #define SETTINGS_V1L_LEN 288U // the record before `ser`
+#define SETTINGS_V1M_LEN 312U // the record before `timed`
 #define SETTINGS_LOOP_HIGH 1000  // loop_high is kept less this, meterloop.h's default
 
 // Our gateware's trims as scope.c takes them: none (false) if the block fails its check
@@ -172,6 +185,8 @@ void settings_ext_seal(struct settings_ext *e);
 struct scope_serial;
 bool settings_serial(const struct settings_serial *b, struct scope_serial *v);  // its settings; true: UART is the type
 void settings_set_serial(struct settings_serial *b, const struct scope_serial *v, bool on, bool ac);  // sealed
+bool settings_timed(const struct settings_timed *b, struct gentime *high, struct gentime *low);  // true: it is the shape
+void settings_set_timed(struct settings_timed *b, struct gentime high, struct gentime low, bool on);  // sealed
 // Dim after's choice (powermgr.h). 0.20.0 to 0.21.1 refuse a whole record whose core `dim` is past 3 (5 min), so that
 // stands for the longer ones, and dim_more counts only while it does: a choice an older build made wins
 #define SETTINGS_DIMS_CORE 4U

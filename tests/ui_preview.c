@@ -710,6 +710,29 @@ static void gen_screens(const char *dir) {
     ui_gen_draw(&g);
     save(dir, "gen-triangle");
 
+    memset(&g, 0, sizeof g);  // the timed pulse: 1 s every 30 s, 0 to 5 V, its low time being edited
+    g.battery = 80;
+    g.on = true;
+    g.shape = UI_GEN_TIMED;
+    g.high = (struct gentime){1000, GENTIME_S};
+    g.low = (struct gentime){29000, GENTIME_S};
+    g.amp_mv = 5000;
+    g.offset_mv = 2500;
+    g.sel = 1;
+    ui_gen_draw(&g);
+    save(dir, "gen-timed");
+    g.sel = 2;
+    g.editing = true;
+    ui_numedit_begin(&g.edit, 29000, 1, GENTIME_MILLI_MAX, 3, 7, ui_gen_time_units[GENTIME_S]);
+    ui_gen_draw(&g);
+    save(dir, "gen-timed-edit");
+    g.editing = false;
+    g.high = (struct gentime){1234567, GENTIME_MS};
+    g.low = (struct gentime){GENTIME_MILLI_MAX, GENTIME_S};
+    g.load50 = true;
+    ui_gen_draw(&g);
+    save(dir, "gen-timed-long");
+
     memset(&g, 0, sizeof g);  // a 50 ohm load selected: figures at the load, 50 ohm in the status bar
     g.battery = 80;
     g.on = true;

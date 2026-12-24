@@ -64,7 +64,7 @@ extern const char *const ui_sweep_names[];     // Auto, Normal, Single
 extern const char *const ui_warn_colours[];    // the meter's reading while warning: Default (unchanged), then seven colours
 extern const uint8_t ui_warn_colour_ids[];     // their gfx colours (Default: 0, the reading's own)
 extern const char *const ui_dbm_refs[];        // Meter > dBm: OFF, 50 ohm, 600 ohm (meterfmt_dbm_ohms' order)
-extern const char *const ui_shape_names[];     // Sine, Square, Ramp, Pulse, Triangle, Arb (a library shape)
+extern const char *const ui_shape_names[];     // Sine, Square, Ramp, Pulse, Triangle, Arb (a library shape), Timed (the pulse by its times)
 extern const char *const ui_avg_names[];       // 2x ... 32x: row i is 2^(i + 1) captures
 extern const char *const ui_span_names[];      // Screen, Record (Measure > Span)
 extern const char *const ui_scheme_names[];    // Standard, High contrast (System > Colours)

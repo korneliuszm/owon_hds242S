@@ -173,11 +173,11 @@ int main(void) {
     const struct settings w = user_record();
     struct settings r;
     CHECK(ilv_valid(&defaults.ilv) && ilv_valid(&w.ilv));
-    CHECK(settings_block_count == 13 && settings_blocks[0].end == 48 && settings_blocks[1].end == 112 &&
+    CHECK(settings_block_count == 14 && settings_blocks[0].end == 48 && settings_blocks[1].end == 112 &&
           settings_blocks[2].end == 120 && settings_blocks[3].end == 128 && settings_blocks[4].end == 136 &&
           settings_blocks[5].end == 144 && settings_blocks[6].end == 168 && settings_blocks[7].end == 232 &&
           settings_blocks[8].end == 248 && settings_blocks[9].end == 252 &&
-          settings_blocks[10].end == 256 && settings_blocks[11].end == 288 && settings_blocks[12].end == sizeof(struct settings));
+          settings_blocks[10].end == 256 && settings_blocks[11].end == 288 && settings_blocks[12].end == 312 && settings_blocks[13].end == sizeof(struct settings));
 
     // This build's own record: every block
     CHECK(store(&fl, &w, sizeof w));
@@ -374,7 +374,7 @@ int main(void) {
     CHECK(store(&fl, &tp, sizeof tp) && load(&fl, &r, &defaults) == ALL && r.tref == 1);
 
     // The block past 256 (2026-12-21), with its check over every byte of it
-    CHECK(offsetof(struct settings, ext) == 256 && offsetof(struct settings, ser) == 288 && sizeof(struct settings) == 312 && sizeof(struct settings) <= SLOG_MAX);
+    CHECK(offsetof(struct settings, ext) == 256 && offsetof(struct settings, ser) == 288 && offsetof(struct settings, timed) == 312 && sizeof(struct settings) == 328 && sizeof(struct settings) <= SLOG_MAX);
     struct settings e = w;
     e.tref = 1, e.interp = 1, e.vernier = 1;
     CHECK(settings_ext_valid(&e.ext) && settings_clamp_factor(&e) == METERCLAMP_DEFAULT);  // zeros
@@ -408,7 +408,7 @@ int main(void) {
         CHECK(store(&fl, &u, sizeof u) && load(&fl, &r, &defaults) == ALL && settings_serial(&r.ser, &sb) && !memcmp(&ser, &sb, sizeof ser));
         CHECK(load_v0_21(&fl, &r, &defaults) == 11 && memcmp(&r, &e, SETTINGS_V1K_LEN) == 0);
     }
-    CHECK(store(&fl, &u, SETTINGS_V1L_LEN) && load(&fl, &r, &defaults) == ALL - 1 && !settings_serial(&r.ser, &sb) && !memcmp(&r.ext, &e.ext, sizeof e.ext));
+    CHECK(store(&fl, &u, SETTINGS_V1L_LEN) && load(&fl, &r, &defaults) == ALL - 2 && !settings_serial(&r.ser, &sb) && !memcmp(&r.ext, &e.ext, sizeof e.ext));
     for (unsigned i = 0; i < 8 * sizeof u.ser; i++) {
         struct settings bad = u;
         ((uint8_t *)&bad.ser)[i / 8] ^= (uint8_t)(1U << i % 8);
@@ -419,6 +419,23 @@ int main(void) {
                                   .event = SCOPE_SE_COUNT + 1, .qual = SCOPE_SQ_COUNT, .value = 7, .ascii = 2};
     CHECK(!settings_serial(&unknown, &sb) && sb.event == SCOPE_SE_DATA && sb.qual == 0 && sb.value == 7 && !sb.ascii &&
           sb.burst == 0 && sb.idle_us == SCOPE_SER_IDLE_US);
+    // The timed pulse's block: zeros the defaults, times back in their units, an unknown one its default, damage the defaults
+    struct gentime hi, lo;
+    CHECK(!settings_timed(&w.timed, &hi, &lo) && gentime_ns(hi) == 1000000 && gentime_ns(lo) == 9000000);
+    settings_set_timed(&u.timed, hi, lo, false);
+    CHECK(memcmp(&u.timed, &w.timed, sizeof u.timed) == 0);
+    settings_set_timed(&u.timed, (struct gentime){GENTIME_MILLI_MAX, GENTIME_S}, (struct gentime){1000, GENTIME_US}, true);
+    CHECK(store(&fl, &u, sizeof u) && load(&fl, &r, &defaults) == ALL && settings_timed(&r.timed, &hi, &lo));
+    CHECK(hi.milli == GENTIME_MILLI_MAX && hi.unit == GENTIME_S && lo.milli == 1000 && lo.unit == GENTIME_US);
+    CHECK(store(&fl, &u, SETTINGS_V1M_LEN) && load(&fl, &r, &defaults) == ALL - 1 && !settings_timed(&r.timed, &hi, &lo) && !memcmp(&r.ser, &u.ser, sizeof u.ser));
+    for (unsigned i = 0; i < 8 * (offsetof(struct settings_timed, check) + 1); i++) {
+        struct settings bad = u;
+        ((uint8_t *)&bad.timed)[i / 8] ^= (uint8_t)(1U << i % 8);
+        CHECK(store(&fl, &bad, sizeof bad) && load(&fl, &r, &defaults) == ALL - 1);
+        CHECK(memcmp(&r, &u, SETTINGS_V1M_LEN) == 0 && !settings_timed(&r.timed, &hi, &lo) && lo.milli == 9000);
+    }
+    struct settings_timed strange = {.high = 999, .low = 3U << 24 | 5000, .on = 2};  // under 1 us; no such unit
+    CHECK(!settings_timed(&strange, &hi, &lo) && hi.milli == 1000 && hi.unit == GENTIME_MS && lo.milli == 9000 && lo.unit == GENTIME_MS);
     // Dim after's two longest: 5 min in the core, which the builds before take, and the choice here while the core says so
     struct settings d = e;
     for (unsigned c = 0; c < PM_DIM_CHOICES; c++) {

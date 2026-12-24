@@ -198,7 +198,7 @@ add_test(NAME view COMMAND test_view)
 # test_gw_fault: gwfault.c's recovery from a lost PLL lock, a reset and a shut lock, and its bounds.
 # test_gw_selfcal: both steps of self calibration with trims of our gateware's own, and every setting back.
 # test_gw_serial: the UART trigger on frames into the ADC, checked against the decoder's reading of the record.
-# test_gw_gen: gen.c's tables fill every entry; the triangle after a pulse has no sample out of step.
+# test_gw_gen: gen.c's tables fill every entry; the triangle after a pulse has no sample out of step; the timed pulse.
 # Each runs on the design as built (gw_model) or, where it waits for frames and milliseconds more than it measures them,
 # on the quick model (gw_model.h); a part named in both lists on both, the second as <name>_quick.
 include(${CMAKE_CURRENT_SOURCE_DIR}/gw_model.cmake)
@@ -246,7 +246,7 @@ set(gw_quick_gw_fast glitch kept kept_edges spacing persist persist_moves persis
 set(gw_quick_gw_avg run+older single stops changes auto edges timebases)
 set(gw_quick_gw_trgout terminal gen_out source+older bench)
 set(gw_quick_gw_serial data errors automatic interleaved refused words)
-set(gw_quick_gw_gen tables triangle)
+set(gw_quick_gw_gen tables triangle timed)
 set(gw_quick_gw_seg single ring reads shown+older modes)
 set(gw_quick_gw_scpi interleave mdep_told after_change view_window view_curve fine_vdiv steady_origin points_long between_channels)
 set(gw_quick_gw_zoom zoom tref move clipped formats roll sweep fine fine_vdiv none_yet)

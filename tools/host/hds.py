@@ -96,7 +96,7 @@ def cmd_dmm(s: HDS25S, a):
 
 def cmd_awg(s: HDS25S, a):
     s.awg_set(a.mode, a.freq, a.ampl, a.offs, {"on": True, "off": False}.get(a.output), duty=a.duty,
-              symmetry=a.symmetry)
+              symmetry=a.symmetry, high=a.high, low=a.low)
     time.sleep(0.3)
     for k, v in s.awg_get().items():
         print(f"{k:8} {v}")
@@ -166,6 +166,8 @@ def main():
     w.add_argument("--output", choices=["on", "off"])
     w.add_argument("--duty", type=float, help="%%, PULS only")
     w.add_argument("--symmetry", type=float, help="%% rising, RAMP only")
+    w.add_argument("--high", type=float, help="high time in seconds, TIM only")
+    w.add_argument("--low", type=float, help="low time in seconds, TIM only")
     st = sub.add_parser("set", help="change scope settings, then show status")
     st.add_argument("--timebase", help="s/div, e.g. 200us or 2e-4 (the nearest of the scope's steps)")
     st.add_argument("--offset-s", type=float, help="horizontal position of the trigger point, seconds")
