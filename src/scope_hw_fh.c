@@ -193,8 +193,8 @@ struct layout {
 // The view as TRACE_START0-POS_B and STEP_FINE hold it
 struct look {
     uint32_t start, step;
-    uint32_t curve;  // TRACE_INTERP: 0 lines, else the s/div the curve is drawn at, ns
-    uint16_t gain[2], pos[2], ctrl;
+    uint32_t curve;  // TRACE_INTERP bit 0: 0 lines, else the s/div the curve is drawn at, ns
+    uint16_t gain[2], pos[2], ctrl, thin;  // thin: TRACE_INTERP bit 1
 };
 
 // What places the trace: persistence starts again when any of it changes
@@ -206,7 +206,7 @@ struct placed {
     int16_t pos[2];
     uint8_t input[2], bwl[2];
     uint8_t ch2, source, edge, coupling, kind, when, peak, hres, trims, nrej, gen;  // hres: 1, or 2 + an average's log2 N
-    uint8_t curve;    // drawn, not only set
+    uint8_t curve;    // drawn, not only set; bit 1 the thin pen
     uint8_t ser[2];   // no padding: compared whole
 };
 _Static_assert(sizeof(struct placed) == 64, "no padding");
@@ -238,6 +238,7 @@ static struct {
     bool can_extremes;        // and its EXTREMES: FMAX, FMIN
     bool can_persist;         // and TRACE_PERSIST
     bool can_sinc, lines;     // and TRACE_INTERP; Interpolation Linear
+    bool can_thin, thin;      // and its bit 1; Thin trace
     uint32_t set_curve;       // `look`'s curve as the pass on the screen, so MEAS, has it (set_note)
     bool live;                // the setup's captures follow by themselves, a frame's drawn as one picture
     bool joined;              // a record came since the view was last written: LIVE's picture has one of it
@@ -505,7 +506,7 @@ static void placed_now(struct placed *p) {
                          .kind = sc.trig.kind, .nrej = sc.trig.nrej, .gen = sc.trig.gen,
                          .when = sc.trig.when, .peak = fh.peak,
                          .hres = fh.avg ? (uint8_t)(2U + fh.avg_log2) : fh.hres, .trims = fh.trims,
-                         .curve = fh.look.curve != 0};
+                         .curve = (uint8_t)((fh.look.curve != 0) | fh.look.thin << 1)};
     if (sc.trig.kind == SCOPE_TK_SERIAL) placed_serial(p);
     for (unsigned k = 0; k < (sc.ch2.on ? 2U : 1U); k++) {
         const struct chan *c = k ? &sc.ch2 : &sc.ch1;
@@ -829,6 +830,7 @@ static void look_of(struct look *o) {
     o->start = (uint32_t)(int32_t)s;
     o->step = st;
     o->curve = curved(&v) ? (uint32_t)timebase_ns(v.tb) : 0;
+    o->thin = fh.can_thin && fh.thin;
     for (int k = 0; k < 2; k++) {
         const struct chan *c = k ? &sc.ch2 : &sc.ch1;
         uint32_t was = scope_priv_range_mv(scope_priv_rec_range(c)) * 1000U;  // running, its range: 1 but for a fine V/div
@@ -859,7 +861,7 @@ static void view_write(void) {
         put((uint8_t)(R_TRACE_GAIN_A + k), o.gain[k]);
         put((uint8_t)(R_TRACE_POS_A + k), o.pos[k]);
     }
-    if (fh.can_sinc) put(R_TRACE_INTERP, o.curve != 0);
+    if (fh.can_sinc) put(R_TRACE_INTERP, (uint16_t)((o.curve != 0) | o.thin << 1));
     fh.ctrl = o.ctrl;
     fh.look = o;
     if (!fh.run && fh.seg.all) segs_draw();
@@ -1361,6 +1363,12 @@ SLOW static void fh_sinc(bool on) {
     fh.lines = !on;
     look_of(&o);
     if (!o.curve != !fh.look.curve) view_write();  // else nothing on the screen changes
+}
+
+static bool fh_can_thin(void) { return fh.can_thin; }
+SLOW static void fh_thin(bool on) {
+    fh.thin = on;
+    if (fh.look.thin != on) view_write();
 }
 
 // Persistence takes the picture on screen alone; a picture kept after a Stop gives way to the last capture; an average
@@ -1938,7 +1946,7 @@ static unsigned fh_ref_slots(void) { return fh.off ? 0U : REF_SLOTS; }  // anoth
 
 // UNLOCK carries the map's version: a gateware of another stays locked, its hardware groups shut
 static void fh_init(void) {
-    bool peak = fh.peak, hres = fh.hres, avg = fh.avg, persist = fh.persist, lines = fh.lines;
+    bool peak = fh.peak, hres = fh.hres, avg = fh.avg, persist = fh.persist, lines = fh.lines, thin = fh.thin;
     uint8_t avg_log2 = fh.avg_log2, segs = fh.segs;
     uint32_t depth = fh.depth;
     bool down = fh.down;
@@ -1949,6 +1957,7 @@ static void fh_init(void) {
     fh.avg_log2 = avg_log2;
     fh.persist = persist;
     fh.lines = lines;
+    fh.thin = thin;
     fh.depth = depth;
     fh.ref_idx = 0xFFFFU;  // a core-only reset may find REF_IDX anywhere
     uint16_t version = fpga_read(R_VERSION);
@@ -1982,6 +1991,7 @@ static void fh_init(void) {
     fh.can_extremes = (have & SCOPE_HW_F_EXTREMES) != 0;
     fh.can_persist = (have & SCOPE_HW_F_PERSIST) != 0;
     fh.can_sinc = (have & SCOPE_HW_F_INTERP) != 0;
+    fh.can_thin = fh.can_sinc && (have & SCOPE_HW_F_THIN);
     fh.can_trgout = (have & SCOPE_HW_F_TRGOUT) != 0;
     sc.trig.gen = sc.trig.gen && fh.can_trgout;
     fh.can_serial = (have & SCOPE_HW_F_SERIAL) != 0;
@@ -2156,6 +2166,8 @@ const struct scope_hw scope_hw_fh = {
     .persist = fh_persist,
     .can_sinc = fh_can_sinc,
     .sinc = fh_sinc,
+    .can_thin = fh_can_thin,
+    .thin = fh_thin,
     .clear = fh_clear,
     .set_depth = fh_set_depth,
     .capture = fh_capture,

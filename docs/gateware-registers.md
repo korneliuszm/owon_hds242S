@@ -144,7 +144,7 @@ is drawn whole (roll's screen holds 6,000). Before that first wrap, as for any r
 / 65536, rounded down; column c's centre is x = 12 + c, so the point at x is START + (c + 1/2) x STEP (a trigger on
 x 160 needs START = its point - 148.5 x STEP). The pen is 3 pixels square, *likely* as stock's (its two real
 screenshots fit it best but not exactly). With TRACE_INTERP bit 1 it is one pixel: a column's own span, no row or
-column wider; the line's middle stays where it is. A span reaching past rows 20-219 is cut there, and one wholly outside them
+column wider, its middle where the wide pen's is. A span reaching past rows 20-219 is cut there, and one wholly outside them
 is drawn along that edge row (our choice, to be compared with stock); x 11 and 12 get no pen from columns before 0.
 CH1 is drawn over CH2. To change the view: write D1-D8 and DD, then TRACE_CTRL; bit 6 tells when it shows. A pass takes a clock
 a point: up to about 270 us for two channels, 530 us for one channel and interleaved (65,536 points), all before

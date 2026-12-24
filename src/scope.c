@@ -700,6 +700,15 @@ SLOW bool scope_set_sinc(bool on) {
     scope_hw->sinc(on);
     return true;
 }
+static bool thin;
+bool scope_can_thin(void) { return scope_hw->can_thin && scope_hw->can_thin(); }
+bool scope_thin(void) { return thin; }
+SLOW bool scope_set_thin(bool on) {
+    if (!scope_can_thin()) return false;
+    thin = on;
+    scope_hw->thin(on);
+    return true;
+}
 bool scope_can_clear(void) { return scope_hw->clear != 0; }
 SLOW bool scope_clear_display(void) {
     if (!scope_hw->clear) return false;

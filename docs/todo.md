@@ -135,8 +135,7 @@ A portable scope: Bode, X-Y, math, masks and the pulse-width or runt trigger are
 the USB drive is built (item 10 above).
 
 - **The HDS242S with a 1 MB MCU:** done here for the MCU firmware (`FREEHDS_BOARD=HDS242S_V12`, `hds242s/docs/port-v12-differences.md`).
-  Our FPGA image runs on it (the note's "Our gateware" section). Left: a thinner trace line (stock V12's averages 1.3 rows on a quiet line, ours 4.2; the gateware's TRACE_INTERP bit 1 draws one pixel, simulated, not built:
-  TD 4.6.8 can't, and the firmware doesn't set it yet), V12's stock CRC in the installer, `tools/re/backup.py` for 1 MB, and the browser flasher.
+  Our FPGA image runs on it (the note's "Our gateware" section). Thin trace too (release `thin-trace-test1`, BUILD 3F13C152, 2026-12-24: a line at GND 3.0 rows off and 1.0 on). Left: V12's stock CRC in the installer, `tools/re/backup.py` for 1 MB, and the browser flasher.
 - **An FFT on the scope: built 2026-12-20 for the HDS242S V12 (`src/fft.c`, `src/fft_app.c`; [scpi.md](scpi.md#fft)); still open: stored settings, THD readout, `WAV:SPEC?`, other models. Original plan (owner, 2026-12-05):** Fyfar's OpenOSC Panel has one
   (its `src/views/ScopeFft.tsx`); this is for use away from a computer. Plan: a full-screen MCU-drawn view (the FPGA
   draws the trace; we can only overlay), from a record read a few times a second or on Single (a read stops the
@@ -146,6 +145,9 @@ the USB drive is built (item 10 above).
   buffer (16 KB) fits; the 8,064 B record buffer is gated in `res.c`; hot flash 18,256 B free (`_fast_end`
   `0x0803B8B0`): FFT code fits, twiddle tables go in RAM or cold flash; the image 255,884 of 358,400 B then (layout V2; 391,168 B since V3).
   Open: whether a channel whose FPGA trace is off keeps acquiring (then the spectrum could share the grid).
+- **Thin trace** (issue #10): built and checked on an HDS242S 2026-12-24 ([gateware-firmware.md](gateware-firmware.md#thin-trace)). Left: a release with its image.
+- **A rare pulse bright instead of dim** for up to 2 s after Persistence is switched on, now and then (HDS242S, 2026-12-24: 2 of 55 tries with image 0D95FD02, 6 of 78
+  with 3F13C152, 4 pictures each): cause not found. `featcheck.py`'s `dim` can fail by it on a good image.
 - **sin(x)/x interpolation** (owner, 2026-12-21): built and checked on an HDS242S ([gateware-firmware.md](gateware-firmware.md#interpolation)). Left:
   - The bumps on fast slopes with one channel, in both modes: run Self calibration under our gateware (its image step matches the ADC's halves) and look again.
   - A fast edge without the probe (5 ns, one and two channels): the ringing against the computed 4 and 12 %.

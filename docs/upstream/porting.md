@@ -81,6 +81,8 @@ only in the parts that leave the decision standing.
 | 2026-12-22 | Done: the fork is on panel 0.55.1, FreeHDS an adapter on its capability record (`src/caps/freehds.ts`), so `OPENOSC_LEVEL` no longer decides what the panel shows; the level stays 0.23.7 | Owner: bring the fork up to date ([panel.md](../panel.md)) |
 | 2026-12-22 | OpenOSC's Recorder is not taken (a view that plots one scope or meter measurement and saves it, 0.24); `SYST:KEY HOLD+MODE` stays `-224` | Owner, PR #6: the meter's trend and log cover most of it, and the panel never sends the key. A scope measurement over hours, if ever wanted, goes into the existing log |
 | 2026-12-22 | Waveform clone (a captured signal into the arbitrary generator) is not taken on the scope | Owner, PR #6: the panel's Arbitrary page makes a table from the trace on the screen |
+| 2026-12-24 | The fork takes panel 0.56.0 at once and hides the decoders FreeHDS doesn't have (DMX512, the drone ones, DCF77, SDI-12, SMBus, SWD, cJTAG, I3C) | Owner, PR #9: 0.56.0 offers every protocol to every device and blames an old OpenOSC when one is refused |
+| 2026-12-24 | FreeHDS stays on the fork, not on upstream's device contract (panel 0.55.2, its `COMMANDS.md`), which takes other firmware under its own identity. Look again when the contract is no longer a draft and has decoders | Owner, PR #9: it needs more `SYST:CAP?` fields and a longer `WAV:FRAM?` header, and has no decoders, arbitrary waveform, `WAV:VIEW?`, vernier or files |
 
 ## The OpenOSC Panel (Fyfar/openosc-panel)
 
