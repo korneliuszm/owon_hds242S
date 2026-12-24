@@ -47,7 +47,7 @@
 `define R_REF_IDX     8'hDA   // bits 8:0 the column, bit 9 the slot: where REF_DATA writes next
 `define R_REF_DATA    8'hDB   // {top row, bottom row} of that column; then the next column
 `define R_TRACE_PERSIST 8'hDC // bit 0: keep each column's highest and lowest row; bit 1: forget them
-`define R_TRACE_INTERP 8'hDD  // bit 0: the sin(x)/x curve instead of lines
+`define R_TRACE_INTERP 8'hDD  // bit 0: the sin(x)/x curve instead of lines; bit 1: a pen of one pixel, not three
 `define R_PANEL_RESET 8'hF8
 `define R_PANEL_SETUP 8'hFC
 
@@ -153,9 +153,9 @@
 // the measurements; bit 4 TRACE_PERSIST; bit 5 the segments; bit 6 a
 // frame's last capture bright, its others dim; bit 7 averaging;
 // bit 8 trigger out, the generator as the trigger's source; bit 9 TRACE_INTERP; bit 10 serial
-// triggers, UART. The firmware logs what it misses
+// triggers, UART; bit 11 TRACE_INTERP's thin pen. The firmware logs what it misses
 // (src/scope_hw_fh.c)
-`define FH_FEATURES   16'h07FF
+`define FH_FEATURES   16'h0FFF
 `define FH_UNLOCK_HIGH 8'h5A  // the unlock key's high byte; the low one is the map's version
 
 // What the generator's shut group holds from configuration on, until the MCU gives the unit's own: 56's code for 0 V

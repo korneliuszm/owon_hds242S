@@ -15,6 +15,7 @@ module trace_cols #(parameter AW = 15) (
     input signed [10:0] place,          // added to start in the clock after go: a live record's trigger
     input      [23:0]   step,           // points a column, 8.16; 0 counting as 1
     input               sinc,           // the band-limited curve, where a column is a point or less; never peak, nor wrap
+    input               thin,           // a pen one pixel square, not three
     input      [15:0]   gain_a,         // 8.8: an 8-bit sample times gain_a / 256 is its height in rows
     input      [15:0]   gain_b,
     input signed [15:0] pos_a,          // rows the trace is raised
@@ -65,6 +66,7 @@ module trace_cols #(parameter AW = 15) (
     reg  [AW:0] lw;
     reg         f_half, f_two, f_one, f_peak, f_hires, f_src;   // two points a word, two words a point; the format
     reg         f_wrap;                 // no ends: START's point modulo 2^(AW+1), whole rings; read on past the ring
+    reg         f_thin;
     reg         f_sinc;                 // the engine's points are the curve's values
     reg  [16:0] nraw;                   // points in the record
     reg  signed [17:0] nlast;           // the last of those the engine sees, -1 for none: compared with no adder between
@@ -173,6 +175,7 @@ module trace_cols #(parameter AW = 15) (
     initial begin
         {e, stp, g_a, g_b, p_a, p_b, fst, lw} = {37'd0, 88'd0, {(2 * AW + 1){1'b0}}};
         {f_half, f_two, f_one, f_peak, f_hires, f_src, f_wrap, prep, kl} = {7'd0, 2'd0, 21'd0};
+        f_thin = 1'b0;
         {f_sinc, nraw, nlast, s_go, s_at, s_stp} = {1'b0, 35'd0, 1'b0, 61'd0};
         for (i = 0; i < 8; i = i + 1) fq[i] = 16'd0;
         {fw, fr, fcnt, fly, left} = {13'd0, {(AW + 1){1'b0}}};
@@ -209,19 +212,22 @@ module trace_cols #(parameter AW = 15) (
         umax = x >= y ? x : y;
     endfunction
     // The pen's rows from position p and height h: row 119 - p - h a row higher (up) or lower (down), within 20-219
-    // as if clipped to 19-220 first. With s = p + h: row <= 20 is s >= 99, row > 220 is s < -101, and so on
-    function [7:0] up(input signed [15:0] p, input signed [16:0] h);
+    // as if clipped to 19-220 first. With s = p + h: row <= 20 is s >= 99, row > 220 is s < -101, and so on.
+    // Thin: the row itself, clipped to 20-219
+    function [7:0] up(input signed [15:0] p, input signed [16:0] h, input px);
         reg signed [17:0] s;
         begin
             s  = {{2{p[15]}}, p} + {h[16], h};
-            up = s >= ROW0 - TOP ? 8'd20 : s < ROW0 - BOTTOM - 18'sd1 ? 8'd219 : 8'd118 - p[7:0] - h[7:0];
+            up = s >= ROW0 - TOP ? 8'd20 : s < ROW0 - BOTTOM - 18'sd1 || (px && s < ROW0 - BOTTOM) ? 8'd219 :
+                 {7'd59, px} - p[7:0] - h[7:0];       // 118, thin 119
         end
     endfunction
-    function [7:0] down(input signed [15:0] p, input signed [16:0] h);
+    function [7:0] down(input signed [15:0] p, input signed [16:0] h, input px);
         reg signed [17:0] s;
         begin
             s    = {{2{p[15]}}, p} + {h[16], h};
-            down = s <= ROW0 - BOTTOM ? 8'd219 : s > ROW0 - TOP + 18'sd1 ? 8'd20 : 8'd120 - p[7:0] - h[7:0];
+            down = s <= ROW0 - BOTTOM ? 8'd219 : s > ROW0 - TOP + 18'sd1 || (px && s > ROW0 - TOP) ? 8'd20 :
+                   (px ? 8'd119 : 8'd120) - p[7:0] - h[7:0];
         end
     endfunction
     wire        begin_pass = go && !busy && keep && fly == 3'd0;
@@ -351,12 +357,13 @@ module trace_cols #(parameter AW = 15) (
         {e_a, e_b} <= {q_a, q_b};
         // R: rows, the higher value on top, a row wider each way
         vr <= ve;
-        r_ta <= e_a ? up(p_a, e_ah[32:16]) : 8'hFF;
-        r_ba <= e_a ? down(p_a, e_al[32:16]) : 8'h00;
-        r_tb <= e_b ? up(p_b, e_bh[32:16]) : 8'hFF;
-        r_bb <= e_b ? down(p_b, e_bl[32:16]) : 8'h00;
+        r_ta <= e_a ? up(p_a, e_ah[32:16], f_thin) : 8'hFF;
+        r_ba <= e_a ? down(p_a, e_al[32:16], f_thin) : 8'h00;
+        r_tb <= e_b ? up(p_b, e_bh[32:16], f_thin) : 8'hFF;
+        r_bb <= e_b ? down(p_b, e_bl[32:16], f_thin) : 8'h00;
         {r_a, r_b} <= {e_a, e_b};
-        // G: the pen, three pixels square: entry i is columns i - 2 to i, a row wider each way, in rows 20-219
+        // G: the pen, three pixels square: entry i is columns i - 2 to i, a row wider each way, in rows 20-219; thin,
+        // column i - 1 alone, the same centre
         we <= vr && busy;
         if (vr) begin
             {n_ta, n_ba, n_a, n_tb, n_bb, n_b} <= {r_ta, r_ba, r_a, r_tb, r_bb, r_b};
@@ -364,8 +371,8 @@ module trace_cols #(parameter AW = 15) (
             {g_tb, g_bb, j_b} <= {umin(r_tb, n_tb), umax(r_bb, n_bb), r_b || n_b};
             wa   <= ocol;
             ocol <= ocol + 9'd1;
-            wd_a <= r_a || j_a ? {umin(r_ta, g_ta), umax(r_ba, g_ba)} : 16'hFF00;
-            wd_b <= r_b || j_b ? {umin(r_tb, g_tb), umax(r_bb, g_bb)} : 16'hFF00;
+            wd_a <= f_thin ? {n_ta, n_ba} : r_a || j_a ? {umin(r_ta, g_ta), umax(r_ba, g_ba)} : 16'hFF00;
+            wd_b <= f_thin ? {n_tb, n_bb} : r_b || j_b ? {umin(r_tb, g_tb), umax(r_bb, g_bb)} : 16'hFF00;
         end
         if (we && wa == COLS - 9'd1 && busy) begin
             busy <= 1'b0;
@@ -412,6 +419,7 @@ module trace_cols #(parameter AW = 15) (
             {fst, lw, p_mask, p_base} <= {first, len, r_mask, r_base};
             {va, sa, vb, sb, vc, sc, vi, si, vd, vq, ve, vr, we} <= 13'd0;    // nothing of a cancelled pass written
             {f_one, f_hires, f_peak, f_src, f_wrap} <= {one, hires, peak, src, wrap};
+            f_thin <= thin;
             f_sinc <= sinc && !peak && !wrap && (step[23:16] == 8'd0 || step == 24'h010000);
             f_half <= one && !peak && !hires;
             f_two  <= !one && (peak || hires);

@@ -67,7 +67,7 @@ module traces #(parameter AW = 15) (
     reg  [15:0] w_s0, w_st, w_s1, w_ga, w_gb, w_pa, w_pb;   // D1-D7 as written
     reg  [15:0] s0, st, s1, ga, gb, pa, pb;                 // and as applied by the last TRACE_CTRL write
     reg  [7:0]  w_sf, sf;                                   // D8 the same
-    reg         w_sinc, sinc;                               // and TRACE_INTERP
+    reg         w_sinc, sinc, w_thin, thin;                 // and TRACE_INTERP
     reg         drawn, fresh;           // the applied view is on the screen; a pass with it runs
     // LIVE: a record waits for its pass; a pass is in the hidden bank; the next one overwrites it; a frame waits for the
     // swap; this pass is LIVE's, joined with those before; a pass ran
@@ -113,11 +113,12 @@ module traces #(parameter AW = 15) (
         {p_last, l_ok, p_again, new_d} = 4'd0;
         {r_show, r_slot, r_col, gather, w_sinc, sinc} = 15'd0;
         {p_on, p_clr, p_wipe, p_row0, p_lead} = 5'd0;
+        {w_thin, thin} = 2'b00;
     end
     trace_cols #(.AW(AW)) cols (.clk(clk), .rst(rst), .go(go), .keep(shown && !drop), .r_mask(r_mask), .r_base(r_base),
                                 .w_begin(w_begin), .w_mask(w_mask), .w_base(w_base), .p_mask(p_mask),
                                 .p_base(p_base), .start({s1[12:0], s0}),
-                                .place(p_live ? rec_place : 11'sd0), .step({st, sf}), .sinc(sinc),
+                                .place(p_live ? rec_place : 11'sd0), .step({st, sf}), .sinc(sinc), .thin(thin),
                                 .gain_a(ga), .gain_b(gb), .pos_a(pa), .pos_b(pb), .first(first), .len(len),
                                 .wrap(wrap), .one(one), .hires(hires), .peak(peak), .src(src), .req(req), .addr(addr),
                                 .gnt(gnt), .val(val), .rdata(rdata), .we(we), .wa(wa_c), .wd_a(wd_a), .wd_b(wd_b),
@@ -162,7 +163,8 @@ module traces #(parameter AW = 15) (
         if (wr && wa == `R_TRACE_CTRL) gather <= wd[8] && wd[7];
         if (wr && wa == `R_TRACE_CTRL && (!gather || wd[8])) begin      // the write that ends gathering does only that
             ctrl <= wd[3:0];
-            {s0, st, s1, ga, gb, pa, pb, sf, sinc} <= {w_s0, w_st, w_s1, w_ga, w_gb, w_pa, w_pb, w_sf, w_sinc};
+            {s0, st, s1, ga, gb, pa, pb, sf} <= {w_s0, w_st, w_s1, w_ga, w_gb, w_pa, w_pb, w_sf};
+            {thin, sinc} <= {w_thin, w_sinc};
             {live, pend, have, clean, want} <= {wd[7], 4'b0010};    // LIVE starts its picture again
             {drawn, fresh} <= 2'b00;
         end
@@ -170,7 +172,7 @@ module traces #(parameter AW = 15) (
         if (wr && wa == `R_TRACE_STEP) w_st <= wd;
         if (wr && wa == `R_TRACE_STEP_FINE) w_sf <= wd[7:0];
         if (wr && wa == `R_TRACE_START1) w_s1 <= wd;
-        if (wr && wa == `R_TRACE_INTERP) w_sinc <= wd[0];
+        if (wr && wa == `R_TRACE_INTERP) {w_thin, w_sinc} <= wd[1:0];
         if (wr && wa == `R_TRACE_GAIN_A) w_ga <= wd;
         if (wr && wa == `R_TRACE_GAIN_B) w_gb <= wd;
         if (wr && wa == `R_TRACE_POS_A) w_pa <= wd;
@@ -203,7 +205,7 @@ module traces #(parameter AW = 15) (
             `R_TRACE_POS_B:  rd_reg <= w_pb;
             `R_REF_SHOW:     rd_reg <= {14'd0, r_show};
             `R_TRACE_PERSIST: rd_reg <= {14'd0, p_clr || p_wipe, p_on};
-            `R_TRACE_INTERP: rd_reg <= {15'd0, w_sinc};
+            `R_TRACE_INTERP: rd_reg <= {14'd0, w_thin, w_sinc};
             `R_REF_IDX:      rd_reg <= {6'd0, r_slot, r_col};
             default:         rd_reg <= 16'd0;
         endcase
@@ -211,6 +213,7 @@ module traces #(parameter AW = 15) (
             {ctrl, w_s0, w_st, w_s1, w_ga, w_gb, w_pa, w_pb} <= {4'd0, 48'd0, 16'h0100, 16'h0100, 32'd0};
             {s0, st, s1, ga, gb, pa, pb} <= {48'd0, 16'h0100, 16'h0100, 32'd0};
             {w_sf, sf, w_sinc, sinc} <= 18'd0;
+            {w_thin, thin} <= 2'b00;
             {drawn, fresh} <= 2'b00;
             {live, pend, have, clean, want, p_live, p_join, was_busy, fin0, fin, late, swap} <= 12'd0;
             {p_last, l_ok, p_again, new_d} <= 4'd0;
