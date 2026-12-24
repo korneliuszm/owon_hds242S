@@ -737,7 +737,7 @@ the value in the digits and the current in the state row) and Reset to 0-100%. T
 itself, as any current function, is not taken up at power-on. Over SCPI: `CONF:LOOP` and the `SYST:DMM:CONT LOOP...`
 rows ([SCPI](scpi.md)).
 
-<a id="battery-test"></a>**Battery test** (F4; not yet checked on a scope): red lead (V jack) on the battery's +, black (COM) on its -. The scope notices the battery by itself, and
+<a id="battery-test"></a>**Battery test** (F4; checked on an HDS242S with an AA cell, 2026-12-24): red lead (V jack) on the battery's +, black (COM) on its -. The scope notices the battery by itself, and
 the picture says the result without reading: a large battery with a coloured bar and a face (green and happy, yellow and straight, red and sad). Small under them stand a word, what the
 battery is by its voltage, and the voltage.
 
@@ -754,7 +754,7 @@ Within 0.2 V of zero nothing is connected (a grey battery with the two leads; a 
 a question mark and no verdict, as between the kinds above (1.9 to 2.5 V, 4.45 to 5.5 V). From 26.2 V on it shows a crossed-out battery and the warning triangle, and from -0.2 V down the + at the other end
 and two arrows: turn the battery around.
 
-The bar is the voltage's place between 0.9 and 1.5 V, or 3.3 and 4.2 V for each lithium cell. A result needs two readings in a row within 50 mV for each cell, so a contact being made shows nothing false, and it changes
+The bar is the voltage's place between 0.9 and 1.5 V, or 3.3 and 4.2 V for each lithium cell. A result needs half a second within 30 mV for each cell, as the reading climbs to the battery's voltage for a moment, and it changes
 only 10 mV for each cell past a limit. **Kind and state are estimates from the voltage alone:** the meter puts no load on the battery, and a tired one can recover its voltage at rest.
 A charged NiMH rechargeable rests at 1.2 to 1.35 V and shows yellow though it is full. A 3 V coin cell and a LiFePO4 cell show as an empty 18650. An over-discharged 4S pack (3.2 V a cell and less) shows as a full 3S, a 5S pack as an
 emptier 6S, a 12 V lead battery as a 3S: check the pack's label before charging. The test is DC V with a view of its own, so any voltage the volts input takes is safe there, and the voltage

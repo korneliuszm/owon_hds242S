@@ -362,6 +362,10 @@ static void alarm(void) {
 }
 
 // --- the battery test ------------------------------------------------------------------------------------------
+static void settle_on(int count) {  // past battest.h's steady time
+    for (int i = 0; i < 7; i++) volts(count);
+}
+
 static void battery(void) {
     current_selects = 0;
     feed_as(METER_OHM, UI_OHM, 1, 1000, 1, false);
@@ -371,31 +375,25 @@ static void battery(void) {
     pass(100);
     CHECK(target == METER_DCV && view.batt == BATTEST_WAIT + 1 && !view.batt_volts[0] && view.key_sel == 3 && !strcmp(view.func, "BATTERY"));
     shot("battery-wait");
-    volts(1);
-    volts(1583);
-    volts(1583);
+    volts(760);  // on the way up: nothing yet
+    CHECK(view.batt == BATTEST_WAIT + 1);
+    settle_on(1583);
     CHECK(view.batt == BATTEST_GOOD + 1 && !strcmp(view.batt_volts, "1.58 V") && view.batt_percent == 100);
     shot("battery-good");
-    volts(1250);
-    volts(1250);
+    settle_on(1250);
     CHECK(view.batt == BATTEST_LOW + 1 && !strcmp(view.batt_volts, "1.25 V"));
-    volts(-1500);
-    volts(-1500);
+    settle_on(-1500);
     CHECK(view.batt == BATTEST_REVERSED + 1 && !strcmp(view.batt_volts, "-1.50 V"));
-    volts(3950);
-    volts(3950);
+    settle_on(3950);
     CHECK(view.batt == BATTEST_GOOD + 1 && !strcmp(view.batt_kind, "Li-ion 18650") && !strcmp(view.batt_volts, "3.95 V"));
     shot("battery-18650");
-    volts(70000);  // still the volts input: the voltage warning stays
-    volts(70000);
+    settle_on(70000);  // still the volts input: the voltage warning stays
     CHECK(view.batt == BATTEST_HIGH + 1 && view.hv);
-    feed_as(METER_DCV, "V", 1, 0, 3, true);
-    feed_as(METER_DCV, "V", 1, 0, 3, true);
+    for (int i = 0; i < 7; i++) feed_as(METER_DCV, "V", 1, 0, 3, true);
     CHECK(view.batt == BATTEST_HIGH + 1 && !strcmp(view.batt_volts, "OL"));
 
     // Keys without a meaning in it do nothing; the meter chip gone, it waits
-    volts(1583);
-    volts(1583);
+    settle_on(1583);
     meter_ui_key(KEY_PLAY, now), meter_ui_key(KEY_TRIG, now), meter_ui_key(KEY_DOWN, now), meter_ui_key(KEY_F4, now);
     meter_ui_hold(KEY_TRIG, now);
     pass(100);

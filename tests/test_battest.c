@@ -15,14 +15,14 @@ static int fails, checks;
     } while (0)
 
 static struct battest b;
-static int settled(float v) {  // a fresh cell of V
-    battest_reset(&b);
-    for (int i = 0; i < 3; i++) battest_feed(&b, v, false);
+static uint32_t now;
+static int next(float v) {  // the leads on V for 0.6 s, a frame every 33 ms, as U15 sends them
+    for (int i = 0; i < 19; i++) battest_feed(&b, v, false, now += 33);
     return battest_state(&b);
 }
-static int next(float v) {  // the leads on something else, without a reset
-    for (int i = 0; i < 3; i++) battest_feed(&b, v, false);
-    return battest_state(&b);
+static int settled(float v) {  // the same from a fresh start
+    battest_reset(&b);
+    return next(v);
 }
 
 int main(void) {
@@ -64,22 +64,29 @@ int main(void) {
     CHECK(settled(1.523f) == BATTEST_GOOD && b.mv == 1523);
     CHECK(settled(-1.523f) == BATTEST_REVERSED && b.mv == -1523);
 
-    // A contact being made: one reading on the way up shows nothing, nor do two that differ
-    battest_reset(&b);
-    battest_feed(&b, 0.0f, false);
-    battest_feed(&b, 0.4f, false);
-    CHECK(battest_state(&b) == BATTEST_WAIT);
-    battest_feed(&b, 0.9f, false);
-    CHECK(battest_state(&b) == BATTEST_WAIT);
-    battest_feed(&b, 1.52f, false);
-    CHECK(battest_state(&b) == BATTEST_WAIT);
-    battest_feed(&b, 1.521f, false);
-    CHECK(battest_state(&b) == BATTEST_GOOD && b.mv == 1521);
-    battest_feed(&b, 0.7f, false);  // the leads lifted: the sad face doesn't flash by
-    CHECK(battest_state(&b) == BATTEST_GOOD && b.mv == 1521);
-    battest_feed(&b, 0.01f, false);
-    battest_feed(&b, -0.01f, false);
+    // The reading climbs to the battery's voltage over a second (as on the scope: 0.06, 1.21, 1.39 V) and falls again:
+    // no other verdict shows on the way, either way
+    CHECK(settled(0.0f) == BATTEST_WAIT);
+    float v = 0;
+    for (int i = 0; i < 90; i++) {
+        v += (1.39f - v) * 0.1f;
+        battest_feed(&b, v, false, now += 33);
+        CHECK(battest_state(&b) == BATTEST_WAIT || battest_state(&b) == BATTEST_GOOD);
+    }
+    CHECK(battest_state(&b) == BATTEST_GOOD && b.mv >= 1380);
+    for (int i = 0; i < 90; i++) {
+        v -= v * 0.1f;
+        battest_feed(&b, v, false, now += 33);
+        CHECK(battest_state(&b) == BATTEST_WAIT || battest_state(&b) == BATTEST_GOOD);
+    }
     CHECK(battest_state(&b) == BATTEST_WAIT && b.mv == 0);
+
+    // Noise about a limit still gets a verdict; open leads needn't be steady
+    battest_reset(&b);
+    for (int i = 0; i < 20; i++) battest_feed(&b, i & 1 ? 1.103f : 1.097f, false, now += 33);
+    CHECK(battest_state(&b) == BATTEST_LOW || battest_state(&b) == BATTEST_FLAT);
+    for (int i = 0; i < 20; i++) battest_feed(&b, i & 1 ? 0.15f : -0.15f, false, now += 33);
+    CHECK(battest_state(&b) == BATTEST_WAIT);
 
     // At an edge the state stays until HYST past it, either way
     CHECK(settled(1.355f) == BATTEST_GOOD && next(1.345f) == BATTEST_GOOD && next(1.335f) == BATTEST_LOW && next(1.355f) == BATTEST_LOW &&
@@ -90,8 +97,7 @@ int main(void) {
     CHECK(settled(1.55f) == BATTEST_GOOD && next(1.0f) == BATTEST_FLAT && next(1.25f) == BATTEST_LOW && next(-1.25f) == BATTEST_REVERSED);
 
     battest_reset(&b);
-    battest_feed(&b, 0, true);
-    battest_feed(&b, 0, true);
+    for (int i = 0; i < 20; i++) battest_feed(&b, 0, true, now += 33);
     CHECK(battest_state(&b) == BATTEST_HIGH);
 
     static const struct {

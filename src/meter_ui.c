@@ -244,7 +244,7 @@ static void hv_update(uint32_t now) {
 }
 
 // Each frame the session took, but for a held reading; without the meter chip it waits
-static void batt_update(void) {
+static void batt_update(uint32_t now) {
     struct meter_decoded d;
     struct meter_session s;
     uint32_t seq = meter_fed(&d);
@@ -252,7 +252,7 @@ static void batt_update(void) {
     if (!seq || seq == batt_seq) return;
     batt_seq = seq;
     meter_session(&s);
-    if (!s.hold && d.valid && d.func == METER_DCV) battest_feed(&batt, (float)d.value, d.ol);
+    if (!s.hold && d.valid && d.func == METER_DCV) battest_feed(&batt, (float)d.value, d.ol, now);
 }
 
 // The view of the battery test: its own tag and picture, nothing of DC V's that would need explaining
@@ -512,7 +512,7 @@ void meter_ui_tick(uint32_t now) {
     struct meter_reading r;
     bool have = meter_latest(&r);
     if (have) hv_update(now);
-    if (batt_on) batt_update();
+    if (batt_on) batt_update(now);
     hv_shown = hv_on && have && hv_state.on;
     alarm_tick(now);
 }

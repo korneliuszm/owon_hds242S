@@ -45,7 +45,7 @@ static const struct {
 #define BANDS (sizeof bands / sizeof bands[0])
 #define REVERSED BANDS
 
-void battest_reset(struct battest *b) { *b = (struct battest){0, 0, false, 0, 0}; }
+void battest_reset(struct battest *b) { *b = (struct battest){0, false, 0, 0, 0}; }
 
 // NOW: the band shown, which holds on to HYST past its limits
 static uint8_t judge(int32_t mv, uint8_t now) {
@@ -66,22 +66,25 @@ enum battest_state battest_state(const struct battest *b) {
 
 const char *battest_kind(const struct battest *b) { return b->band == REVERSED ? "" : kinds[bands[b->band].kind].name; }
 
-void battest_feed(struct battest *b, float volts, bool ol) {
+// Whether MV belongs to the window that began with A: open leads and voltages past every pack needn't be steady
+static bool steady(int32_t a, int32_t mv) {
+    uint8_t s = judge(mv, 0);
+    if (s == 0 || s == BANDS - 1) return judge(a, 0) == s;
+    int32_t d = mv - a, most = BATTEST_STEADY_MV * (s == REVERSED ? 1 : kinds[bands[s].kind].cells);
+    return d <= most && d >= -most;
+}
+
+void battest_feed(struct battest *b, float volts, bool ol, uint32_t now) {
     int32_t mv = ol ? OL_MV : (int32_t)(volts * 1000.0f + (volts < 0 ? -0.5f : 0.5f));
-    uint8_t s = judge(mv, b->band);
-    int32_t d = mv - b->last_mv;
-    bool again = b->have && s == b->cand;
-    // Open leads and voltages past every pack needn't be steady; a battery's reading must be, also to be shown
-    if (s != 0 && s != BANDS - 1) {
-        int32_t steady = BATTEST_STEADY_MV * (s == REVERSED ? 1 : kinds[bands[s].kind].cells);
-        if (d > steady || d < -steady) again = false;
+    if (!b->have || !steady(b->anchor, mv)) {
+        b->have = true;
+        b->anchor = mv;
+        b->since = now;
+        return;
     }
-    b->cand = s;
-    b->last_mv = mv;
-    b->have = true;
-    if (!again) return;
-    b->band = s;
-    b->mv = s == 0 ? 0 : mv;
+    if (now - b->since < BATTEST_STEADY_MS) return;
+    b->band = judge(mv, b->band);  // on the reading, not the window's start: noise about a limit doesn't hold it up
+    b->mv = b->band == 0 ? 0 : mv;
 }
 
 int battest_percent(const struct battest *b) {
