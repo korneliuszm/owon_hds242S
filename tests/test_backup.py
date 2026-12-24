@@ -16,9 +16,10 @@ import backup  # noqa: E402
 def good():
     flash = bytearray(b"\xff" * backup.FLASH_LEN)
     struct.pack_into("<2I", flash, 0, 0x20001000, 0x08000101)
-    struct.pack_into("<2I", flash, 0xC800, 0x20002000, 0x0800C901)
-    flash[0x7D83C:0x7D83C + 12] = b"HDS2-25-2S_1"
-    flash[0x7D83C + 12] = 0
+    app, model = backup.mcuflash.STAGE0_BASE - backup.FLASH, backup.mcuflash.REC_MODEL - backup.FLASH
+    struct.pack_into("<2I", flash, app, 0x20002000, 0x08000101 + app)
+    flash[model:model + 12] = b"HDS2-25-2S_1"
+    flash[model + 12] = 0
     fpga = (b"\xff" * 32 + backup.FPGA_START + b"\x12" * 700000).ljust(0x200000, b"\xff")
     return {"gd32f303-flash-a.bin": bytes(flash), "gd32f303-optbytes.bin": b"\xa5\x5a" + b"\xff" * 14,
             "dataflash.bin": b"\x01".ljust(0x800000, b"\xff"), "fpgaflash.bin": fpga}

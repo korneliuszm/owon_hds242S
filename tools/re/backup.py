@@ -4,7 +4,7 @@
     python3 tools/re/backup.py [--out DIR]       # default out/backup/<the MCU's unique ID>/
     python3 tools/re/backup.py --check DIR       # the files against their list
 
-Reads everything twice and compares: the MCU's flash (512 KB), its option bytes, the data flash (8 MB) and the FPGA's
+Reads everything twice and compares: the MCU's flash (512 KB; 1 MB with FREEHDS_BOARD=HDS242S_V12), its option bytes, the data flash (8 MB) and the FPGA's
 configuration flash (2 MB), then writes SHA256SUMS. Reads only; a file already there is never replaced. Takes about
 15 minutes at 500 kHz. The scope must be on; it starts again after each SPI flash. Afterwards: docs/gateware.md "When
 the hardware arrives".
@@ -22,7 +22,8 @@ import mcuflash  # noqa: E402
 import spiflash  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
-FLASH, FLASH_LEN = 0x08000000, 0x80000
+FLASH, FLASH_LEN = 0x08000000, mcuflash.FLASH_SIZE  # FREEHDS_BOARD=HDS242S_V12: 1 MB
+RAM_END = 0x20018000 if mcuflash.BOARD == "HDS242S_V12" else 0x20010000
 OPTIONS, OPTIONS_LEN = 0x1FFFF800, 16
 UNIQUE = 0x1FFFF7E8
 FPGA_START = bytes.fromhex("cc55aa33f000000600014c35")
@@ -54,7 +55,7 @@ def faults(files: dict[str, bytes]) -> list[str]:
     flash, fpga = files["gd32f303-flash-a.bin"], files["fpgaflash.bin"]
     for base, what in ((0, "bootloader"), (mcuflash.STAGE0_BASE - FLASH, "app")):
         sp, reset = struct.unpack_from("<2I", flash, base)
-        if not 0x20000000 < sp <= 0x20010000 or not FLASH + base <= reset < FLASH + FLASH_LEN:
+        if not 0x20000000 < sp <= RAM_END or not FLASH + base <= reset < FLASH + FLASH_LEN:
             out.append(f"gd32f303-flash-a.bin: no vector table at the {what}'s place")
     record = flash[mcuflash.REC_MODEL - FLASH:][:16].split(b"\0")[0]
     if not re.match(mcuflash.MODEL_RE.encode(), record):

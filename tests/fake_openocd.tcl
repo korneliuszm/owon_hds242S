@@ -1,10 +1,11 @@
 #!/usr/bin/env tclsh
-# A stand-in for `openocd` in test_swd_guard.py: runs the -c scripts against a small GD32F303. FAKE_FLASH: its 512 KB;
+# A stand-in for `openocd` in test_swd_guard.py: runs the -c scripts against a small GD32F303. FAKE_FLASH: the MCU's flash, 512 KB or 1 MB;
 # FAKE_CHIP, FAKE_KB: its device ID and flash size; FAKE_HALTED, FAKE_PC, FAKE_PRIMASK: the core as the probe finds it; FAKE_FAIL "<command>:<n>": that call fails.
 # Writes what happened and the state at the end to FAKE_LOG, and the flash back when the FMC changed it (page erases and
 # half-word programs, which only clear bits; `flash erase_address` and `write_bank` are noted, not stored).
 proc env_or {k d} { global env; return [expr {[info exists env($k)] ? $env($k) : $d}] }
 set f [open $env(FAKE_FLASH) rb]; set flash [read $f]; close $f
+set flash_end [expr {0x08000000 + [string length $flash]}]
 set halted [env_or FAKE_HALTED 0]; set known 0; set pc [env_or FAKE_PC 0x08012344]; set primask [env_or FAKE_PRIMASK 0]
 array set mem {0xe0042004 0 0x40021018 0 0x40010800 0x44444444 0x40010c04 0x44444444 0x4002101c 0 0x4002200c 0 0x40022010 0x80}
 set mem(0xe0042000) [env_or FAKE_CHIP 0x25040414]; set mem(0x1ffff7e0) [env_or FAKE_KB 512]
@@ -91,8 +92,8 @@ proc mww {a v} {
   if {$a eq "0xe0042004" && $v & 0x100} { note hold }
 }
 proc word {a w} {
-  global mem flash halted selected pc primask
-  if {$a >= 0x08000000 && $a < 0x08080000} {
+  global flash_end mem flash halted selected pc primask
+  if {$a >= 0x08000000 && $a < $flash_end} {
     set o [expr {$a - 0x08000000}]; set n [expr {$w / 8}]
     binary scan [string range $flash $o [expr {$o + $n - 1}]] [dict get {8 cu 16 su 32 iu} $w] v
     return [format 0x%x $v]
@@ -118,7 +119,7 @@ proc dump_image {file a n} {
   settle
   set o [expr {$a - 0x08000000}]
   set f [open $file wb]
-  puts -nonewline $f [expr {$o >= 0 && $o + $n <= 0x80000 ? [string range $flash $o [expr {$o + $n - 1}]] : [string repeat \xff [expr {$n}]]}]
+  puts -nonewline $f [expr {$o >= 0 && $o + $n <= [string length $flash] ? [string range $flash $o [expr {$o + $n - 1}]] : [string repeat \xff [expr {$n}]]}]
   close $f
 }
 foreach {opt val} $argv {

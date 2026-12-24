@@ -17,13 +17,13 @@
   resume:                 start a core found halted (a probe stops it on contact, a killed session leaves it so), where
                           that is safe (swd_guard.tcl).
 
-Every session but resume's refuses an MCU other than the GD32F303 with 512 KB: Owon's newer boards have 1 MB and other
-addresses (docs/models.md).
+Every session but resume's refuses an MCU other than the board's: by default the GD32F303 with 512 KB. Owon's newer
+boards have 1 MB and other addresses (docs/models.md, and FREEHDS_BOARD below).
 Every session holds the watchdog before it halts the core (swd_guard.tcl). A read that fails lets the core run on; once a
 write has begun a failure leaves it halted, its power held: running half-written flash would switch the scope off.
 
 FREEHDS_BOARD=HDS242S_V12 selects the newer HDS242S board: app range 0x0800D000-0x0807FFFF (flash bank 0), the
-record at 0x080FD000, restore-app takes the full 1 MB dump and writes bank 0's app range only, after checking that
+unit record at 0x080FD000, restore-app takes the full 1 MB dump and writes bank 0's app range only, after checking that
 bank 1 (stock's application tail, up to 0x080FBFFF) still matches it.
 
 Refuses any page outside 0x0800C800-0x0807CFFF: the Owon bootloader and the per-unit pages
@@ -51,6 +51,7 @@ STAGE0_SIZE = 0x800
 SLOT_SIZE = 0x8000
 COMMIT_PAGE = 0x0807C800
 REC_MODEL = 0x0807D83C
+CHIP_ID, CHIP_KB = 0x414, 512  # the MCU: device ID, flash size (swd_guard.tcl right_chip)
 FLASH_SIZE = 0x80000
 OWON_PAGES = 0x0807D000
 BOARD = os.environ.get("FREEHDS_BOARD", "HDS25S")
@@ -59,6 +60,7 @@ if BOARD == "HDS242S_V12":  # the newer HDS242S board (src/layout.h): its bootlo
     STAGE0_BASE = 0x0800D000
     COMMIT_PAGE = 0x0807F800
     REC_MODEL = 0x080FD03C
+    CHIP_ID, CHIP_KB = 0x430, 0  # the size register was never read there: not compared (docs/models.md)
     FLASH_SIZE = 0x100000
     OWON_PAGES = 0x080FC000  # flag page, unit record, calibration: never written
 elif BOARD != "HDS25S":
@@ -94,7 +96,9 @@ CHUNK = 0x8000  # programmed per algorithm run; the watchdog is fed between chun
 FMC = 0x40022000  # KEY0 +0x04, STAT0 +0x0C, CTL0 +0x10, ADDR0 +0x14
 PATTERN = [0x1234, 0x5678, 0x9ABC, 0xDEF0, 0x0F0F, 0xA55A, 0x0000, 0xFFFE]
 
-GUARD = (HERE / "swd_guard.tcl").read_text()  # rd32, feed, contact, right_chip, reading, let_go
+GUARD = f"""set board_name {BOARD}; set board_id {CHIP_ID}; set board_kb {CHIP_KB}
+set board_app {STAGE0_BASE:#x}; set board_end {FLASH + FLASH_SIZE:#x}
+""" + (HERE / "swd_guard.tcl").read_text()  # rd32, feed, contact, right_chip, reading, let_go
 WRONG_CHIP = r"refused: this MCU has \d+ KB of flash"  # right_chip's message, not the script's own text
 
 
@@ -202,7 +206,7 @@ def openocd(interface: str, script: str) -> subprocess.CompletedProcess:
 def not_wrong_chip(said: str) -> None:
     """Ends the tool where right_chip refused."""
     if re.search(WRONG_CHIP, said):
-        print("refused: a newer board, which FreeHDS does not run on (docs/models.md, The 1 MB boards); nothing was written")
+        print(f"refused: not the board of FREEHDS_BOARD={BOARD} (docs/models.md, The 1 MB boards); nothing was written")
         raise SystemExit(2)
 
 
