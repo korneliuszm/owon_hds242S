@@ -484,6 +484,8 @@ ends under it isn't shown: move the trace, or use the table). Running, the frame
 another acquisition than the drawn one ([why](internals.md#deep-read-and-decode-alignment)); stopping or starting
 decodes at once. RS-232 is UART on a line inverted as the standard has it (a mark below 0 V), whatever
 `DEC:UART:POL` says; its threshold is found from the signal, as for the others.
+A UART, RS-232 or `Receiver` line must swing 1 V at the probe's tip (4 divisions where V/div is finer), so that noise on an
+idle line isn't read as bytes; check the probe setting (1x or 10x) if a signal that shows on the screen gives no decode.
 RS-485 decodes UART too, by default across the pair: A on CH1 and B on CH2, ground clips on both, DC coupled (Input
 `CH1-CH2`). The two may sit at different V/div, probes and positions; the difference is taken in volts. Input `Receiver`
 decodes a transceiver's RO pin on the Source channel instead.

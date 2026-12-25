@@ -147,6 +147,7 @@ static bool fetch(const struct line *l, uint32_t first, unsigned n) {
     return true;
 }
 
+#define COUNTS_PER_DIV 25
 static uint32_t hist[256];  // of the values, for the levels: 1 KB is too much for the stack here
 
 // A record past the buffer (our gateware's), read twice in pieces: for the levels, then against them
@@ -267,6 +268,16 @@ SLOW static void note_baud(const struct dig *d) {
     auto_baud = st.baud;
 }
 
+// The least swing, in the record's counts, a logic line must have: 1 V at the probe's tip, so that an idle line's ripple is
+// not read as bytes (owner's ~0.5 V, 2026-12-25), but never over 4 divisions: a small signal zoomed into still decodes
+static int logic_swing(int ch) {
+    struct scope_channel c;
+    scope_channel(ch, &c);
+    uint32_t mv = scope_range_mv(c.rec_range) * c.probe;  // a division
+    uint32_t counts = mv ? 1000U * COUNTS_PER_DIV / mv : 0;
+    return counts < 4U * COUNTS_PER_DIV ? (int)counts : 4 * COUNTS_PER_DIV;
+}
+
 // UART, RS-232, RS-485, LIN and CAN: one line (or CH1 - CH2) at the set or detected rate
 static enum decode_state run_serial(void) {
     struct dig d;
@@ -280,6 +291,9 @@ static enum decode_state run_serial(void) {
                                       : cfg.invert;
     enum decode_state s = grab(diff ? 0 : cfg.uart_src, false, 0, invert, &d);
     if (s != DECODE_OK) return s;
+    // UART's and a receiver's output are logic lines; a pair (CH1 - CH2), LIN and CAN keep DIG_MIN_SWING
+    if (!diff && p != DECODE_LIN && p != DECODE_CAN && st.lv[0].high - st.lv[0].low < logic_swing(cfg.uart_src))
+        return DECODE_NOSIGNAL;
     float spb;
     uint32_t set = decode_baud();
     if (set) {
