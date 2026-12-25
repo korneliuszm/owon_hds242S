@@ -126,8 +126,8 @@ Startup, hand-over and hardware:
 - **Keep `:DEBug:FPGA`'s write guard** (`debug_scpi.c` `write_allowed`): it refuses the relays, U15's power, the generator
   output and the panel driver, and under our gateware its reload, lock, ADC clock and front end; add a register there
   before driving it from a script.
-- **Keep the hot code and every constant below `0x08040000`** (except the files in `SLOW_RODATA`, `ld/app.ld.in`) (the zero-wait flash; the link asserts `_fast_end`). Rarely
-  run files go in `COLD_FILES`, linked after them, and may run past it (owner, 2026-12-03), as may single rarely run
+- **Keep the hot code and its constants below `0x08040000`** (the zero-wait flash; the link asserts `_fast_end`). Constants only rarely run
+  code reads may go in `COLD_RODATA`, by file (owner, 2026-12-25). Rarely run files go in `COLD_FILES`, linked after them, and may run past it (owner, 2026-12-03), as may single rarely run
   functions marked `SLOW` (`src/hot.h`, 2026-12-10); code on a data path, command tables and decoder loops stay hot.
 - **Use float; double only where `docs/internals.md` "Floating point" lists it** (single-precision FPU; `-Wdouble-promotion`).
 

@@ -406,6 +406,8 @@ Our layout (V2, and V3 since 2026-12-10): stage 0 ends at `0x0800CFFF` and the m
 184 KB (`_image_end` `0x08039F2C`), 24 KB below `FLASH_ZERO_WAIT_END` (`0x08040000`, `layout.h`). With the logs (2026-12-03)
 only 7 KB were left, so the rule changed (owner): the link asserts that the hot code and every constant are fast
 (`_fast_end`), and the cold files come after them and may run past the boundary.
+Since 2026-12-25 the constants that only rare code reads (`COLD_RODATA`, from FreeHDS) go past the boundary too: log lines,
+the texts of faults, installs and self calibration, `SETTINGS.TXT`'s names, the diagnostic pages and menu tables.
 Only the loader slots A and B (`0x0806C800`-`0x0807C7FF`; V2's A' and B' started at `0x08064800`) and the commit and calibration pages lie in the slow area,
 and stage 0 reads both slots at every boot. In layout V1 the image started at `0x08025000` and only its first 108 KB were
 fast. The migration image measured the slow area on this unit: a word read costs about 19 cycles more beyond
@@ -415,12 +417,14 @@ In layout V1 a flat link (`*(.text*) *(.rodata*)`) put all code first and every 
 fonts (8.5 KB, read as glyph rows), the timebase table, the strings and the SCPI tables were all read from the slow area.
 `ld/app.ld.in` now orders the image: vectors, hot code (everything except the cold files), the hot constants (fonts, the
 UI files' own `.rodata` with their strings, timebase and V/div, calibration, CRC and decoder tables), the other constants,
-then the cold code (settings, Auto Setup, meter SCPI, self calibration, the loader updater, storing the logs) and the
+but `COLD_RODATA`'s, then the cold code (settings, Auto Setup, meter SCPI, self calibration, the loader updater, storing the logs) and the
 loader blobs (30 KB, read only when a loader slot is written) last (the cold code came before the other constants until
 2026-12-03). `ASSERT(_fast_end <= FLASH_ZERO_WAIT_END)` fails the link when the hot part and the constants outgrow the
 fast area (0.86 KB of room after the nine feature items of 2026-11-30, 3.7 KB before: new code that runs rarely goes in `COLD_FILES`); then make another file cold.
 Until 2026-12-10 the app was built with `-fno-merge-constants` so that string literals stayed in their own file's
-`.rodata` and could be placed by file; since every constant must be fast that bought nothing, and merging saves 1.7 KB.
+`.rodata` and could be placed by file; since every constant had to be fast that bought nothing, and merging saves 1.7 KB.
+The cold part is an output section of its own (`.cold`, 2026-12-25): the linker merges strings only within one, so a `COLD_RODATA` file's strings go
+past the boundary without that switch (one that a hot file has too is kept twice, 0.3 KB in all).
 Single rarely run functions (command setters, menu actions) are marked `SLOW` (`src/hot.h`): each gets a section
 `.slow.text.<line>` linked after the cold files (`-flto` would defeat the file-name placement; it isn't used). `tools/flash_zones.py
 build/app.map` lists what is beyond the boundary. SRAM execution would not be faster than the code area, so no function

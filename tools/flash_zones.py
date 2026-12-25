@@ -48,6 +48,8 @@ def main():
     n = int(a[1]) if len(a) > 1 else 40
     low = sum(min(s, max(0, BOUNDARY - ad)) for ad, s, _, _ in secs)
     high = sum(s for ad, s, _, _ in secs) - low
+    end = int(re.search(r"0x([0-9a-f]+)\s+_fast_end = ", open(a[0], errors="replace").read()).group(1), 16)
+    print(f"free for hot code and constants: {BOUNDARY - end} B (_fast_end 0x{end:08X})")
     print(f"image {low + high} B: {low} B below 0x{BOUNDARY:08X}, {high} B beyond")
     beyond = [e for e in secs if e[0] + e[1] > BOUNDARY]
     by_file = defaultdict(int)
