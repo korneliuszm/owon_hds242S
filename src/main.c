@@ -284,7 +284,7 @@ SLOW static void usb_start(void) {
 
 // One event from the key layer (keyev.c): a tap acts on press, a hold or repeat is another event after it.
 // A press that only woke the dimmed screen does nothing, and nor do its hold and repeats; an injected one acts.
-SLOW static void key_event(keyev_t *kev, const keyev_event_t *ev, uint16_t code, uint32_t now) {
+FAST static void key_event(keyev_t *kev, const keyev_event_t *ev, uint16_t code, uint32_t now) {
     // A host's paused record: the key acts on the running scope, or on the paused one while a reply still reads from it
     // (scope.c ends the pause where it must); Play's Stop keeps that record (zoyi_scpi.c before_set)
     if (ev->key != KEY_PLAY) zoyi_scpi_key();

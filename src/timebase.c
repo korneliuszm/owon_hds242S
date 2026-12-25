@@ -265,7 +265,7 @@ void timebase_hlimits(unsigned i, bool one, unsigned depth, int32_t *lo, int32_t
 }
 
 // Stopped: the window over the record kept at offset H_CAP, moved to H (stock 0803FE0C and 0803B758)
-SLOW void timebase_pan(unsigned i, bool one, unsigned depth, int32_t h_cap, int32_t h, struct timebase_pan *p) {
+void timebase_pan(unsigned i, bool one, unsigned depth, int32_t h_cap, int32_t h, struct timebase_pan *p) {
     float f0, f4;
     spc(i, one, &f0, &f4);
     double c = depth / 2.0 - 1.0;

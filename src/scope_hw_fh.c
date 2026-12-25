@@ -587,7 +587,7 @@ SLOW static uint16_t trig_hyst(int level, int level2) {
 
 // Stock's level in counts (cal_trig): the level the edge crosses; the second level (runt, window, slope) the same way;
 // the hysteresis; and the counters' levels
-SLOW static void write_level(void) {
+static void write_level(void) {
     if (sc.trig.gen) {
         put(R_TRG_GEN_DELAY, TRG_GEN_DELAY);
         put(R_TRG_LEVEL, 0);

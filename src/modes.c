@@ -241,7 +241,7 @@ static void toast_shots(uint32_t now) {  // why a save did not start: Busy, No d
     if (shots_take_message(m, sizeof m)) modes_toast(m, now);
 }
 
-SLOW void modes_key(int key, uint32_t now) {
+void modes_key(int key, uint32_t now) {
     if (key == KEY_MODE) return;  // a tap acts at its release, a hold at the hold (OpenOSC #293)
     if (key == KEY_SAVE) {  // a screenshot of whatever is shown, menus and prompts included
         if (!res_save_may_start()) modes_toast("Busy, try again", now);  // it works in the record buffer (res.c)

@@ -20,12 +20,12 @@
 /* Constants only rarely run code reads, string literals included: sinc's 1 KB table, the texts and tables of faults, installs, self
    calibration, settings and reports, the models', and log lines. What such a file's busy code reads is in HOT_PINS */
 #define COLD_RODATA(X) X(sinc) X(gwfault) X(gwinstall) X(gwauto) X(gateware) X(loader_mgr) X(model) X(fpga_bench_scpi) \
-  X(settings) X(selfcal) X(selfcal_hw) X(selfcal_ui) X(gwstore) X(gateware_ui) X(fpgaflash) X(dflash_etest) X(dflash_report) X(autoset) \
-  X(usb_info) X(gen) X(sysmenu) X(main) X(lcd) X(fpga_bench) X(shots) X(meter) X(scope) X(scope_hw_fh) X(scope_hw_stock) X(battery) X(powermgr) \
+  X(settings) X(selfcal) X(selfcal_hw) X(selfcal_ui) X(gwstore) X(gateware_ui) X(fpgaflash) X(dflash_etest) X(dflash_report) \
+  X(usb_info) X(sysmenu) X(main) X(lcd) X(fpga_bench) X(shots) X(meter) X(scope_hw_fh) X(scope_hw_stock) X(battery) X(powermgr) \
   X(mbdiag_view) X(decode_csv) X(menu_scope)  /* diagnostic pages and menu tables, read only while one is open */
-/* The COLD_RODATA files' constants that are read per poll, reading or frame: tables, and names in tables (.rodata.str*) */
+/* The COLD_RODATA files' constants that are read per poll, reading, frame or key: tables, and main.c's lines about keys */
 #define HOT_PINS \
-  */scope.c.obj(.rodata.ranges* .rodata.str* .rodata.names* .rodata.code* .rodata.depths* .rodata.seg_counts* .rodata.fb_*) \
+  */main.c.obj(.rodata.str*) \
   */scope_hw_fh.c.obj(.rodata.scope_hw_fh* .rodata.segments* .rodata.trgout* .rodata.none*) */scope_hw_stock.c.obj(.rodata.scope_hw_stock*) \
   */meter.c.obj(.rodata.patterns* .rodata.func_pattern* .rodata.diode_* .rodata.autohold_beep*) \
   */battery.c.obj(.rodata.curve_*) */powermgr.c.obj(.rodata.off_ms* .rodata.dim_ms*)
@@ -35,7 +35,7 @@
   X(modes) X(scope_keys)
 #define OBJ_RODATA(f) */f.c.obj(.rodata*)
 #define HOT_RODATA \
-  */fonts.c.obj(.rodata*) */fonts_text.c.obj(.rodata*) UI_FILES(OBJ_RODATA) */timebase.c.obj(.rodata.tbs*) HOT_PINS \
+  */fonts.c.obj(.rodata*) */fonts_text.c.obj(.rodata*) UI_FILES(OBJ_RODATA) */timebase.c.obj(.rodata.tbs*) */scope.c.obj(.rodata.ranges*) HOT_PINS \
   */cal.c.obj(.rodata.bands*) */crc32.c.obj(.rodata.nibble*) */uart.c.obj(.rodata.std*) */ilv.c.obj(.rodata.zero*)
 
 MEMORY

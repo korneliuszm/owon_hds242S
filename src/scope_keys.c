@@ -84,7 +84,7 @@ SLOW void sk_cursors_set(bool on) {
     }
 }
 
-SLOW static void cat(char *t, size_t n, const char *a, const char *b, const char *c) {
+static void cat(char *t, size_t n, const char *a, const char *b, const char *c) {
     size_t o = 0;
     const char *p[3] = {a, b, c};
     for (int i = 0; i < 3; i++) {
@@ -105,7 +105,7 @@ static int to_zero(int at, int d) {
     return d;
 }
 
-SLOW static void say_div(char *t, size_t n, const char *label, int32_t hundredths, const char *tail) {
+static void say_div(char *t, size_t n, const char *label, int32_t hundredths, const char *tail) {
     char buf[16];
     ui_fmt_fixed(buf, hundredths, 2);
     char head[24];
@@ -127,7 +127,7 @@ static const char *home_text(void) {
 }
 
 // Left moves the trigger point left of the centre (more of the record after it), Right right
-SLOW static void hpos_key(int key, unsigned rep, char *t, size_t n) {
+static void hpos_key(int key, unsigned rep, char *t, size_t n) {
     const char *label = "Trig point";  // the same name in F2's and F3's modes
     if (scope_hoff_rolling()) {
         cat(t, n, "Roll: position fixed", 0, 0);
@@ -308,7 +308,7 @@ static void analyze(char *t, size_t n) {
     announce(t, n);
 }
 
-SLOW bool sk_key(int key, unsigned rep, uint32_t now, char *t, size_t n) {
+bool sk_key(int key, unsigned rep, uint32_t now, char *t, size_t n) {
     t[0] = 0;
     sync();
     switch (key) {

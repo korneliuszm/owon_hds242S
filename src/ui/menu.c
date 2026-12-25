@@ -82,7 +82,7 @@ const char *ui_menu_value(const ui_menu_t *m, const ui_item_t *it, char *buf) {
     }
 }
 
-SLOW static void step(ui_menu_t *m, const ui_item_t *it, int dir) {
+static void step(ui_menu_t *m, const ui_item_t *it, int dir) {
     int32_t v = m->ops->get(it->id);
     if (it->kind == UI_ITEM_TOGGLE) {
         m->ops->set(it->id, !v);
@@ -163,7 +163,7 @@ static void select(ui_menu_level_t *s, int row) {
     }
 }
 
-SLOW int ui_menu_key(ui_menu_t *m, int key) {
+int ui_menu_key(ui_menu_t *m, int key) {
     if (!m->depth) {
         return UI_MENU_IGNORED;
     }

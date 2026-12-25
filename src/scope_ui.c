@@ -74,7 +74,7 @@ static bool box_open(void) { return view.msg_title || autoset_active() || selfca
 
 // F1-F4 and the arrows bring up the cards: their titles say what the arrows move (owner, 2026-12-05). Not under a
 // message or progress box: the trim results' table reaches into the cards' rows
-SLOW static void cards_key(int key, uint32_t now) {
+static void cards_key(int key, uint32_t now) {
     if (box_open()) return;
     if ((key >= KEY_F1 && key <= KEY_F4) || (key >= KEY_UP && key <= KEY_RIGHT)) {
         cards_start = now;
@@ -1451,7 +1451,7 @@ SLOW static void auto_toggle(uint32_t now) {
     force = true;
 }
 
-SLOW static void direct_key(int key, unsigned rep, uint32_t now) {
+static void direct_key(int key, unsigned rep, uint32_t now) {
     struct scope_info si;
     struct scope_trigger t;
     char buf[40];
@@ -1521,7 +1521,7 @@ SLOW static void direct_key(int key, unsigned rep, uint32_t now) {
     force = true;
 }
 
-SLOW void scope_ui_key(int key, uint32_t now) {
+void scope_ui_key(int key, uint32_t now) {
     cards_key(key, now);
     if (view.msg_title && selfcal_ui_shown()) {
         selfcal_ui_key(key, now);
@@ -1581,7 +1581,7 @@ SLOW void scope_ui_key(int key, uint32_t now) {
 }
 
 // A held arrow repeating: it steps the mode's value; in a menu only Up/Down and the number editor take it
-SLOW void scope_ui_repeat(int key, unsigned n, uint32_t now) {
+void scope_ui_repeat(int key, unsigned n, uint32_t now) {
 #ifdef BOARD_HDS242S_V12
     if (mb_visible) { mb_key(key); force = true; return; }
 #endif
