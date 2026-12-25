@@ -19,7 +19,6 @@
 #include "selfcal.h"
 #include "board.h"
 #include "decode_scpi.h"
-#include "autouart_app.h"
 #include "deepread.h"
 #include "gen.h"
 #include "gen_ui.h"
@@ -104,7 +103,6 @@ static bool scope_runs_on(void) {
 static void leave(enum app_mode m) {
     switch (m) {
     case MODE_SCOPE:
-        au_cancel();
         autoset_cancel();  // its measurements would stop with this screen
 #ifdef BOARD_HDS242S_V12
         xy_app_cancel();   // the tester gives the generator and the channels back

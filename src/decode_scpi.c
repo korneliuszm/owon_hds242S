@@ -3,7 +3,6 @@
 
 #include <string.h>
 
-#include "autouart_app.h"
 #include "decode_csv.h"
 #include "deepread.h"
 #include "hot.h"
@@ -53,7 +52,6 @@ static uint8_t can_miss;    // running captures since a CAN frame read right
 static uint32_t auto_baud;  // UART's rate last detected, for the UART trigger; 0: none
 
 static void stale(void) {  // a setting changed: the last result no longer answers for it
-    au_invalidate();
     fresh = can_inv = false;
     can_miss = 0;
     st.state = DECODE_NONE;
@@ -348,23 +346,7 @@ static bool too_slow(const struct scope_window *w) {
 }
 #endif
 
-unsigned au_source(void) { return cfg.uart_src; }
-void decode_apply_uart(unsigned ch, const struct au_match *m) {
-    bool rs485 = cfg.proto == DECODE_RS485 || cfg.proto == DECODE_MODBUS;  // these keep their protocol: the scan read one channel
-    if (!rs485) decode_set_proto(DECODE_UART);
-    decode_set_source((int)ch);
-    decode_set_baud(m->baud);
-    cfg.fmt = m->fmt;
-    if (rs485) {
-        cfg.rs485_rx = 1;  // a receiver's output on that channel, as scanned
-        cfg.rs485_inv = m->inv;
-    } else {
-        cfg.invert = m->inv;
-    }
-}
-
 int decode_capture(void) {
-    if (au_active()) return -1;
     struct scope_window w;
     scope_window(&w);
     struct scope_info si;
@@ -1011,13 +993,6 @@ static const scpi_cmd_t cmds[] = {
     {":DECode:DATA", NULL, q_data, NULL},
     {":DECode:RESult:RAW", NULL, q_result_raw, NULL},
     {":DECode:DATA:RAW", NULL, q_data_raw, NULL},
-    {":DECode:UART:SCAN", au_scpi_set, NULL, NULL},
-    {":DECode:UART:SCAN:STATus", NULL, au_scpi_query, NULL},
-    {":DECode:UART:SCAN:RESult", NULL, au_scpi_query, (void *)1},
-    {":DECode:UART:SCAN:DETails", NULL, au_scpi_query, (void *)2},
-    {":DECode:UART:SCAN:DATA", NULL, au_scpi_query, (void *)3},
-    {":DECode:UART:SCAN:APPLy", au_scpi_set, NULL, (void *)2},
-    {":DECode:UART:SCAN:ABORt", au_scpi_set, NULL, (void *)1},
     {":DECode:UART:BAUD", s_baud_stale, q_baud, NULL},
     {":DECode:UART:BITS", s_frame_num_stale, q_frame_num, NULL},
     {":DECode:UART:PARity", s_parity_stale, q_parity, NULL},

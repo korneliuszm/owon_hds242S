@@ -16,7 +16,7 @@
   X(refs) X(refs_app) X(clock_scpi) X(genwave) X(gen_scpi) X(power_scpi) X(menu_scpi) X(selfcal_ui) X(usb_info) \
   X(gateware_scpi) X(gwinstall) X(gwstore) X(stockfat) X(gwauto) X(gateware_ui) X(fpgaflash) X(spi1_hw) \
   X(gen) X(gen_ui) X(meter_ui) X(meter_screen) X(meterfmt) \
-  X(autouart) X(autouart_app) X(autouart_screen) X(table) FORK_COLD(X)
+  X(table) FORK_COLD(X)
 /* Constants the hot code reads per frame, poll or sample: the UI files' own, the fonts, and the timebase, V/div,
    calibration, CRC, decoder, trim and meter tables (string literals are merged across files: every constant is fast) */
 #define UI_FILES(X) X(widgets) X(scope_screen) X(meter_screen) X(gen_screen) X(menu) X(scope_ui) X(meter_ui) X(gen_ui) \

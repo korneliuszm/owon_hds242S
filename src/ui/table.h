@@ -1,4 +1,4 @@
-// Ruled tables in the menus' fonts and colours, for whole-screen pages (mbdiag_view.c, autouart_screen.c). In a lean frame
+// Ruled tables in the menus' fonts and colours, for whole-screen pages (mbdiag_view.c). In a lean frame
 // (gfx_lean) values take the 12 px font and the rules between columns are dotted.
 #ifndef UI_TABLE_H
 #define UI_TABLE_H

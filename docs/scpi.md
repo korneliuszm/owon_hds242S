@@ -349,41 +349,6 @@ another protocol. With `DEC:PROT RS232` the line idles low whatever `DEC:UART:PO
 a trigger on CH2 takes the inverse); `LIN` is 8N1. The channel and the level are the trigger's own (`TRIG:EDGE:SOUR`, not `WGEN`: `-221`, and `TRIG:EDGE:LEV`).
 `TRIG:COUP` is kept but not used: the trigger is DC, with a level of its own beside the AC one. `TRIG:HOLD` and `TRIG:EDGE:NREJ` work as with the other types.
 
-### Auto UART scan
-
-FreeHDS extension. The ordinary `DEC:UART:BAUD AUTO` still detects only the rate.
-Use the UART source selected by `DEC:UART:SOUR`; with `DEC:PROT RS485` or `MODBUS` Apply keeps the protocol, sets `DEC:RS485:SOUR` to that channel and `DEC:RS485:POL` to the scanned polarity. The scan is asynchronous. Wait for READY
-before reading results. Finish with Apply or Abort to resume periodic decoding. Trial frames
-stay private to the scan. Reading another waveform can expire the session.
-
-| Command | Operation or comma-separated reply |
-|---|---|
-| `DEC:UART:SCAN QUICK` or `DEC:UART:SCAN DEEP` | Start. Busy returns -221. |
-| `DEC:UART:SCAN:STAT?` | State (IDLE, ACQUIRE, SCAN, READY, ERROR), session ID, count, reason (may be empty). |
-| `DEC:UART:SCAN:RES? n` | Baud, measured baud, bits, parity, stop, polarity, match, custom flag, channel number. |
-| `DEC:UART:SCAN:DET? n` | Valid, full, parity errors, stop errors, possible cut frames, records, timing limited, voltage uncertain, sample rate in Hz, low, high and threshold in V. Counts and levels refer to the first record. |
-| `DEC:UART:SCAN:DATA? n` | Hex pairs without spaces, up to 12 complete bytes. |
-| `DEC:UART:SCAN:APPL id,n` | Apply a one-based candidate from that session. Stale or unavailable returns -221, out of range parameters return -222. |
-| `DEC:UART:SCAN:ABOR` | Discard the session. |
-
-Quick tests 8N1, 8E1, 8O1, 7E1 and 8N2 at common rates. Deep tests 5–8 bits, none/odd/even
-and one/two stops. Both require at least three valid frames, 75% valid, 55% edge coverage,
-a timing fit of 0.65 and a first-record score of at least 75. For each gap up to 12 bits the
-timing cost is three times the absolute fractional bit error, or one for a missing or rejected
-multiple (error above 0.24 bit). Fit is one minus mean cost. The single-record score is
-`round(100 × (30 × fit + 35 × valid/full + 20 × coverage + 10 × min(valid/24, 1)) / 95)`.
-Coverage is the fraction of edges covered by complete frames, capped at one. With additional
-records, 95% of the score comes from the first record and 5% from the fraction of extra records
-with at least three frames and no errors. Ties keep search order, with parity-bearing formats
-ahead of shorter no-parity alternatives below eight data bits. Binary data scores like text.
-
-The Python client provides `uart_scan(deep=False)`, `uart_scan_status()`, `uart_scan_results()`,
-`uart_scan_apply(session, index)` and `uart_scan_abort()`. For a separate offline reference,
-run `python tools/host/autouart.py record.npz --capture 1` and replay with
-`python tools/host/autouart.py record.npz --deep`. The archive contains raw bytes, preamble,
-channel, probe, scale, offset and coupling. The reference samples bit centres. Firmware uses
-the decoder's middle-third vote, so noisy records can differ.
-
 ## Decode log
 
 Ours. Stores what the decoder reads in the data flash (`0x607000`-`0x696FFF`, 144 sectors of 4 KB, up to 8 logs in a ring;
