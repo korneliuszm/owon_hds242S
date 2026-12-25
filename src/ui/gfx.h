@@ -57,8 +57,12 @@ typedef struct {
     const uint8_t *bits;    // glyph g starts at g * height * row_bytes; with classes: each different row once
 #ifndef FLASH_FOR_LOADER    // the loaders' bytes stay as they are
     const uint8_t *map;     // with classes: each row's class k (height bytes), then per glyph its row of bits for each k
+    const uint16_t *place;  // if set: no blank rows above or below the ink, (width + 7) / 8 bytes a row; glyph g is
+                            // bits[GFX_PLACE_AT(place[g])] up to place[g + 1]'s, its first row GFX_PLACE_TOP(place[g])
 #endif
 } gfx_font_t;
+#define GFX_PLACE_AT(p) ((p) & 0x7FFU)
+#define GFX_PLACE_TOP(p) ((p) >> 11)
 
 typedef struct {
     int16_t x0, y0, x1, y1;  // inclusive

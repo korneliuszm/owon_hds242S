@@ -322,12 +322,12 @@ static void glyph_1to1(int x, int y, const uint8_t *b, int gw, const gfx_font_t 
     }
 }
 
-// Scaled: a run of set columns is one block (the blocks of neighbouring columns touch), so one fill
-static void glyph_zoom(int x, int y, const uint8_t *b, int gw, const gfx_font_t *f, uint8_t c, int xn, int xd, int yn,
-                       int yd) {
+// Scaled: a run of set columns is one block (the blocks of neighbouring columns touch), so one fill. B starts at row TOP
+static void glyph_zoom(int x, int y, const uint8_t *b, int gw, const gfx_font_t *f, uint8_t c, int top, int xn, int xd,
+                       int yn, int yd) {
 #ifdef FLASH_FOR_LOADER
     for (int r = 0; r < f->height; r++, b += f->row_bytes) {
-        int y0 = r * yn / yd, y1 = (r + 1) * yn / yd;
+        int y0 = (top + r) * yn / yd, y1 = (top + r + 1) * yn / yd;
 #else
     const uint8_t *of = b;  // with classes: the glyph's part of the map, and equal rows in a run are one block too
     for (int r = 0, end; r < f->height; r = end) {
@@ -339,7 +339,7 @@ static void glyph_zoom(int x, int y, const uint8_t *b, int gw, const gfx_font_t 
         } else {
             b = &of[r * f->row_bytes];
         }
-        int y0 = r * yn / yd, y1 = end * yn / yd;
+        int y0 = (top + r) * yn / yd, y1 = (top + end) * yn / yd;
 #endif
         if (y + y1 <= clip.y0 || y + y0 > clip.y1) continue;  // this row's block lies outside the clip (band)
         for (int col = 0; col < gw;) {
@@ -355,20 +355,44 @@ static void glyph_zoom(int x, int y, const uint8_t *b, int gw, const gfx_font_t 
     }
 }
 
+// Glyph G (GW wide) of a font stored without blank rows (place): its first ink row's bits; OWN takes its height and row
+// bytes, *TOP the row it starts at. Any other font: as it is
+static const uint8_t *glyph_place(const gfx_font_t *f, int g, int gw, gfx_font_t *own, int *top) {
+#ifndef FLASH_FOR_LOADER
+    if (f->place) {
+        unsigned at = GFX_PLACE_AT(f->place[g]), n = GFX_PLACE_AT(f->place[g + 1]) - at;
+        *top = (int)GFX_PLACE_TOP(f->place[g]);
+        own->row_bytes = (uint8_t)((gw + 7) >> 3);
+        own->height = (uint8_t)(n ? n / own->row_bytes : 0);  // a blank glyph may be 0 wide
+        return &f->bits[at];
+    }
+#else
+    (void)gw, (void)own;
+#endif
+    *top = 0;
+    return &f->bits[(unsigned)g * f->height * f->row_bytes];
+}
+
 int gfx_text_zoom_xy(int x, int y, const char *s, const gfx_font_t *f, uint8_t c, int xn, int xd, int yn, int yd) {
     PROF(PROF_TEXT);
     bool rows_in = y <= clip.y1 && y + f->height * yn / yd > clip.y0;  // a line outside the clip only advances
+#ifndef FLASH_FOR_LOADER
+    gfx_font_t own = *f;
+#endif
     for (; *s; s++) {
         int g = rows_in ? glyph(f, *s) : -1;
         if (g >= 0) {
+#ifdef FLASH_FOR_LOADER
             const uint8_t *b = &f->bits[(unsigned)g * f->height * f->row_bytes];
             int gw = f->widths ? f->widths[g] : f->width;
-#ifndef FLASH_FOR_LOADER
-            if (f->classes) glyph_zoom(x, y, &f->map[f->height + g * f->classes], gw, f, c, xn, xd, yn, yd);
-            else
-#endif
             if (xn == xd && yn == yd) glyph_1to1(x, y, b, gw, f, c);
-            else glyph_zoom(x, y, b, gw, f, c, xn, xd, yn, yd);
+            else glyph_zoom(x, y, b, gw, f, c, 0, xn, xd, yn, yd);
+#else
+            int gw = f->widths ? f->widths[g] : f->width, top = 0;
+            const uint8_t *b = f->classes ? &f->map[f->height + g * f->classes] : glyph_place(f, g, gw, &own, &top);
+            if (xn == xd && yn == yd && !f->classes) glyph_1to1(x, y + top, b, gw, &own, c);
+            else glyph_zoom(x, y, b, gw, &own, c, top, xn, xd, yn, yd);
+#endif
         }
         x += gfx_char_width(*s, f) * xn / xd;
     }
@@ -380,29 +404,29 @@ int gfx_text_zoom_xy(int x, int y, const char *s, const gfx_font_t *f, uint8_t c
 int gfx_text_halo(int x, int y, const char *s, const gfx_font_t *f, uint8_t c, uint8_t halo) {
     if (f->height + 2 > HALO_ROWS || f->row_bytes > 2) return gfx_text(x, y, s, f, c);  // big fonts: no halo
     bool rows_in = y - 1 <= clip.y1 && y + f->height + 1 > clip.y0;
-    gfx_font_t of = *f;
-    of.height = (uint8_t)(f->height + 2);
-    of.row_bytes = (uint8_t)(f->row_bytes + 1);  // 2 or 3 bytes cover the outline's gw + 2 columns
-    int ob_rb = of.row_bytes, rows = of.height;
+    gfx_font_t own = *f, of = *f;
     for (; *s; s++) {
         int g = rows_in ? glyph(f, *s) : -1;
         if (g >= 0) {
-            const uint8_t *b = &f->bits[(unsigned)g * f->height * f->row_bytes];
-            int gw = f->widths ? f->widths[g] : f->width;
+            int gw = f->widths ? f->widths[g] : f->width, top;
+            const uint8_t *b = glyph_place(f, g, gw, &own, &top);
+            of.height = (uint8_t)(own.height + 2);
+            of.row_bytes = (uint8_t)(own.row_bytes + 1);  // 2 or 3 bytes cover the outline's gw + 2 columns
+            int ob_rb = of.row_bytes, rows = of.height, rb = own.row_bytes;
             uint32_t h[HALO_ROWS];
             uint8_t ob[HALO_ROWS * 3];
             h[0] = h[1] = 0;
-            for (int r = 0; r < f->height; r++) {
+            for (int r = 0; r < own.height; r++) {
                 uint32_t v = 0;
-                for (int k = 0; k < f->row_bytes; k++) v |= (uint32_t)b[r * f->row_bytes + k] << (24 - 8 * k);
+                for (int k = 0; k < rb; k++) v |= (uint32_t)b[r * rb + k] << (24 - 8 * k);
                 uint32_t d = v | v >> 1 | v >> 2;  // the glyph moved one column right, then one either side
                 h[r] |= d, h[r + 1] |= d, h[r + 2] = d;
             }
             for (int r = 0; r < rows; r++) {
                 for (int k = 0; k < ob_rb; k++) ob[r * ob_rb + k] = (uint8_t)(h[r] >> (24 - 8 * k));
             }
-            glyph_1to1(x - 1, y - 1, ob, gw + 2, &of, halo);
-            glyph_1to1(x, y, b, gw, f, c);
+            glyph_1to1(x - 1, y + top - 1, ob, gw + 2, &of, halo);
+            glyph_1to1(x, y + top, b, gw, &own, c);
         }
         x += gfx_char_width(*s, f);
     }
