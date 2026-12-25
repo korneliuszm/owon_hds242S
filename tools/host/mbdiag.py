@@ -7,10 +7,8 @@ from pathlib import Path
 from hds25s import HDS25S
 
 COLUMNS = {
-    "devices": ("id frames valid crc checked exceptions requests replies uncertain first_ms seen_ms "
-                "fc01 fc02 fc03 fc04 fc05 fc06 fc15 fc16 fc17 fc23 fc_other "
-                "ex01 ex02 ex03 ex04 ex05 ex06 ex08 ex0a ex0b ex_other"),
-    "timing": "id pairs min_us avg_us max_us last_us lt5ms lt10ms lt20ms lt50ms lt100ms ge100ms",
+    "devices": "id frames valid crc checked exceptions requests replies uncertain first_ms seen_ms",
+    "timing": "id pairs min_us avg_us max_us last_us",
     "errors": "ms flags length received_crc calculated_crc offset quantity b0 b1 b2 b3 b4 b5 b6 b7",
     "map": "id input offset value previous min max reads changes last_us source write baseline write_source",
 }
@@ -47,7 +45,7 @@ def main():
         if args.action in commands:
             print(scope.mbdiag(commands[args.action]))
         elif args.action == "status":
-            for query in ("STAT", "SUMM", "CAP"):
+            for query in ("STAT", "SUMM"):
                 print(query, scope.mbdiag(query + "?"))
         else:
             if scope.mbdiag("STAT?") in ("RUN", "WAIT"):

@@ -14,18 +14,14 @@ enum {
     TIMING,
     ERRORS,
     MAP,
-    CAPTURE,
-    ID,
-    FC,
     TYPE,
     FORMAT,
-    ADDR,
     CHANGED,
     SHOW
 };
 static unsigned *setting(unsigned k) {
-    unsigned *opts[] = {&mb_opt.id, &mb_opt.fc, &mb_opt.input, &mb_opt.format, &mb_opt.reference, &mb_opt.changed};
-    return opts[k - ID];
+    unsigned *opts[] = {&mb_opt.input, &mb_opt.format, &mb_opt.changed};
+    return opts[k - TYPE];
 }
 static int set(const scpi_req_t *q) {
     unsigned k = (uintptr_t)q->ctx;
@@ -35,10 +31,10 @@ static int set(const scpi_req_t *q) {
             mb_baseline();
         else if (!mb_start())
             return -221;
-    } else if (k >= ID && k <= CHANGED) {
-        static const unsigned limit[] = {247, 127, 1, 2, 1, 1};
+    } else if (k >= TYPE && k <= CHANGED) {
+        static const unsigned limit[] = {1, 2, 1};
         long v;
-        if (!scpi_param_long(q->params, &v) || v < 0 || (unsigned long)v > limit[k - ID]) return -222;
+        if (!scpi_param_long(q->params, &v) || v < 0 || (unsigned long)v > limit[k - TYPE]) return -222;
         *setting(k) = (unsigned)v;
     } else {
         bool on;
@@ -95,28 +91,11 @@ static void cols16(scpi_out_t *out, const void *base, size_t offset, unsigned n)
     _Static_assert(offsetof(type, last) == offsetof(type, first) + ((n) - 1) * sizeof(((type *)0)->first), #first)
 AFTER(struct mb_device, frames, uncertain, 8);
 AFTER(struct mb_device, first, seen, 2);
-_Static_assert(offsetof(struct mb_device, ex) == offsetof(struct mb_device, fc) + sizeof(((struct mb_device *)0)->fc), "ex after fc");
 AFTER(struct mb_reg, value, max, 4);
 AFTER(struct mb_event, got, qty, 4);
-// SUMMary? and CAPture?'s counters in mb, in reply order
+// SUMMary?'s counters in mb, in reply order
 #define AT(f) offsetof(struct mb_stats, f)
 static const uint16_t summary[] = {AT(valid), AT(crc), AT(uart), AT(exceptions), AT(cut), AT(devices), AT(pairs)};
-static const uint16_t capture[] = {AT(lost),    AT(overflow), AT(devfull),     AT(mapfull),
-                                   AT(checked), AT(gap),      AT(short_frame), AT(length)};
-static void listed(scpi_out_t *out, const uint16_t *at, unsigned n) {
-    while (n--)
-        cols(out, &mb, *at++, 1);
-}
-static void coverage(scpi_out_t *out) {
-    int c = mb_coverage();
-    if (c < 0)
-        scpi_out_str(out, "NA");
-    else {
-        NUM(c / 10);
-        scpi_out_str(out, ".");
-        NUM(c % 10);
-    }
-}
 static bool arg(const char **s, unsigned limit, unsigned *v) {
     char tok[20];
     long i;
@@ -135,20 +114,12 @@ static int query(const scpi_req_t *q, scpi_out_t *out) {
         NUM(mb.state == MB_HOLD);
     else if (k == SHOW)
         NUM(mb_visible);
-    else if (k >= ID)
+    else if (k >= TYPE)
         NUM(*setting(k));
     else if (k == SUMMARY) {
         NUM(mb.frames);
-        listed(out, summary, sizeof summary / sizeof *summary);
-        scpi_out_str(out, ",");
-        coverage(out);
-    } else if (k == CAPTURE) {
-        NUM(mb.active);
-        COL(mb.observed);
-        COL(mb.active - mb.observed);
-        cols(out, &mb, AT(captures), 2);
-        COL(mb.longest);
-        listed(out, capture, sizeof capture / sizeof *capture);
+        for (unsigned i = 0; i < sizeof summary / sizeof *summary; i++)
+            cols(out, &mb, summary[i], 1);
     } else if (k == LIST) {
         if (!mb.devices) scpi_out_str(out, "NONE");
         for (unsigned i = 0; i < mb.devices; i++) {
@@ -167,7 +138,6 @@ static int query(const scpi_req_t *q, scpi_out_t *out) {
                     NUM(id);
                     cols(out, d, offsetof(struct mb_device, frames), 8);
                     cols(out, d, offsetof(struct mb_device, first), 2);
-                    cols(out, d, offsetof(struct mb_device, fc), 11 + 10);
                 } else {
                     NUM(d->pairs);
                     if (d->pairs) {
@@ -177,7 +147,6 @@ static int query(const scpi_req_t *q, scpi_out_t *out) {
                         COL(d->last);
                     } else
                         scpi_out_str(out, ",NA,NA,NA,NA");
-                    cols(out, d, offsetof(struct mb_device, hist), 6);
                 }
                 return SCPI_OK;
             }
@@ -246,8 +215,7 @@ void mb_register(void) {
         CMD("STATe", STATE, set, query),    CMD("HOLD", HOLD, set, query),        CMD("RESet", RESET, set, NULL),
         CMD("BASEline", BASE, set, NULL),   CMD("SUMMary", SUMMARY, NULL, query), CMD("LIST", LIST, NULL, query),
         CMD("DEVice", DEVICE, NULL, query), CMD("TIMing", TIMING, NULL, query),   CMD("ERRors", ERRORS, NULL, query),
-        CMD("MAP", MAP, NULL, query),       CMD("CAPture", CAPTURE, NULL, query), CMD("ID", ID, set, query),
-        CMD("FC", FC, set, query),          CMD("TYPE", TYPE, set, query),        CMD("FORMat", FORMAT, set, query),
-        CMD("ADDRess", ADDR, set, query),   CMD("CHANGed", CHANGED, set, query),  CMD("SHOW", SHOW, set, query)};
+        CMD("MAP", MAP, NULL, query),       CMD("TYPE", TYPE, set, query),        CMD("FORMat", FORMAT, set, query),
+        CMD("CHANGed", CHANGED, set, query), CMD("SHOW", SHOW, set, query)};
     SCPI_REGISTER(commands);
 }

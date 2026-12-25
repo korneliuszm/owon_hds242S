@@ -169,6 +169,9 @@ static void send_frame(uint8_t *p, unsigned n, unsigned pos) {
         uint8_t data[] = {__VA_ARGS__, 0, 0};                                                                          \
         send_frame(data, sizeof data - 2, pos);                                                                        \
     } while (0)
+static unsigned last_flags(void) {
+    return mb.err[(mb.head + MB_ERRORS - 1) % MB_ERRORS].flags;
+}
 static void shared(void) {
     struct dec_item items[16];
     uint8_t raw[] = {1, 3, 0, 100, 0, 2, 0, 0, 1, 3, 4, 0, 230, 0, 50, 0, 0};
@@ -202,7 +205,7 @@ static void shared(void) {
     c.ready_us = now;
     tap(&c);
     CHECK(mb.frames == 2 && mb.valid == 2 && mb.regs == 2 && mb.pairs == 1 && logged == 2);
-    CHECK(mb.dev[0].last == 5100 && mb.dev[0].hist[1] == 1 && mb_coverage() == 500);
+    CHECK(mb.dev[0].last == 5100);
     CHECK(mb.reg[0].offset == 100 && mb.reg[0].value == 230 && mb.reg[1].value == 50);
     tap(&c);
     CHECK(mb.frames == 2);
@@ -222,7 +225,7 @@ static void shared(void) {
     now += 40000;
     c.ready_us = now;
     tap(&c);
-    CHECK(mb.overflow == 1 && mb.frames == 6);
+    CHECK(last_flags() == MB_OVERFLOW && mb.frames == 6);
     c.overflow = false;
     c.item = NULL;
     c.crc_detail = NULL;
@@ -234,10 +237,10 @@ static void transactions(void) {
     SEND(6000, 1, 3, 4, 0, 229, 0, 50);
     CHECK(mb.reg[0].changes == 1 && mb.reg[0].base == 230 && mb.reg[1].changes == 0);
     SEND(10000, 1, 3, 0, 100, 0, 2);
-    mb_end(2);
+    mb_end();
     capture();
     SEND(100, 1, 3, 4, 0, 1, 0, 2);
-    CHECK(mb.reg[0].value == 229 && mb.lost == 2 && mb.pairs == 2);
+    CHECK(mb.reg[0].value == 229 && mb.pairs == 2);
     SEND(2000, 1, 4, 0, 100, 0, 1);
     SEND(8000, 1, 4, 2, 0, 42);
     CHECK(mb.reg[2].input && mb.reg[2].value == 42);
@@ -259,7 +262,7 @@ static void transactions(void) {
     SEND(8000, 0, 6, 0, 100, 0, 1);
     SEND(10000, 248, 3, 0, 1, 0, 1);
     SEND(12000, 247, 3, 255, 255, 0, 2);
-    CHECK(mb.devices == 1 && mb.length == 2);
+    CHECK(mb.devices == 1 && last_flags() == MB_LENGTH);
     SEND(14000, 247, 3, 255, 255, 0, 1);
     SEND(16000, 247, 3, 2, 0, 8);
     CHECK(mb.devices == 2 && mb.reg[3].offset == 65535);
@@ -333,17 +336,14 @@ static void draw(int key) {
 static void crowded(void) {
     static struct mb_stats kept;
     kept = mb;
-    mb.frames = mb.checked = 1234567, mb.valid = 1230000, mb.crc = 4567, mb.pairs = 600000, mb.uart = 321, mb.cut = 9876;
-    mb.exceptions = 777, mb.active = 7384000000ULL, mb.observed = 3700000000ULL;
+    mb.frames = 1234567, mb.valid = 1230000, mb.crc = 4567, mb.pairs = 600000, mb.uart = 321, mb.cut = 9876;
+    mb.exceptions = 777, mb.active = 7384000000ULL;
     mb.devices = MB_DEVS, mb.regs = MB_REGS, mb.errors = MB_ERRORS, mb.recent_count = MB_FRAMES, mb.baseline = true;
     for (unsigned i = 0; i < MB_DEVS; i++) {
         struct mb_device *d = mb.dev + i;
         *d = (struct mb_device){.id = (uint8_t)(i * 15 + 1), .frames = 98765 - i, .valid = 98000, .crc = i % 3 ? 0 : 765, .checked = 98765,
              .exceptions = i % 4 ? 0 : 42, .requests = 49000, .replies = 48900, .uncertain = 12, .pairs = 48000,
              .sum = 48000ULL * 12340, .min = 3740, .max = 104570, .last = 12850, .first = 1439, .seen = 7383822};
-        for (unsigned j = 0; j < 11; j++) d->fc[j] = 1000 * j + 88;
-        for (unsigned j = 0; j < 10; j++) d->ex[j] = j * 3;
-        for (unsigned j = 0; j < 6; j++) d->hist[j] = 8000;
     }
     for (unsigned i = 0; i < MB_REGS; i++)
         mb.reg[i] = (struct mb_reg){.id = 208, .offset = (uint16_t)(40000 + i), .value = (uint16_t)(60000 + i), .prev = 58888, .min = 1000,
@@ -353,17 +353,26 @@ static void crowded(void) {
         mb.err[i] = (struct mb_event){.ms = 7383000 + i, .flags = i % 2 ? MB_CRC : MB_EXCEPTION, .got = 0xBEEF, .calc = 0xCAFE,
             .offset = 40000, .qty = 8, .len = 21, .data = {208, i % 2 ? 3 : 131, 2, 0xA0, 0xBE, 0xEF, 0x88, 0x99}};
     for (unsigned i = 0; i < MB_FRAMES; i++) mb.recent[i] = mb.err[i];
+    mb.dev[1].id = 208;  // the device of those frames and registers
     mb_open();
     paint();
-    static const int keys[] = {KEY_DOWN, KEY_F1, KEY_RIGHT, KEY_F4, KEY_F4, KEY_F4, KEY_F1, KEY_F1, KEY_F4, KEY_BACK, KEY_F2, KEY_F1,
-                               KEY_BACK, KEY_BACK, KEY_F3, KEY_RIGHT, KEY_F1, KEY_BACK, KEY_BACK, KEY_BACK, KEY_F4};
+    static const int keys[] = {KEY_DOWN, KEY_F1, KEY_F1, KEY_F1, KEY_BACK, KEY_BACK, KEY_F4,   // device, its frames, one frame
+                               KEY_F2, KEY_F1, KEY_BACK, KEY_F3, KEY_F3, KEY_BACK,              // errors, one, frozen
+                               KEY_F3, KEY_RIGHT, KEY_F2, KEY_F1, KEY_BACK, KEY_BACK};          // registers, one
     for (unsigned i = 0; i < sizeof keys / sizeof *keys; i++) draw(keys[i]);
-    for (unsigned i = 0; i < 9; i++) draw(KEY_DOWN);
-    draw(KEY_F1);  // Capture quality
+    draw(KEY_F3);
+    draw(KEY_F1);
+    mb.reg[0].base = (uint16_t)(mb.reg[0].value + 1);
+    draw(KEY_F1);  // Set all: a new baseline
+    CHECK(mb.reg[0].base == mb.reg[0].value);
     draw(KEY_BACK);
+    draw(KEY_BACK);
+    draw(KEY_F4);  // New session?
+    draw(KEY_F4);  // F4 there cancels
+    CHECK(mb.devices == MB_DEVS);
     draw(KEY_F2);
     draw(KEY_F4);  // Clear errors?
-    draw(KEY_F4);  // F4 there cancels
+    draw(KEY_F4);
     CHECK(mb.errors == MB_ERRORS);
     draw(KEY_BACK);
     CHECK(!mb_visible);
@@ -380,12 +389,11 @@ int main(int argc, char **argv) {
     transactions();
     // Every query's whole reply after transactions()
     static const char *const replies[][2] = {
-        {"SUMM?", "25,21,1,2,1,0,2,7,43.7"},
-        {"CAPT?", "320000,140000,180000,8,8,20000,2,1,0,0,25,0,0,2"},
+        {"SUMM?", "25,21,1,2,1,0,2,7"},
         {"LIST?", "1,247"},
-        {"DEV? 1", "1,20,18,1,20,1,7,9,2,25,306,0,0,10,2,0,2,0,2,0,2,0,0,1,0,0,0,0,0,0,0,0"},
-        {"DEV? 247", "247,2,2,0,2,0,1,1,0,314,316,0,0,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0"},
-        {"TIM? 1", "6,4000,5000,6000,5000,2,4,0,0,0,0"},
+        {"DEV? 1", "1,20,18,1,20,1,7,9,2,25,306"},
+        {"DEV? 247", "247,2,2,0,2,0,1,1,0,314,316"},
+        {"TIM? 1", "6,4000,5000,6000,5000"},
         {"ERR? 0,8", "312,64,8,47568,47568,0,0,247,3,255,255,0,2,208,185;310,64,8,41921,41921,0,0,248,3,0,1,0,1,193,163;306,128,5,61888,61888,100,1,1,131,2,192,241,0,0,0;160,512,0,0,0,0,0,0,0,0,0,0,0,0,0;105,9,8,54404,54405,0,0,1,3,0,100,0,2,132,212;65,8,8,54405,54405,0,0,1,3,0,100,0,2,133,212"},
         {"MAP? 1,HOLD,0,8", "1,0,100,229,230,229,230,2,1,186000,A,11,230,A;1,0,101,77,50,50,77,3,1,275000,R,0,50,-"},
         {"MAP? 1,INPUT,0,8", "1,1,100,42,42,42,42,1,0,228000,R,0,NA,-"},
@@ -449,13 +457,12 @@ int main(int argc, char **argv) {
     CHECK(!mb.pairs && !mb.regs);
     SEND(6000, 1, 3, 0, 0, 0, 2);
     SEND(9000, 1, 3, 4, 0, 1); // malformed length
-    CHECK(mb.length == 1 && !mb.regs);
+    CHECK(last_flags() == MB_LENGTH && !mb.regs);
     SEND(10000, 1, 3, 0, 0, 0, 2);
     mb_accept((uint8_t[]){1, 3}, 2, MB_SHORT | MB_FRAME, 11000, 11200);
     SEND(14000, 1, 3, 4, 0, 1, 0, 2);
-    CHECK(mb.short_frame == 1 && !mb.uart && !mb.pairs);
+    CHECK(!mb.uart && !mb.pairs);
     SEND(17000, 1, 65, 13, 14);
-    CHECK(mb.dev[0].fc[10] == 1);
     CHECK(dlog_app_set(true, 0));
     cmd("STAT 0");
     CHECK(fresh);
@@ -463,14 +470,13 @@ int main(int argc, char **argv) {
     CHECK(!strcmp(cmd("SHOW?"), "0"));
     cmd("SHOW 1");
     CHECK(mb_visible);
-    draw(KEY_F4);
-    for (unsigned i = 0; i < 9; i++)
-        draw(KEY_DOWN);
+    draw(KEY_F4);  // New session, confirmed
     draw(KEY_F1);
-    draw(KEY_BACK);
+    CHECK(mb.state == MB_WAIT && !mb.frames && !mb.devices);
     draw(KEY_BACK);
     CHECK(!mb_visible);
-    cmd("ID 248");
+    cmd("STAT 0");
+    cmd("TYPE 2");
     CHECK(scpi_error_pop() == -222);
     cmd("ERR? 0,9");
     CHECK(scpi_error_pop() == -222);

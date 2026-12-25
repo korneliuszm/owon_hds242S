@@ -7,14 +7,6 @@ __attribute__((section(".mbdiag")))
 struct mb_stats mb;
 struct mb_options mb_opt;
 const char *const mb_states[] = {"OFF", "RUN", "HOLD", "WAIT", "CONFIG", "STOPPED"};
-const uint8_t mb_codes[11] = {1, 2, 3, 4, 5, 6, 15, 16, 17, 23, 0};
-const uint8_t mb_ex_codes[10] = {1, 2, 3, 4, 5, 6, 8, 10, 11, 0};
-static unsigned index_of(const uint8_t *codes, unsigned code) {
-    unsigned i = 0;
-    while (codes[i] && codes[i] != code)
-        i++;
-    return i;
-}
 static uint32_t clock_us;
 static bool counting;
 static float us;
@@ -40,9 +32,6 @@ void mb_tick(uint32_t now, bool active) {
     clock_us = now;
     counting = active;
 }
-int mb_coverage(void) {
-    return mb.active && mb.captures ? (int)(1000 * mb.observed / mb.active) : -1;
-}
 static void error(struct mb_event e) {
     mb.err[mb.head] = e;
     mb.head = (mb.head + 1) % MB_ERRORS;
@@ -63,24 +52,15 @@ bool mb_begin(const struct decode_tap *c) {
     record_start = end > len ? end - len : 0;
     if (record_start < mb.last_end || record_start < resumed || end < len)
         return false; // never count overlapping reads twice
-    if (record_start > mb.last_end) {
-        uint64_t gap = record_start - mb.last_end;
-        inc(&mb.gaps);
-        if (gap > mb.longest) mb.longest = gap;
-    }
     mb.last_end = end;
-    inc(&mb.captures);
     mb.baud = c->baud;
     if (c->overflow) {
-        inc(&mb.overflow);
         error((struct mb_event){.ms = mb.active / 1000, .flags = MB_OVERFLOW});
         return false;
     }
-    mb.observed += end - record_start;
     return true;
 }
-void mb_end(unsigned lost) {
-    mb.lost += lost > UINT32_MAX - mb.lost ? UINT32_MAX - mb.lost : lost;
+void mb_end(void) {
     pending.valid = false;
 }
 void mb_baseline(void) {
@@ -199,7 +179,6 @@ static void timing(struct mb_device *d, uint32_t t) {
     d->last = t;
     d->sum += t;
     d->pairs++;
-    inc(&d->hist[t < 5000 ? 0 : t < 10000 ? 1 : t < 20000 ? 2 : t < 50000 ? 3 : t < 100000 ? 4 : 5]);
 }
 void mb_accept(const uint8_t *p, unsigned n, unsigned flags, unsigned start, unsigned end) {
     bool have = pending.valid;
@@ -212,7 +191,6 @@ void mb_accept(const uint8_t *p, unsigned n, unsigned flags, unsigned start, uns
     inc(&mb.frames);
     bool checked = n >= 4 && !(flags & (MB_CUT | MB_SHORT));
     if (checked) {
-        inc(&mb.checked);
         e.got = p[n - 2] | p[n - 1] << 8;
         e.calc = 0xffff;
         for (unsigned i = 0; i < n - 2; i++)
@@ -222,14 +200,11 @@ void mb_accept(const uint8_t *p, unsigned n, unsigned flags, unsigned start, uns
         flags |= MB_SHORT;
     if (flags & MB_CRC) inc(&mb.crc);
     if (flags & MB_CUT) inc(&mb.cut);
-    if (flags & MB_SHORT) inc(&mb.short_frame);
     // modbus_frames marks the final byte of a short record as a framing error.
     if ((flags & MB_PAR) || ((flags & MB_FRAME) && !(flags & MB_SHORT))) inc(&mb.uart);
-    if (flags & MB_GAP) inc(&mb.gap);
     enum role role = flags ? BAD : classify(p, n);
     if (!flags && (role == BAD || id > 247 || (!id && f != 5 && f != 6 && f != 15 && f != 16))) {
         flags |= MB_LENGTH;
-        inc(&mb.length);
     }
     struct mb_device *d = NULL;
     for (unsigned i = 0; i < mb.devices; i++)
@@ -253,7 +228,6 @@ void mb_accept(const uint8_t *p, unsigned n, unsigned flags, unsigned start, uns
         if (d) {
             inc(&d->valid);
             d->seen = e.ms;
-            inc(&d->fc[index_of(mb_codes, f & 127)]);
             if (role == REQUEST)
                 inc(&d->requests);
             else if (role == RESPONSE)
@@ -265,10 +239,7 @@ void mb_accept(const uint8_t *p, unsigned n, unsigned flags, unsigned start, uns
         if (f & 128) {
             flags |= MB_EXCEPTION;
             inc(&mb.exceptions);
-            if (d) {
-                inc(&d->exceptions);
-                inc(&d->ex[index_of(mb_ex_codes, p[2])]);
-            }
+            if (d) inc(&d->exceptions);
         }
         if (role == REQUEST && id && d) {
             memcpy(pending.data, p, n);
