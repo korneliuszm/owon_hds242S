@@ -111,7 +111,8 @@ void xy_analyze(const struct xy_fold *f, float kv1, float kv2, float r, float ri
     }
     // of the current's power about its mean, what the fundamental doesn't hold
     float total = ii - i0 * i0 / n, rest = total - cur * n / 2.0f;
-    if (rest > 0.03f * total) {  // more than 17 % of the current is harmonics: not a linear part
+    // and more than one channel's step: under it the two channels' rounding looks like harmonics
+    if (rest > 0.03f * total && rest > n * kv1 / r * (kv1 / r)) {  // more than 17 % of the current is harmonics
         res->part = XY_PART_DIODE;
         float least = 0.08f * imax;
         if (res->i_pos < least) res->i_pos = 0, res->vf_pos = 0;

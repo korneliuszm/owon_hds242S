@@ -8,7 +8,7 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
 
 - **X-Y and component tester** (HDS242S V12): Analyze > X-Y. X-Y draws CH1 against CH2. Component drives a part from Gen Out
   through one resistor (CH1 on Gen Out, CH2 on the part) and shows its current-voltage curve and what it is: resistor, capacitor,
-  inductor, diode. `:XY:DISPlay`, `:XY:FREQuency`, `:XY:RESistor`. Not yet tried on a scope.
+  inductor, diode. `:XY:DISPlay`, `:XY:FREQuency`, `:XY:RESistor`. Tried on the V12 with a 47 nF capacitor.
 - `:DEBug:CHIP?`: the MCU's flash and SRAM sizes, its device ID, and whether a probe has debugged it since power-on.
 - **Thin trace** (FreeHDS's own FPGA design, needs the image of release `thin-trace-test1` or later; by Korneliusz, issue #10; merged from FreeHDS's `thin-trace` branch; checked by its author on an HDS242S, and on the V12): Settings > Display > Thin trace, or
   `DISP:CONT THINTRACE,ON`, draws the traces with a pen of one pixel instead of three. Off by default, kept over power-off;

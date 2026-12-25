@@ -61,7 +61,7 @@ static void out_short(scpi_out_t *out, const char *word) {
         n++;
     }
     const char *d = word + strlen(word);  // a numeric suffix stays: CHANnel2 -> CHAN2
-    while (d > word && d[-1] >= '0' && d[-1] <= '9') d--;
+    while (d > word + n && d[-1] >= '0' && d[-1] <= '9') d--;  // not digits copied already
     while (*d && n + 1 < sizeof s) s[n++] = *d++;
     s[n] = '\0';
     scpi_out_str(out, s);

@@ -219,6 +219,8 @@ int main(void) {
     CHECK(store[UI_FFT_SHOW & 0xFF] == 1 && store[UI_FFT_SOURCE & 0xFF] == 1 && store[UI_FFT_WINDOW & 0xFF] == 1);
     CHECK(store[UI_FFT_UNIT & 0xFF] == 1 && store[UI_FFT_MARKER & 0xFF] == 1);
     CHECK(!strcmp(q(":FFT:WIND?"), "BLAC") && !strcmp(q(":FFT:UNIT?"), "LIN") && !strcmp(q(":FFT:DISP?"), "1"));
+    q(":XY:FREQ 50"), q(":XY:RES 2000");
+    CHECK(!strcmp(q(":XY:FREQ?"), "50") && !strcmp(q(":XY:RES?"), "2000"));  // words of digits, once
     q(":FFT:POIN 2048");
     CHECK(store[UI_FFT_POINTS & 0xFF] == 1 && !strcmp(q(":FFT:POIN?"), "2048"));
     q(":FFT:POIN 1000");

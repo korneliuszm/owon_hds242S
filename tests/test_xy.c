@@ -93,6 +93,12 @@ int main(void) {
     assert(s.part == XY_PART_C && near(s.c, 330e-9, 0.08));
     s = linear(1000, 0.001, 2 * M_PI * 500 * 0.3);
     assert(s.part == XY_PART_L && near(s.l, 0.3, 0.1));
+    // 47 nF behind 2k at 50 Hz: the drop on the resistor is two counts, and their rounding is no diode
+    for (int k = 0; k < 20; k++) {
+        double z = 67700.0 * (1 + 0.01 * k);
+        s = linear(2000, 0.001, -z);
+        assert(s.part == XY_PART_C && near(s.c, 1 / (2 * M_PI * 500 * z), 0.25));
+    }
     s = linear(1000, 1000, -1000);
     assert(s.part == XY_PART_RC && near(s.r, 1000, 0.1));
     s = linear(1000, 1e9, 0);
