@@ -67,6 +67,9 @@ bool scope_ui_single_save_due(uint32_t now, uint32_t *since) { return (void)now,
 void scope_ui_single_save_clear(void) {}
 void autoset_cancel(void) {}
 void selfcal_cancel(void) {}
+#ifdef BOARD_HDS242S_V12
+void xy_app_cancel(void) {}  // xy_app.c: the component tester given back when the scope screen is left
+#endif
 void meter_init(bool on) { (void)on; }
 void meter_poll(void) {}
 void meter_suspend(void) {}

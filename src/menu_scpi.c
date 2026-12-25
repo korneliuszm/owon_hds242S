@@ -61,7 +61,7 @@ static void out_short(scpi_out_t *out, const char *word) {
         n++;
     }
     const char *d = word + strlen(word);  // a numeric suffix stays: CHANnel2 -> CHAN2
-    while (d > word && d[-1] >= '0' && d[-1] <= '9') d--;
+    while (d > word + n && d[-1] >= '0' && d[-1] <= '9') d--;  // not digits copied already
     while (*d && n + 1 < sizeof s) s[n++] = *d++;
     s[n] = '\0';
     scpi_out_str(out, s);
@@ -666,6 +666,21 @@ static int q_fft_info(const scpi_req_t *req, scpi_out_t *out) {
 }
 #endif
 
+#ifdef BOARD_HDS242S_V12
+// ---- the X-Y view and the component tester (xy_app.c), our own: OpenOSC has none ----
+static const char *const xy_modes_w[] = {"OFF", "XY", "COMPonent", NULL};
+static const struct row xy_mode = {UI_XY_MODE, xy_modes_w, 0, 2};
+static const char *const xy_freqs_w[] = {"50", "500", "5000", NULL};
+static const char *const xy_res_w[] = {"100", "1000", "2000", "10000", "100000", NULL};
+static const struct row xy_freq = {UI_XY_FREQ, xy_freqs_w, 0, 2};
+static const struct row xy_res = {UI_XY_RES, xy_res_w, 0, 4};
+static int s_xy_mode(const scpi_req_t *req) {
+    int rc = s_row(req);
+    if (rc != SCPI_OK) return rc;
+    return scope_ui_setting(UI_XY_MODE) == scpi_param_choice(req->params, xy_modes_w) ? SCPI_OK : ERR_STATE;  // Gen Out in use
+}
+#endif
+
 static const scpi_cmd_t cmds[] = {
     {":DISPlay:CONTrol", s_cont, q_cont, (void *)M_DISP},
     {":DISPlay:CONTrol:OPTions", NULL, q_cont_opt, (void *)M_DISP},
@@ -711,6 +726,9 @@ static const scpi_cmd_t cmds[] = {
     {":FFT:PEAK", NULL, q_fft_peak, NULL},
     {":FFT:MARKer:DATA", NULL, q_fft_peak, (void *)1},
     {":FFT:INFO", NULL, q_fft_info, NULL},
+    {":XY:DISPlay", s_xy_mode, q_row, (void *)&xy_mode},
+    {":XY:FREQuency", s_row, q_row, (void *)&xy_freq},
+    {":XY:RESistor", s_row, q_row, (void *)&xy_res},
 #endif
 };
 

@@ -189,6 +189,21 @@ void fft_app_info(struct fft_info *i) {
     i->top = 20;
 }
 uint32_t fft_app_rev(void) { return 0; }
+// xy_app.c stubbed: its fields, the arrows it takes and the cancel
+#include "xy_app.h"
+static int xy_val[XY_FIELDS], xy_arrows;
+int xy_app_get(enum xy_field f) { return xy_val[f]; }
+bool xy_app_set(enum xy_field f, int v) { return xy_val[f] = v, true; }
+void xy_app_cancel(void) { xy_val[XY_F_MODE] = XY_OFF; }
+bool xy_app_borrowing(void) { return xy_val[XY_F_MODE] == XY_TESTER; }
+bool xy_app_key(int key) {
+    if (key != KEY_LEFT && key != KEY_RIGHT && key != KEY_UP && key != KEY_DOWN) return false;
+    xy_arrows++;
+    return true;
+}
+void xy_app_info(struct xy_info *i) { memset(i, 0, sizeof *i), i->mode = (uint8_t)xy_val[XY_F_MODE]; }
+uint32_t xy_app_rev(void) { return 0; }
+void xy_app_poll(uint32_t now) { (void)now; }
 #endif
 void decode_status(struct decode_status *s) {
     memset(s, 0, sizeof *s);
@@ -352,6 +367,18 @@ static void test_back_table(void) {
 
 #ifdef BOARD_HDS242S_V12
 // The FFT view: shown from the menu row, it owns the arrows until F1-F3 take them, Back closes it
+static void test_xy_tester(void) {
+    scope_ui_set_setting(UI_XY_MODE, XY_TESTER);
+    int arrows = xy_arrows;
+    scope_ui_key(KEY_LEFT, 0);
+    CHECK(xy_arrows == arrows + 1 && xy_val[XY_F_MODE] == XY_TESTER, "the tester takes its arrows");
+    scope_ui_key(KEY_F1, 0);
+    CHECK(xy_val[XY_F_MODE] == XY_OFF, "F1 leaves the tester");
+    scope_ui_set_setting(UI_XY_MODE, XY_TESTER);
+    scope_ui_key(KEY_BACK, 0);
+    CHECK(xy_val[XY_F_MODE] == XY_OFF, "Back leaves the tester");
+}
+
 static void test_fft_view(void) {
     scope_ui_set_setting(UI_FFT_SHOW, 1);
     frame();
@@ -1111,6 +1138,7 @@ int main(void) {
     test_auto_uart_f1();
 #ifdef BOARD_HDS242S_V12
     test_fft_view();
+    test_xy_tester();
     proto = DECODE_UART;
     CHECK(!scope_ui_setting_enabled(UI_DEC_DIAG), "diagnostics requires Modbus");
     proto = DECODE_MODBUS;

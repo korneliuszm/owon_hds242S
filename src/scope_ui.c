@@ -20,6 +20,7 @@
 #include "hot.h"
 #ifdef BOARD_HDS242S_V12
 #include "fft_app.h"
+#include "xy_app.h"
 #include "mbdiag.h"
 #endif
 #include "ui/gen_screen.h"
@@ -389,6 +390,7 @@ static int32_t op_get(uint16_t id) {
 #ifdef BOARD_HDS242S_V12
     case UI_FFT_SHOW: case UI_FFT_SOURCE: case UI_FFT_WINDOW: case UI_FFT_POINTS: case UI_FFT_UNIT: case UI_FFT_REF:
     case UI_FFT_RANGE: case UI_FFT_MARKER: return fft_app_get((enum fft_field)(id - UI_FFT_SHOW));
+    case UI_XY_MODE: case UI_XY_FREQ: case UI_XY_RES: return xy_app_get((enum xy_field)(id - UI_XY_MODE));
 #endif
     case UI_MEAS_SOURCE: return meas_both ? 2 : meas_ch - 1;  // CH1, CH2, Both
     case UI_DISP_READOUTS: return readouts;
@@ -548,7 +550,12 @@ SLOW static void op_set(uint16_t id, int32_t v) {
     case UI_FFT_SHOW: case UI_FFT_SOURCE: case UI_FFT_WINDOW: case UI_FFT_POINTS: case UI_FFT_UNIT: case UI_FFT_REF:
     case UI_FFT_RANGE: case UI_FFT_MARKER:
         fft_app_set((enum fft_field)(id - UI_FFT_SHOW), (int)v);
+        if (id == UI_FFT_SHOW && v) xy_app_cancel(), fft_app_set(FFT_F_SHOW, 1);  // one view at a time
         if (id == UI_FFT_SHOW) fft_focus = v != 0;
+        break;
+    case UI_XY_MODE: case UI_XY_FREQ: case UI_XY_RES:
+        if (!xy_app_set((enum xy_field)(id - UI_XY_MODE), (int)v)) toast("Not now: Gen Out or scope busy", "", board_millis());
+        if (id == UI_XY_MODE) fft_focus = false;
         break;
 #endif
     case UI_MEAS_SOURCE:
@@ -680,6 +687,8 @@ static bool op_enabled(uint16_t id) {
     case UI_FFT_SOURCE: return ch2_on() || fft_app_get(FFT_F_SOURCE) == 1;
     case UI_FFT_REF: return fft_app_get(FFT_F_UNIT) == 0;
     case UI_FFT_RANGE: return fft_app_get(FFT_F_UNIT) == 1;
+    case UI_XY_MODE: return true;
+    case UI_XY_FREQ: case UI_XY_RES: return xy_app_get(XY_F_MODE) == XY_TESTER;
 #endif
     case UI_DEC_SOURCE: return decode_proto() != DECODE_OFF && (!decode_has_input(decode_proto()) || decode_rx());
     case UI_DEC_INPUT: return decode_has_input(decode_proto());
@@ -1121,6 +1130,54 @@ static void fill_fft(ui_scope_view_t *v) {
 }
 #endif
 
+#ifdef BOARD_HDS242S_V12
+static void fill_xy(ui_scope_view_t *v) {
+    if (xy_app_get(XY_F_MODE) == XY_OFF) return;
+    struct xy_info i;
+    xy_app_info(&i);
+    ui_xy_t *p = &v->xy;
+    p->on = true;
+    p->tester = i.mode == XY_TESTER;
+    p->state = i.state == XY_OK ? 1 : i.state == XY_SLOW ? 2 : i.state == XY_CH_OFF ? 3 : i.state == XY_FAILED ? 4 : 0;
+    p->bits = i.bits;
+    p->seq = xy_app_rev();
+    if (!p->tester) {
+        strcpy(p->head, "X-Y  X: CH1  Y: CH2");
+        return;
+    }
+    static const char *const freqs[] = {"50Hz", "500Hz", "5kHz"};
+    static const char *const res[] = {"100" UI_OHM, "1k" UI_OHM, "2k" UI_OHM, "10k" UI_OHM, "100k" UI_OHM};
+    cat3(p->head, sizeof p->head, freqs[i.freq % XY_FREQS], "  R ", res[i.res % XY_RESISTORS]);
+    if (p->state != 1) return;
+    char *o = p->scale;
+    ui_fmt_si_short(o, i.v_div, "V");
+    strcat(o, " ");
+    ui_fmt_si_short(o + strlen(o), i.i_div, "A");
+    strcat(o, "/div");
+    const struct xy_result *r = &i.part;
+    o = p->value;
+    switch (r->part) {
+    case XY_PART_OPEN: strcpy(o, "Open"); break;
+    case XY_PART_SHORT: strcpy(o, "Short"); break;
+    case XY_PART_R: strcpy(o, "R "), ui_fmt_si_short(o + 2, r->r, UI_OHM); break;
+    case XY_PART_C: strcpy(o, "C "), ui_fmt_si_short(o + 2, r->c, "F"); break;
+    case XY_PART_L: strcpy(o, "L "), ui_fmt_si_short(o + 2, r->l, "H"); break;
+    case XY_PART_RC: case XY_PART_RL:
+        strcpy(o, "R ");
+        ui_fmt_si_short(o + 2, r->r, UI_OHM);
+        strcat(o, r->part == XY_PART_RC ? "  C " : "  L ");
+        ui_fmt_si_short(o + strlen(o), r->part == XY_PART_RC ? r->c : r->l, r->part == XY_PART_RC ? "F" : "H");
+        break;
+    case XY_PART_DIODE:
+        strcpy(o, "Diode");
+        if (r->vf_pos != 0) strcat(o, "  "), ui_fmt_si_short(o + strlen(o), r->vf_pos, "V");
+        if (r->vf_neg != 0) strcat(o, "  "), ui_fmt_si_short(o + strlen(o), r->vf_neg, "V");
+        break;
+    default: strcpy(o, "Check the wiring"); break;
+    }
+}
+#endif
+
 static void fill(ui_scope_view_t *v) {
     struct scope_info si;
     struct scope_trigger t;
@@ -1235,6 +1292,7 @@ static void fill(ui_scope_view_t *v) {
     fill_decode(v, si.running);
 #ifdef BOARD_HDS242S_V12
     fill_fft(v);
+    fill_xy(v);
 #endif
     if (scope_can_segments()) fill_segments(v);
     v->refs = refs_app_mask();
@@ -1380,6 +1438,9 @@ bool scope_ui_analyze(enum scope_ui_action a) {
 bool scope_ui_trim_start(enum selfcal_step step, uint32_t now) {
     if (box_open()) return false;
     menu.depth = 0;
+#ifdef BOARD_HDS242S_V12
+    xy_app_cancel();
+#endif
     return selfcal_ui_start(step, now, false);
 }
 
@@ -1394,6 +1455,9 @@ static void auto_toggle(uint32_t now) {
         toast("No Auto Setup with this gateware yet", "", now);
         log_printf("auto setup: refused, this gateware's backend has no measurements yet");
     } else {
+#ifdef BOARD_HDS242S_V12
+        xy_app_cancel();  // not on the tester's borrowed settings
+#endif
         autoset_start(now);
         view.toast[0] = 0;
     }
@@ -1412,6 +1476,19 @@ static void direct_key(int key, unsigned rep, uint32_t now) {
     if (fft_keys() && fft_app_key(key, rep)) {
         force = true;
         return;
+    }
+    if (xy_app_get(XY_F_MODE) == XY_TESTER) {
+        // Its arrows, Play (hold the curve) and F4 (the Analyze menu). Any other key leaves it first, everything
+        // borrowed given back, and then does what it does; F1-F3 and Back only leave it
+        if (xy_app_key(key)) {
+            force = true;
+            return;
+        }
+        if (key != KEY_PLAY && key != KEY_F4) {
+            xy_app_cancel();
+            force = true;
+            if (key == KEY_BACK || (key >= KEY_F1 && key <= KEY_F3)) return;
+        }
     }
     if (key >= KEY_F1 && key <= KEY_F3) fft_focus = false;  // the arrows go back to Scale, Position or Trigger
 #endif
@@ -1447,6 +1524,7 @@ static void direct_key(int key, unsigned rep, uint32_t now) {
         else if (dec_table && decode_proto() != DECODE_OFF) scope_ui_set_dec_table(false);
 #ifdef BOARD_HDS242S_V12
         else if (fft_app_get(FFT_F_SHOW)) fft_app_set(FFT_F_SHOW, 0), fft_focus = false;
+        else if (xy_app_get(XY_F_MODE) != XY_OFF) xy_app_cancel();
 #endif
         else if (sk_back(buf, sizeof buf)) toast(buf, "", now);
         else view.toast[0] = 0;
@@ -1665,7 +1743,7 @@ bool scope_ui_poll(uint32_t now) {
         last_decode = now ? now : 1;
     }
 #ifdef BOARD_HDS242S_V12
-    if (!au_active()) fft_app_poll(now);
+    if (!au_active()) fft_app_poll(now), xy_app_poll(now);
 #endif
     if (view.toast[0] && (int32_t)(now - toast_until) >= 0) {
         view.toast[0] = 0;

@@ -220,6 +220,13 @@ void fft_app_poll(uint32_t now) {
     rev++;
 }
 
+float *fft_app_lend(void) {
+    res.have = false;
+    res.state = FFT_NONE;
+    dirty = true;
+    return ram.work;
+}
+
 // ---- reading and keys ----
 
 bool fft_app_key(int key, unsigned rep) {

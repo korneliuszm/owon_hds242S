@@ -6,6 +6,10 @@
 #include <string.h>
 #include <zlib.h>
 
+#ifdef BOARD_HDS242S_V12
+#include "genwave.h"
+#include "xy.h"
+#endif
 #include "battest.h"
 #include "keys.h"
 #include "frame.h"
@@ -1525,6 +1529,50 @@ int main(int argc, char **argv) {
     scope_screen();
     save(argv[1], "scope-fft-slow");
     view.fft.on = false;
+    mock_view();
+
+    // X-Y: a 3:2 Lissajous figure; the component tester on a diode and on a capacitor; then noise (drawn as points)
+    static uint8_t bits[XY_BYTES];
+    static int8_t xs[4000], ys[4000];
+    for (int i = 0; i < 4000; i++) {
+        xs[i] = (int8_t)(100.0f * genwave_sin_turns((float)(i * 3 % 1000) / 1000.0f));
+        ys[i] = (int8_t)(80.0f * genwave_sin_turns((float)(i * 2 % 1000) / 1000.0f));
+    }
+    xy_draw(bits, xs, ys, 4000);
+    view.xy = (ui_xy_t){.on = true, .state = 1, .bits = bits};
+    strcpy(view.xy.head, "X-Y  X: CH1  Y: CH2");
+    scope_screen();
+    save(argv[1], "scope-xy");
+    memset(bits, 0, sizeof bits);
+    xy_line(bits, 40, 100, 180, 100), xy_line(bits, 180, 100, 188, 92), xy_line(bits, 188, 92, 196, 30);
+    view.xy.tester = true, view.xy.seq = 1;
+    strcpy(view.xy.head, "500Hz  R 1k\x81");
+    strcpy(view.xy.scale, "500mV 1mA/div");
+    strcpy(view.xy.value, "Diode  680mV");
+    scope_screen();
+    save(argv[1], "scope-xy-diode");
+    memset(bits, 0, sizeof bits);
+    for (int i = 0, x0 = 0, y0 = 0; i <= 256; i++) {
+        float t = (float)(i % 256) / 256.0f;
+        int x = 150 + (int)(100.0f * genwave_sin_turns(t)), y = 100 - (int)(60.0f * genwave_sin_turns(t + 0.25f));
+        if (i) xy_line(bits, x0, y0, x, y);
+        x0 = x, y0 = y;
+    }
+    view.xy.seq = 2;
+    strcpy(view.xy.value, "C 1\x82""F");
+    ui_fmt_si_short(view.xy.value + 2, 1e-6f, "F");
+    scope_screen();
+    save(argv[1], "scope-xy-cap");
+    unsigned seed = 1;
+    for (int i = 0; i < 4000; i++) {
+        seed = seed * 1103515245U + 12345U;
+        xs[i] = (int8_t)(seed >> 16), ys[i] = (int8_t)(seed >> 24);
+    }
+    xy_draw(bits, xs, ys, 4000);
+    view.xy.seq = 3, view.xy.tester = false;
+    scope_screen();
+    save(argv[1], "scope-xy-noisy");
+    view.xy.on = false;
     mock_view();
 #endif
 
