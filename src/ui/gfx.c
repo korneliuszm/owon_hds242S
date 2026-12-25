@@ -325,8 +325,22 @@ static void glyph_1to1(int x, int y, const uint8_t *b, int gw, const gfx_font_t 
 // Scaled: a run of set columns is one block (the blocks of neighbouring columns touch), so one fill
 static void glyph_zoom(int x, int y, const uint8_t *b, int gw, const gfx_font_t *f, uint8_t c, int xn, int xd, int yn,
                        int yd) {
+#ifdef FLASH_FOR_LOADER
     for (int r = 0; r < f->height; r++, b += f->row_bytes) {
         int y0 = r * yn / yd, y1 = (r + 1) * yn / yd;
+#else
+    const uint8_t *of = b;  // with classes: the glyph's part of the map, and equal rows in a run are one block too
+    for (int r = 0, end; r < f->height; r = end) {
+        end = r + 1;
+        if (f->classes) {
+            unsigned row = of[f->map[r]];
+            while (end < f->height && of[f->map[end]] == row) end++;
+            b = &f->bits[row * f->row_bytes];
+        } else {
+            b = &of[r * f->row_bytes];
+        }
+        int y0 = r * yn / yd, y1 = end * yn / yd;
+#endif
         if (y + y1 <= clip.y0 || y + y0 > clip.y1) continue;  // this row's block lies outside the clip (band)
         for (int col = 0; col < gw;) {
             if (!(b[col >> 3] & (0x80U >> (col & 7)))) {
@@ -349,6 +363,10 @@ int gfx_text_zoom_xy(int x, int y, const char *s, const gfx_font_t *f, uint8_t c
         if (g >= 0) {
             const uint8_t *b = &f->bits[(unsigned)g * f->height * f->row_bytes];
             int gw = f->widths ? f->widths[g] : f->width;
+#ifndef FLASH_FOR_LOADER
+            if (f->classes) glyph_zoom(x, y, &f->map[f->height + g * f->classes], gw, f, c, xn, xd, yn, yd);
+            else
+#endif
             if (xn == xd && yn == yd) glyph_1to1(x, y, b, gw, f, c);
             else glyph_zoom(x, y, b, gw, f, c, xn, xd, yn, yd);
         }

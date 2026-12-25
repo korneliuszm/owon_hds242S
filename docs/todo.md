@@ -92,7 +92,6 @@ overnight-run validation and the checks done since are in git history (tag `v0.9
     (the rule keeps them hot too): time a stopped 64K record and the 0.5 s decode while running first.
   - **Work done once in a while:** the PNG writer 660 and `scrpng_step` 564 (a screenshot takes 0.3 s anyway), `fh_init` 472, the drive's `msc_poll` 1102 and
     `vfat_read_sector` 808 (the drive's speed), `shots_poll` 868 and `waves_poll` 736 split into an idle test and the rest.
-  - **The seven-segment font**, 5760: only the big digits of the meter and generator read it, 20 frames a second: the biggest piece, and the one to time most carefully.
   - Left alone: `scope_ui_poll`, `ui_scope_draw`, `fh_measure` and `fh_poll`, USB's interrupt, Helvetica.
 - **UI refresh rate:** at most 20 frames a second since 2026-12-10 (owner: the FPGA draws the trace itself; `DRAW_MS` 50 on
   all three screens, `CHECK_MS` 10), 30 from 2026-12-02 (measured then: 28.7 frames/s with the readouts changing, the

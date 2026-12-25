@@ -179,6 +179,7 @@ int ui_edge_icon(int x, int y, unsigned edge, uint8_t c) {
     return x + 9;
 }
 
+#ifndef FLASH_FOR_LOADER  // no font_large there
 // The meter's digits at one height for every reading: the widest's ("-18.888", a 5-digit reading's leading 1 a narrow half
 // digit as on a 19999-count LCD) at width 8/10 of the height zoom; one too wide for that (5 digits led by 0, 2-9) takes 7/10
 #define METER_WIDEST "-88.888"
@@ -206,6 +207,7 @@ int ui_meter_digits(int x, int y, int w, int h, const char *value, uint8_t colou
     gfx_text_zoom_xy(cx, top, d, f, colour, xn, 1000, yn, 1000);
     return dh;
 }
+#endif
 
 static bool is_finite(float v) { return v == v && v < 3e38f && v > -3e38f; }
 

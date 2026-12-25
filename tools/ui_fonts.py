@@ -462,6 +462,19 @@ def pack(cell, width):
     return out
 
 
+def share_rows(cells, width):
+    """A font without its repeats: (each different row once, each cell row's class, per glyph its row for each class).
+    Cell rows that are alike in every glyph share a class, so a glyph lists one row a class, not one a cell row."""
+    glyphs = [[tuple(pack([row], width)) for row in cell] for cell in cells]
+    rows = sorted({row for g in glyphs for row in g})
+    columns = list(zip(*glyphs))  # per cell row: that row in every glyph
+    classes = list(dict.fromkeys(columns))
+    if len(rows) > 256 or len(classes) > 255:
+        sys.exit("share_rows: an index passes a byte")
+    return [b for row in rows for b in row], [classes.index(c) for c in columns], \
+        [[rows.index(c[g]) for c in classes] for g in range(len(glyphs))]
+
+
 def c_bytes(data):
     lines = []
     for i in range(0, len(data), 16):
@@ -487,14 +500,19 @@ def main():
                   f"    .height = {h}, .width = {w}, .row_bytes = {(w + 7) // 8}, .spacing = 0, .ascent = {asc},",
                   f"    .extra = {len(EXTRAS)}, .bits = {name}_bits,", "};", ""]
     cells = [seg_glyph(c) for c in SEG_CHARS]
-    data = [b for cell, _ in cells for b in pack(cell, SW)]
+    data, line, index = share_rows([cell for cell, _ in cells], SW)
     widths = ", ".join(str(w) for _, w in cells)
     chars = SEG_CHARS.replace("\\", "\\\\")
-    parts += ["static const uint8_t large_bits[] = {", c_bytes(data), "};",
+    parts += ["#ifndef FLASH_FOR_LOADER",
+              f"static const uint8_t large_bits[] = {{  // {len(data) // ((SW + 7) // 8)} different rows", c_bytes(data), "};",
+              "static const uint8_t large_map[] = {", f"    // each row's class, 0-{len(index[0]) - 1}", c_bytes(line),
+              "    // per glyph, the row of large_bits for each class", c_bytes([i for g in index for i in g]), "};",
               f"static const uint8_t large_widths[] = {{{widths}}};",
               f"const gfx_font_t font_large = {{  // seven segments, {SW}x{SH}",
               f"    .height = {SH}, .width = {SW}, .row_bytes = {(SW + 7) // 8}, .spacing = 5, .ascent = {SH},",
-              f'    .chars = "{chars}", .widths = large_widths, .bits = large_bits,', "};", ""]
+              f"    .classes = {len(index[0])}, .map = large_map,",
+              f'    .chars = "{chars}", .widths = large_widths, .bits = large_bits,', "};", "#endif", ""]
+    print(f"font_large: {SH} rows, cell {SW}, {len(data) + len(line) + sum(map(len, index)) + len(cells)} bytes")
     dest.write_text("\n".join(parts))
     text_c(root, dest_dir)
     print(f"wrote {dest} and {dest_dir / 'fonts_text.c'}")
