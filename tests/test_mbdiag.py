@@ -17,9 +17,9 @@ class Fake:
         if action == "LIST?":
             return "1"
         if action == "DEV? 1":
-            return ",".join(["1"] * 32)
+            return ",".join(["1"] * 11)
         if action == "TIM? 1":
-            return "0,NA,NA,NA,NA,0,0,0,0,0,0"
+            return "0,NA,NA,NA,NA"
         return {
             "MAP? 1,HOLD,0,8": "1,0,1,1,1,1,1,1,0,123,R,0,NA,-;1,0,2,2,2,2,2,1,0,456,R,0,NA,-",
             "MAP? 1,HOLD,2,8": "1,0,3,NA,NA,NA,NA,0,0,0,?,1,NA,?",

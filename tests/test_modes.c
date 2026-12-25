@@ -138,7 +138,6 @@ static void stop_waiting(void) {
     CHECK(i.running && i.stopping);
 }
 
-void au_cancel(void) {}  // autouart_app.c: modes.c ends a scan on a mode change
 
 int main(void) {
     scope_init();

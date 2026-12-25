@@ -1,4 +1,4 @@
-// Tables of the Modbus diagnostics and Auto UART pages (table.h)
+// Tables of the Modbus diagnostics pages (table.h)
 #include "table.h"
 
 void ui_cell(int x, int y, int w, int h, const char *s, uint8_t c, int align) {

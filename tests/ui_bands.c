@@ -11,11 +11,10 @@
 #include "ui/menu.h"
 #include "ui/meter_screen.h"
 #include "ui/scope_screen.h"
-#include "ui/autouart_screen.h"
 
 int preview_main(int argc, char **argv);
 
-enum { K_SCOPE, K_METER, K_GEN, K_LOADER, K_MENU, K_AUTO_UART };
+enum { K_SCOPE, K_METER, K_GEN, K_LOADER, K_MENU };
 struct call {
     int kind;
     const void *a, *b;
@@ -34,7 +33,6 @@ static void play(void) {
         else if (c->kind == K_METER) ui_meter_draw(c->a);
         else if (c->kind == K_GEN) ui_gen_draw(c->a);
         else if (c->kind == K_LOADER) ui_loader_screen(c->a);
-        else if (c->kind == K_AUTO_UART) ui_autouart_draw(c->a);
         else ui_menu_draw(c->a);
     }
 }
@@ -95,12 +93,6 @@ static void verify(void) {
 #endif
 }
 
-void band_autouart(const struct au_view *v) {
-    list[0] = (struct call){K_AUTO_UART, v, 0};
-    nlist = 1;
-    ui_autouart_draw(v);
-    verify();
-}
 void band_scope(const ui_scope_view_t *v, const ui_menu_t *m) {
     list[0] = (struct call){K_SCOPE, v, m};
     nlist = 1;

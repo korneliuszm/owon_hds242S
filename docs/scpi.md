@@ -349,41 +349,6 @@ another protocol. With `DEC:PROT RS232` the line idles low whatever `DEC:UART:PO
 a trigger on CH2 takes the inverse); `LIN` is 8N1. The channel and the level are the trigger's own (`TRIG:EDGE:SOUR`, not `WGEN`: `-221`, and `TRIG:EDGE:LEV`).
 `TRIG:COUP` is kept but not used: the trigger is DC, with a level of its own beside the AC one. `TRIG:HOLD` and `TRIG:EDGE:NREJ` work as with the other types.
 
-### Auto UART scan
-
-FreeHDS extension. The ordinary `DEC:UART:BAUD AUTO` still detects only the rate.
-Use the UART source selected by `DEC:UART:SOUR`; with `DEC:PROT RS485` or `MODBUS` Apply keeps the protocol, sets `DEC:RS485:SOUR` to that channel and `DEC:RS485:POL` to the scanned polarity. The scan is asynchronous. Wait for READY
-before reading results. Finish with Apply or Abort to resume periodic decoding. Trial frames
-stay private to the scan. Reading another waveform can expire the session.
-
-| Command | Operation or comma-separated reply |
-|---|---|
-| `DEC:UART:SCAN QUICK` or `DEC:UART:SCAN DEEP` | Start. Busy returns -221. |
-| `DEC:UART:SCAN:STAT?` | State (IDLE, ACQUIRE, SCAN, READY, ERROR), session ID, count, reason (may be empty). |
-| `DEC:UART:SCAN:RES? n` | Baud, measured baud, bits, parity, stop, polarity, match, custom flag, channel number. |
-| `DEC:UART:SCAN:DET? n` | Valid, full, parity errors, stop errors, possible cut frames, records, timing limited, voltage uncertain, sample rate in Hz, low, high and threshold in V. Counts and levels refer to the first record. |
-| `DEC:UART:SCAN:DATA? n` | Hex pairs without spaces, up to 12 complete bytes. |
-| `DEC:UART:SCAN:APPL id,n` | Apply a one-based candidate from that session. Stale or unavailable returns -221, out of range parameters return -222. |
-| `DEC:UART:SCAN:ABOR` | Discard the session. |
-
-Quick tests 8N1, 8E1, 8O1, 7E1 and 8N2 at common rates. Deep tests 5–8 bits, none/odd/even
-and one/two stops. Both require at least three valid frames, 75% valid, 55% edge coverage,
-a timing fit of 0.65 and a first-record score of at least 75. For each gap up to 12 bits the
-timing cost is three times the absolute fractional bit error, or one for a missing or rejected
-multiple (error above 0.24 bit). Fit is one minus mean cost. The single-record score is
-`round(100 × (30 × fit + 35 × valid/full + 20 × coverage + 10 × min(valid/24, 1)) / 95)`.
-Coverage is the fraction of edges covered by complete frames, capped at one. With additional
-records, 95% of the score comes from the first record and 5% from the fraction of extra records
-with at least three frames and no errors. Ties keep search order, with parity-bearing formats
-ahead of shorter no-parity alternatives below eight data bits. Binary data scores like text.
-
-The Python client provides `uart_scan(deep=False)`, `uart_scan_status()`, `uart_scan_results()`,
-`uart_scan_apply(session, index)` and `uart_scan_abort()`. For a separate offline reference,
-run `python tools/host/autouart.py record.npz --capture 1` and replay with
-`python tools/host/autouart.py record.npz --deep`. The archive contains raw bytes, preamble,
-channel, probe, scale, offset and coupling. The reference samples bit centres. Firmware uses
-the decoder's middle-third vote, so noisy records can differ.
-
 ## Decode log
 
 Ours. Stores what the decoder reads in the data flash (`0x607000`-`0x696FFF`, 144 sectors of 4 KB, up to 8 logs in a ring;
@@ -650,20 +615,18 @@ No new capture is made by a query. Times are active session time unless marked a
 | `HOLD 0\|1`, `HOLD?` | Resume or freeze statistics, query 0/1 |
 | `SHOW 0\|1`, `SHOW?` | Close/open Diagnostics on the scope as from the menu, query 0/1 |
 | `RES`, `BASE` | Reset and start, or snapshot current readings for comparison |
-| `SUMM?` | frames,valid,crc,uart,exceptions,cut,devices,pairs,coverage_percent (NA before first usable observation) |
-| `CAP?` | active_us,observed_us,unobserved_us,captures,gaps,longest_gap_us,discarded_bytes,overflow,device_skips,map_skips,crc_checks,internal_gaps,short,length |
+| `SUMM?` | frames,valid,crc,uart,exceptions,cut,devices,pairs |
 | `LIST?` | Comma-separated confirmed device IDs, or NONE |
-| `DEV? id` | id,frames,valid,crc,checked,exceptions,requests,replies,uncertain,first_ms,last_ms, then counts by decimal FC 1,2,3,4,5,6,15,16,17,23,other and hex exception 01,02,03,04,05,06,08,0A,0B,other |
-| `TIM? id` | pairs,min_us,avg_us,max_us,last_us, then six disjoint bins with upper limits 5,10,20,50,100 ms (exclusive) and the remaining values. No pairs gives NA for times |
+| `DEV? id` | id,frames,valid,crc,checked,exceptions,requests,replies,uncertain,first_ms,last_ms |
+| `TIM? id` | pairs,min_us,avg_us,max_us,last_us. No pairs gives NA for times |
 | `ERR? first,count` | Newest first, ms,flags,length,received_crc,calculated_crc,offset,quantity,b0,...,b7. Byte preview zero-padded. CRC unavailable for cut/short/overflow, quantity 0 if no request range |
 | `MAP? id,HOLD\|INPUT,first,count` | id,input,offset,value,previous,min,max,reads,changes,last_read_us,source,write,baseline,write_source. Input 0 holding, 1 input. NA for absent reads/baseline. Ignore write when write_source is - |
-| `ID`, `FC` | Display filters 0 (all) or 1–247 and 1–127 respectively, decimal |
-| `TYPE`, `FORM`, `ADDR`, `CHANG` | Display settings 0/1 holding/input, 0/1/2 unsigned/signed/hex, 0/1 offset/reference, 0/1 all/changed. Each filter or setting accepts an integer or a query |
+| `TYPE`, `FORM`, `CHANG` | Display settings 0/1 holding/input, 0/1/2 unsigned/signed/hex, 0/1 all/changed. Each accepts an integer or a query |
 
 Page start is a zero-based row index after selecting the device and register type. Request 1–8 rows.
 Replies use decimal numbers, commas between fields and semicolons between rows, or NONE. Advance by
 the number actually received. Pages may be short to fit the shared 512-byte buffer. HOLD before paging
-for a stable snapshot. Display filters do not affect exported data.
+for a stable snapshot. Display settings do not affect exported data.
 
 Error flags are additive. 1 CRC mismatch, 2 cut, 4 framing, 8 parity, 16 internal gap, 32 short, 64
 length/address, 128 exception, 256 unknown function, 512 overflow. CRC and UART flags can coexist.

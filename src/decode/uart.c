@@ -20,16 +20,13 @@ int uart_bit(const struct dig *d, float t0, float spb, int k) {
 }
 
 // Frames from pos to the record's end into r (NULL: only counted); returns the framing errors
-static int run(const struct dig *d, uint32_t pos, float spb, const struct uart_fmt *f, struct dec_result *r, struct uart_trial_stats *stats) {
+static int run(const struct dig *d, uint32_t pos, float spb, const struct uart_fmt *f, struct dec_result *r) {
     int nbits = f->bits, npar = f->parity != UART_PARITY_NONE, total = 1 + nbits + npar + f->stop, errors = 0;
     while (pos < d->n) {
         uint32_t s = dig_find(d, pos, 0);
         if (s >= d->n) break;
         float t0 = (float)s - 0.5f;  // the edge lies between the last high and the first low sample
-        if (t0 + (float)total * spb > (float)d->n) {  // frame cut off by the record's end
-            if (stats) stats->cut++;
-            break;
-        }
+        if (t0 + (float)total * spb > (float)d->n) break;  // frame cut off by the record's end
         if (uart_bit(d, t0, spb, 0) != 0) {  // glitch, not a start bit
             pos = dig_find(d, s, 1);
             continue;
@@ -38,7 +35,7 @@ static int run(const struct dig *d, uint32_t pos, float spb, const struct uart_f
         for (int k = 0; k < f->stop; k++) {
             if (!uart_bit(d, t0, spb, 1 + nbits + npar + k)) flags |= DEC_F_FRAMING;
         }
-        if (r || stats) {
+        if (r) {
             unsigned v = 0, ones = 0;
             for (int k = 0; k < nbits; k++) {
                 int b = uart_bit(d, t0, spb, 1 + k);
@@ -49,16 +46,7 @@ static int run(const struct dig *d, uint32_t pos, float spb, const struct uart_f
                 ones += (unsigned)uart_bit(d, t0, spb, 1 + nbits);
                 if ((ones & 1U) != (f->parity == UART_PARITY_ODD ? 1U : 0U)) flags |= DEC_F_PARITY;
             }
-            if (stats) {
-                if (stats->full < sizeof stats->bytes) stats->bytes[stats->full] = (uint8_t)v;
-                stats->full++;
-                stats->valid += !flags;
-                stats->parity += !!(flags & DEC_F_PARITY);
-                stats->framing += !!(flags & DEC_F_FRAMING);
-                uint32_t end = clampu(t0 + (float)total * spb - 1, d->n);
-                for (uint32_t j = s; j <= end; j = dig_find(d, j, !dig_at(d, j))) stats->edges++;
-            }
-            if (r) dec_push(r, s, clampu(t0 + (float)total * spb - 1, d->n), (uint8_t)v, flags);
+            dec_push(r, s, clampu(t0 + (float)total * spb - 1, d->n), (uint8_t)v, flags);
         }
         errors += (flags & DEC_F_FRAMING) != 0;
         // Next start bit: from the middle of the first stop bit; after a framing error, from the next high
@@ -87,7 +75,7 @@ static uint32_t sync_point(const struct dig *d, float spb, const struct uart_fmt
     uint32_t limit = clampu(3 * frame, d->n), best = dig_find(d, 0, 1);
     int fewest = -1, tried = 0;
     for (uint32_t s = dig_find(d, best, 0); s < limit && tried < SYNC_CANDIDATES; s = dig_find(d, dig_find(d, s, 1), 0)) {
-        int e = run(d, s, spb, f, NULL, NULL);
+        int e = run(d, s, spb, f, NULL);
         tried++;
         if (fewest < 0 || e < fewest) {
             fewest = e;
@@ -101,17 +89,8 @@ static uint32_t sync_point(const struct dig *d, float spb, const struct uart_fmt
 int uart_decode(const struct dig *d, float spb, const struct uart_fmt *f, struct dec_result *r) {
     dec_reset(r);
     if (spb < UART_MIN_SPB || f->bits < 5 || f->bits > 8 || f->stop < 1 || f->stop > 2) return -1;
-    run(d, sync_point(d, spb, f), spb, f, r, NULL);
+    run(d, sync_point(d, spb, f), spb, f, r);
     return r->n;
-}
-
-void uart_trial(const struct dig *d, float spb, const struct uart_fmt *f, struct uart_trial_stats *stats) {
-    *stats = (struct uart_trial_stats){0};
-    if (!d->n || d->n > UINT16_MAX || !(spb >= UART_MIN_SPB && spb <= d->n) ||
-        f->bits < 5 || f->bits > 8 || f->stop < 1 || f->stop > 2) return;
-    uint32_t pos = sync_point(d, spb, f);
-    stats->cut = !dig_at(d, 0);
-    run(d, pos, spb, f, NULL, stats);
 }
 
 #define RUN_BINS 512U  // pulse lengths counted up to 511 samples; longer ones can't set the bit time

@@ -83,12 +83,6 @@ struct uart_fmt {
     uint8_t stop;  // 1 or 2
 };
 
-struct uart_trial_stats {
-    uint16_t full, valid, framing, parity, cut, edges;
-    uint8_t bytes[12];
-};
-void uart_trial(const struct dig *d, float spb, const struct uart_fmt *f, struct uart_trial_stats *stats);
-
 #define UART_MIN_SPB 4.0f  // samples per bit below which uart_decode() refuses (tests: 4 decodes cleanly)
 
 // Frames of an idle-high trace (invert before if the line idles low), spb samples per bit

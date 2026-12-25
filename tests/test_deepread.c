@@ -6,6 +6,7 @@
 
 #include "deepread.h"
 #include "scope.h"
+#include "scope_hw.h"
 
 uint8_t rec_image[0x674];  // zeroed: scope.c's fallbacks
 static int failures, checks;
@@ -175,11 +176,37 @@ static void test_hold(void) {
     CHECK(count(0x2D0000) == 0 && !running());
 }
 
+// A backend that never reports its record ready, as our gateware's: the read's own stamp must do, or the Modbus
+// diagnostics and the decode log, which date a record by it, see every record at time 0
+static uint32_t us_now;
+static uint32_t fake_us(void) { return us_now += 10; }
+static bool silent_record(int ch, int8_t *dst, uint32_t first, unsigned n, uint32_t len, struct deep_info *d) {
+    (void)ch, (void)first, (void)len, (void)d;
+    memset(dst, 0, n);
+    return true;
+}
+static void test_ready_stamp(void) {
+    static struct scope_hw silent;
+    const struct scope_hw *was = scope_hw;
+    silent = *was;
+    silent.record = silent_record;
+    scope_hw = &silent;
+    deep_set_clock(fake_us);
+    for (int i = 0; i < 2; i++) {  // the second too: no stamp left over from the first
+        CHECK(deep_read(1, out, 100) == 100);
+        const struct deep_info *d = deep_stats();
+        CHECK(d->ready_us > d->start_us && d->ready_us < d->done_us);
+    }
+    deep_set_clock(NULL);
+    scope_hw = was;
+}
+
 int main(void) {
     scope_init();  // running in Auto
     test_sequence();
     test_timeouts();
     test_hold();
+    test_ready_stamp();
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

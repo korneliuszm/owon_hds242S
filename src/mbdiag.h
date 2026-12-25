@@ -23,7 +23,7 @@ enum mb_error {
 struct mb_device {
     uint64_t sum;
     unsigned first, seen, frames, valid, crc, checked, exceptions, requests, replies, uncertain;
-    unsigned pairs, min, max, last, hist[6], fc[11], ex[10];
+    unsigned pairs, min, max, last;
     uint8_t id;
 };
 struct mb_reg {
@@ -41,27 +41,24 @@ struct mb_stats {
     struct mb_device dev[MB_DEVS];
     struct mb_reg reg[MB_REGS];
     struct mb_event err[MB_ERRORS], recent[MB_FRAMES];
-    uint64_t active, observed, longest, last_end; // active session time in microseconds
-    unsigned captures, gaps, lost, overflow, frames, valid, checked, crc, uart, gap, cut, short_frame, length,
-        exceptions, pairs, devfull, mapfull, baud;
+    uint64_t active, last_end;  // active session time in microseconds
+    unsigned frames, valid, crc, uart, cut, exceptions, pairs, devfull, mapfull, baud;
     unsigned devices, regs, errors, head, recent_head, recent_count;
     enum mb_state state;
     bool baseline;
 };
 struct mb_options {
-    unsigned id, fc, input, format, reference, changed;
+    unsigned input, format, changed;
 };
 extern struct mb_stats mb;
 extern struct mb_options mb_opt;
-extern const uint8_t mb_codes[11], mb_ex_codes[10];
 extern const char *const mb_states[];
 void mb_baseline(void);
 void mb_reset(void);
 void mb_tick(uint32_t now, bool active);
-int mb_coverage(void); // tenths of a percent, -1 if unavailable
 bool mb_begin(const struct decode_tap *c);
 void mb_accept(const uint8_t *p, unsigned n, unsigned flags, unsigned start, unsigned end);
-void mb_end(unsigned lost);
+void mb_end(void);
 bool mb_active(void);
 bool mb_start(void);
 void mb_set(enum mb_state state);

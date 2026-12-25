@@ -112,7 +112,7 @@ static void tap(const struct decode_tap *c) {
     // began before the record, which no frame holds)
     unsigned lost = c->raw > framed ? c->raw - framed : 0U;
 #ifdef BOARD_HDS242S_V12
-    if (diag) mb_end(lost);
+    if (diag) mb_end();
 #endif
     if (!logging) return;
     if (have_prev) dlog_dead(prev_end, t0 > prev_end ? (uint32_t)(t0 - prev_end) : 0U, lost);

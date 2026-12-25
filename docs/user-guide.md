@@ -593,37 +593,6 @@ records are not continuous (about half the time at 5 ms/div), so the log marks e
 flag. Fetch it as the file `DLOGnnn.BIN` on the USB drive (the list refreshes when a log starts or ends, like the meter logs) and convert it with `tools/host/declog.py csv DLOG001.BIN`, or fetch it over SCPI ([scpi.md](scpi.md#decode-log)); 576 KB hold about 10 minutes of 8-byte frames every 20 ms.
 The log stops when the area is full. Settings (protocol, channel, timebase) are best fixed before it starts.
 
-### Auto UART
-
-Connect one probe and select UART, RS-232, RS-485 or Modbus and its Source in System > Decode (RS-485 and Modbus read that one channel as a receiver's output; Apply keeps the protocol and sets Input to Receiver). On the Protocol row F1 opens **Auto UART** for these protocols, F2 and F3 step the protocol back and forward. Open **Auto UART** and
-check the channel in the header. F1 starts Quick Scan on one record. F2 starts Deep Scan,
-which tries more formats and nonstandard rates. Both check normal and inverted polarity.
-A running Deep Scan can check the shortlist on two more records. Stop first for a one-off
-capture. In Stop, every scan uses the held waveform. The scan does not change the timebase,
-trigger, generator or meter. An active Decode Log or a busy capture buffer prevents starting.
-
-Aim for at least 16 samples per bit, preferably 32 (1.8432 or 3.6864 MSa/s at 115200 baud).
-Shorten the timebase for more samples per bit. Lengthen it if too few complete frames fit.
-Adjust the input range for clipping or a small swing. The low and high readings marked with
-a tilde are approximate, for example on AC coupling. They do not identify an electrical standard.
-
-- **F1 Apply** sets UART, channel, numeric baud, data bits, parity, stop and polarity together.
-  The decoder keeps automatic level detection. A numeric baud outside the menu list shows as Custom.
-  Step forward to Auto to return to rate-only detection.
-- The results are a table of up to five candidates, best first. **F2 Next** or Up/Down selects one. The preview shows its first
-  twelve full bytes as hex and ASCII, with dots for nonprinting bytes.
-- **F3 Again** starts over, taking a new record in Run.
-- **F4 Details** switches between the list and the measured rate, bit time, samples per bit, idle, threshold,
-  stop and parity errors, and possible cut frames at the ends (Cut). Back cancels without applying,
-  as F4 does before there are results.
-
-Match measures quality on a 0–100 scale. Close match means the two highest scores are
-within two points. For example, an eighth data bit may look like parity, or an idle interval
-may look like a second stop bit. Compare candidates before applying. Custom baud marks a measured
-rate outside the presets. The signed percentage is 100 × (measured − setting) / setting.
-"Timing from the first 512 gaps only" means only the first 512 complete gaps informed timing. Frame counts
-still cover the decoded record. A changed source, setup or record expires the result.
-
 ### Modbus diagnostics (HDS242S V12)
 
 Select **System > Decode > Modbus**, configure the input and serial format, run the scope, then open
@@ -635,41 +604,37 @@ The screens are tables in the menus' style: the session's state and time on top,
 errors in red, exceptions in orange. **F4** is Back wherever its card says so. A page with too much text for the
 scope's frame store is drawn with a smaller font, dotted lines between columns and fewer columns.
 
-* **Overview** shows observed frames, valid frames (including exceptions), CRC errors, the captured share of the
-  time, exceptions, matched request/response pairs, UART errors and cut frames. The table lists confirmed
+* **Overview** shows observed frames, valid frames (including exceptions), CRC errors, the number of devices,
+  exceptions, matched request/response pairs, UART errors and cut frames. The table lists confirmed
   addresses, observed frame count, suspected CRC errors, exceptions and average response in milliseconds.
   Up/Down selects a row, Left/Right moves a page. An address in a corrupt frame is tentative. It can add
-  to a known address's error count but cannot create a device.
-* **F1 Details** shows counts and timing for that address. Right shows function and exception totals.
-  F1 opens the last 16 frames, F2 errors, F3 the register map and F4 the timing histogram.
-  Times run from the final request bit to the first response bit. The analyzer pairs only consecutive,
-  unambiguous frames in the same capture. It skips FC05/06 echoes, broadcasts and ambiguous bit reads.
-  An unmatched frame is not evidence of a timeout.
+  to a known address's error count but cannot create a device. **F4 New** resets all counters and starts a
+  new session after confirmation.
+* **F1 Details** shows counts and response times for that address. F1 then opens the last 16 frames, F2 errors
+  and F3 the register map, all of that address. Times run from the final request bit to the first response bit.
+  The analyzer pairs only consecutive, unambiguous frames in the same capture. It skips FC05/06 echoes,
+  broadcasts and ambiguous bit reads. An unmatched frame is not evidence of a timeout.
 * **F2 Errors** shows the last 32 events, newest first: function in decimal, data bytes in hex. F1 shows flags,
-  up to eight bytes, CRC values when available and exception details. F2 opens filters. F3 freezes the
-  displayed list while counters keep running. F4 clears the error list after confirmation.
+  up to eight bytes, CRC values when available and exception details. F3 freezes the displayed list while
+  counters keep running. F4 clears the error list after confirmation.
 * **F3 Registers** shows up to 128 registers shared among devices. F4 switches Holding/Input, F2 cycles
-  unsigned, signed and hex. Reference mode adds 40001 (Holding) or 30001
-  (Input) when the reference fits its usual range (else @ and the offset). F1 shows the previous value, unsigned extrema, binary
-  bits and change counts. Only matched FC03/04/23 replies supply readings (Read). FC16/23 write requests
+  unsigned, signed and hex. F1 shows the previous value, unsigned extrema, binary bits, change counts and the
+  40001/30001 reference number. Only matched FC03/04/23 replies supply readings (Read). FC16/23 write requests
   (Write) and acknowledgements (Ack) stay separate. FC06 is ambiguous (?). A write does not prove a readback.
-  Use **Options > Set baseline** before changing a setting on the equipment. **Changed** shows differences
-  from that snapshot and New entries, and values that differ are green. Without a baseline the first F3 in Registers takes one.
-* **F4 Options** lets you filter addresses and functions, choose map display, set a baseline, reset/start
-  a session, stop, inspect capture quality or return to the scope. Adjust with Left/Right or select with F1.
-  Filters affect display only. Function filtering matches history and the device list (unlisted functions
-  share an Other bucket). The register map is filtered by address, type and the baseline.
+  **Changed** (F3) shows differences from the baseline and New entries, and values that differ are green.
+  Without a baseline the first F3 takes one. To take a new one before changing a setting on the equipment,
+  open any register and press **F1 Set all**.
 * **Play** inside Diagnostics holds/resumes statistics. **Back** from Overview returns to the waveform
   with the session still active. Scope STOP or leaving scope mode suspends collection. RUN/WAIT inhibit
   auto-off. Changing protocol, input, polarity, configured baud or UART format ends collection in CONFIG.
-  Use Reset to start over. Stop preserves results in RAM until reset or power-off. A session writes no
-  flash by itself. Decode > Log can run independently to save the underlying captures.
+  Use F4 New to start over. `DEC:MODB:DIAG:STAT 0` stops and preserves results in RAM until reset or
+  power-off. A session writes no flash by itself. Decode > Log can run independently to save the underlying
+  captures.
 
-Captured estimates the share of active session time covered by usable, non-overlapping records. Blank time
-between reads, failed decodes and overflowing records reduce coverage. A dash means no estimate yet.
-Cut frames, overflows and capture gaps describe limits of observation. Do not infer bus utilization or device
-failure from these counts. DEV FULL (16 addresses) and MAP FULL retain earlier entries and count skipped
-observations. The decoder's existing 200-byte capture limit applies even to a single long RTU exchange.
+Cut frames and overflows describe limits of observation: the captures are not continuous. Do not infer bus
+utilization or device failure from the counts. DEV FULL (16 addresses) and MAP FULL retain earlier entries
+and skip further ones. The decoder's existing 200-byte capture limit applies even to a single long RTU
+exchange.
 
 For a consistent USB or BLE export, hold the session first. Use a fresh output filename.
 
