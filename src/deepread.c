@@ -68,6 +68,7 @@ int deep_read_at(int ch, int8_t *dst, uint32_t first, unsigned n) {
         info.timeouts++;                             // the capture under way, which a Stop may be waiting for
         return -1;
     }
+    info.ready_us = stamp();  // held, so the record is whole; stock's backend stamps again when 4E says so
     bool ok = scope_hw->record(ch, dst, first, n, w.len, &info);
     info.done_us = stamp();
     scope_deep_restore();

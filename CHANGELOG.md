@@ -6,6 +6,8 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
 
 ## Unreleased
 
+- **Modbus diagnostics record again under FreeHDS's own FPGA design** (HDS242S V12): every count stayed 0, as its record reader
+  gave no time of the record, and the decode log dated its frames by the same missing time. Found on the scope 2026-12-25.
 - **X-Y and component tester** (HDS242S V12): Analyze > X-Y. X-Y draws CH1 against CH2. Component drives a part from Gen Out
   through one resistor (CH1 on Gen Out, CH2 on the part) and shows its current-voltage curve and what it is: resistor, capacitor,
   inductor, diode. `:XY:DISPlay`, `:XY:FREQuency`, `:XY:RESistor`. Tried on the V12 with a 47 nF capacitor.
