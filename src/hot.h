@@ -8,8 +8,11 @@
 #define SLOW_STR(x) SLOW_STR_(x)
 // A section of its own per line (--gc-sections drops it alone), not named .text*: the hot rule would take it
 #define SLOW __attribute__((noinline, section(".slow.text." SLOW_STR(__LINE__))))
+// FAST: the opposite, one busy function of a cold file (COLD_FILES)
+#define FAST __attribute__((noinline, section(".fast.text." SLOW_STR(__LINE__))))
 #else
 #define SLOW
+#define FAST
 #endif
 
 #endif

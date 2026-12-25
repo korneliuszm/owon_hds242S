@@ -60,6 +60,7 @@ SECTIONS
      2026-12-03), then COLD_RODATA's constants (owner, 2026-12-25) and the loader blobs. Lists: docs/development.md "Flash zones". */
   .text : {
     *(EXCLUDE_FILE(COLD_FILES(OBJ)) .text*)
+    *(.fast.text*)  /* single functions of cold files marked FAST (src/hot.h) */
     HOT_RODATA
     . = ALIGN(4);
     _hot_end = .;
