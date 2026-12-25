@@ -2,6 +2,7 @@
 
 #include <string.h>
 
+#include "hot.h"
 #include "ui/gfx.h"
 
 static const uint16_t standard[13] = GFX_PALETTE_STANDARD;
@@ -14,7 +15,7 @@ static const uint16_t contrast[13] = {
 uint16_t scheme_palette[13] = GFX_PALETTE_STANDARD;
 static bool contrast_on;
 
-void scheme_set_contrast(bool on) {
+SLOW void scheme_set_contrast(bool on) {
     contrast_on = on;
     memcpy(scheme_palette, on ? contrast : standard, sizeof scheme_palette);
     scheme_palette[2] = standard[2];  // C2, C3, C7: the FPGA's trace and grid colours

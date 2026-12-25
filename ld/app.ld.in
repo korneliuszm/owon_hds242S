@@ -3,7 +3,7 @@
    the per-unit pages from OWON_PAGES_BASE are never ours. Preprocessed with layout.h. */
 #include "layout.h"
 /* Cold code (rare or on user action: self calibration, loader updater, thermocouples, meter, generator, menu and power
-   SCPI, Auto Setup, settings, the generator and the meter but for what docs/development.md keeps fast; single SLOW functions) comes after every constant, the least rare first, and may run past the fast flash. Code on a data path stays hot:
+   SCPI, Auto Setup, settings, the generator and the meter but for what docs/development.md keeps fast; single SLOW functions) comes after the fast constants, the least rare first, and may run past the fast flash. Code on a data path stays hot:
    the data flash's reads (dataflash, spi_hw), the pin mapping (pinmap, gateware: its codes have a time limit), the logs (mlog, waves: polled every pass, read by the USB drive), CSV text. */
 #define OBJ(f) */f.c.obj
 #define OBJ_TEXT(f) */f.c.obj(.text*)
@@ -17,18 +17,27 @@
   X(gateware_scpi) X(gwinstall) X(gwstore) X(stockfat) X(gwauto) X(gateware_ui) X(fpgaflash) X(spi1_hw) \
   X(gen) X(gen_ui) X(meter_ui) X(meter_screen) X(meterfmt) \
   X(table) FORK_COLD(X)
+/* Constants only rarely run code reads, string literals included: sinc's 1 KB table, the texts and tables of faults, installs, self
+   calibration, settings and reports, the models', and log lines. What such a file's busy code reads is in HOT_PINS */
+#define COLD_RODATA(X) X(sinc) X(gwfault) X(gwinstall) X(gwauto) X(gateware) X(loader_mgr) X(model) X(fpga_bench_scpi) \
+  X(settings) X(selfcal) X(selfcal_hw) X(selfcal_ui) X(gwstore) X(gateware_ui) X(fpgaflash) X(dflash_etest) X(dflash_report) \
+  X(usb_info) X(sysmenu) X(main) X(lcd) X(fpga_bench) X(shots) X(meter) X(scope_hw_fh) X(scope_hw_stock) X(battery) X(powermgr) \
+  X(mbdiag_view) X(decode_csv) X(menu_scope)  /* diagnostic pages and menu tables, read only while one is open */
+/* The COLD_RODATA files' constants that are read per poll, reading, frame or key: tables,
+   main.c's lines about keys, and the command tables. tools/check_cold_rodata.py (at every link) fails for one that is missing here */
+#define HOT_PINS \
+  */main.c.obj(.rodata.str* .rodata.loader_cmd*) */loader_mgr.c.obj(.rodata.str* .rodata.cmds*) \
+  */scope_hw_fh.c.obj(.rodata.scope_hw_fh* .rodata.segments* .rodata.trgout* .rodata.none*) */scope_hw_stock.c.obj(.rodata.scope_hw_stock*) \
+  */meter.c.obj(.rodata.patterns* .rodata.func_pattern* .rodata.diode_* .rodata.autohold_beep*) \
+  */battery.c.obj(.rodata.curve_*) */powermgr.c.obj(.rodata.off_ms* .rodata.dim_ms*)
 /* Constants the hot code reads per frame, poll or sample: the UI files' own, the fonts, and the timebase, V/div,
-   calibration, CRC, decoder, trim and meter tables (string literals are merged across files: every constant is fast) */
+   calibration, CRC, decoder, trim and meter tables */
 #define UI_FILES(X) X(widgets) X(scope_screen) X(meter_screen) X(gen_screen) X(menu) X(scope_ui) X(meter_ui) X(gen_ui) \
   X(modes) X(scope_keys)
 #define OBJ_RODATA(f) */f.c.obj(.rodata*)
 #define HOT_RODATA \
-  */fonts.c.obj(.rodata*) */fonts_text.c.obj(.rodata*) UI_FILES(OBJ_RODATA) */timebase.c.obj(.rodata.tbs*) */scope.c.obj(.rodata.ranges*) \
-  */cal.c.obj(.rodata.bands*) */crc32.c.obj(.rodata.nibble*) */uart.c.obj(.rodata.std*) */ilv.c.obj(.rodata.zero*) \
-  */meter.c.obj(.rodata.patterns*)
-
-/* Files whose constants also go past the fast flash: diagnostic pages and menu tables, read only while one is open */
-#define SLOW_RODATA */mbdiag_view.c.obj */decode_csv.c.obj */menu_scope.c.obj
+  */fonts.c.obj(.rodata*) */fonts_text.c.obj(.rodata*) UI_FILES(OBJ_RODATA) */timebase.c.obj(.rodata.tbs*) */scope.c.obj(.rodata.ranges*) HOT_PINS \
+  */cal.c.obj(.rodata.bands*) */crc32.c.obj(.rodata.nibble*) */uart.c.obj(.rodata.std*) */ilv.c.obj(.rodata.zero*)
 
 MEMORY
 {
@@ -47,16 +56,24 @@ SECTIONS
   .vectors : { KEEP(*(.vectors)) } > FLASH
   /* The first 256 KB of flash run at full speed, the rest costs a long delay per read (FLASH_ZERO_WAIT_END). So the
      hot code comes first, then the constants it reads every frame or poll, then the other constants (strings,
-     tables); all of these must be fast (but SLOW_RODATA's files). The cold code follows and may run past the boundary (owner, 2026-12-03), the
-     loader blobs last. Lists: docs/development.md "Flash zones". */
+     tables) but COLD_RODATA's; all of these must be fast. The cold code follows and may run past the boundary (owner,
+     2026-12-03), then COLD_RODATA's constants (owner, 2026-12-25) and the loader blobs. Lists: docs/development.md "Flash zones". */
   .text : {
     *(EXCLUDE_FILE(COLD_FILES(OBJ)) .text*)
+    *(.fast.text*)  /* single functions of cold files marked FAST (src/hot.h) */
     HOT_RODATA
     . = ALIGN(4);
     _hot_end = .;
-    *(EXCLUDE_FILE(*/loader_blobs.c.obj */sinc.c.obj SLOW_RODATA) .rodata*)  /* sinc: a 1 KB table, rarely read */
+    *(EXCLUDE_FILE(*/loader_blobs.c.obj COLD_RODATA(OBJ)) .rodata*)
     . = ALIGN(4);
-    _fast_end = .;  /* past here cold code, the loader copy and .data's initial values */
+    _fast_end = .;  /* past here cold code and constants, the loader copy and .data's initial values */
+  } > FLASH
+#ifdef BENCH_COLD_SLOW
+#define COLD_START MAX(., FLASH_ZERO_WAIT_END)  /* for timing: nothing cold in what is left of the fast flash */
+#else
+#define COLD_START
+#endif
+  .cold COLD_START : {  /* an output section of its own: the linker merges equal strings, and puts them together, only within one */
     COLD_FILES(OBJ_TEXT)
     *(.slow.text*)  /* single functions marked SLOW (src/hot.h) */
     . = ALIGN(4);
@@ -76,8 +93,8 @@ SECTIONS
   _sidata = LOADADDR(.data);
   .data : { _sdata = .; *(.data*) . = ALIGN(4); _edata = .; } > RAM AT > FLASH
   _image_end = LOADADDR(.data) + SIZEOF(.data);
-  /* Hot code and every constant in fast flash; cold code and the loader copy (read only to rewrite a slot) may run past */
-  ASSERT(_fast_end <= FLASH_ZERO_WAIT_END, "hot code and constants no longer fit the zero-wait flash: make a file cold (COLD_FILES)")
+  /* Hot code and all constants but COLD_RODATA's in fast flash; those, cold code and the loader copy may run past */
+  ASSERT(_fast_end <= FLASH_ZERO_WAIT_END, "hot code and constants no longer fit the zero-wait flash: make a file cold (COLD_FILES, COLD_RODATA)")
   /* Worst-case stack 2636 B (Span Record: deep_measure to topbase, 512 B of it wav_acc's histogram; tools/stack_depth.py,
      2026-12-20) and 272 B of USB interrupt, 376 B if every IRQ nests */
   _min_stack = 0x1000;

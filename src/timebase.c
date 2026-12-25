@@ -196,7 +196,7 @@ void timebase_acq_roll(unsigned i, bool one, bool roll, struct timebase_acq *a) 
     a->post = mul == 2 ? 0xFC2 : 0xFC1;
 }
 
-int timebase_find(double s) {
+SLOW int timebase_find(double s) {
     for (unsigned i = 0; i < TIMEBASE_COUNT; i++) {
         double t = timebase_seconds(i);
         if (s > t * 0.999 && s < t * 1.001) return (int)i;

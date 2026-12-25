@@ -80,7 +80,8 @@ overnight-run validation and the checks done since are in git history (tag `v0.9
 - **From the review of 2026-12-23:** Normal with averaging shows WAIT on and off although it triggers (simulated at a trigger every 20 ms: about a tenth of
   the readings; older than 0.23.0): `take_average` should also take a rise of the average's count as a record.
 - **The trigger level of the coupling not in use isn't stored** (HDS242S, 2026-12-23): with UART the type at power-off, Edge's AC level comes back as 0 V.
-- **Room in the fast flash, after 0.22.0** (owner, 2026-12-21): 1.7 KB of the 208 KB was left, 3.5 KB since 2026-12-22. Candidates for past `0x08040000` (sizes in bytes, from
+- **Room in the fast flash, after 0.22.0** (owner, 2026-12-21): 1.7 KB of the 208 KB was left, 3.5 KB since 2026-12-22, 1.3 KB in 0.25.0, 31.4 KB since 2026-12-25
+  (rare constants, setters and key handlers: [development.md](development.md), "Flash zones"; not yet timed on the scope). Candidates for past `0x08040000` (sizes in bytes, from
   that day's build), each with `tools/flash_zones.py` before and after and the time it costs on the scope (`tools/respcheck.py`):
   - **The generator screen's drawing:** done 2026-12-22 but for its wave loops ([development.md](development.md), "Flash zones"); about 2 ms
     more a frame on an HDS242S where the emulator said 0.25, so `zoneprof.py --steps` guesses low: time the next ones on the scope. `respcheck.py`'s
@@ -90,9 +91,8 @@ overnight-run validation and the checks done since are in git history (tag `v0.9
     registration costs every line: measure a reply. The rule in AGENTS.md keeps command tables hot, so it changes with this.
   - **Rarely chosen decoders:** IR 1700, CAN 1228, LIN 990, 1-Wire 636, WS2812 580, Modbus 528, MDIO 442: about 6 KB. Their loops run over every sample
     (the rule keeps them hot too): time a stopped 64K record and the 0.5 s decode while running first.
-  - **Work done once in a while:** the PNG writer 660 and `scrpng_step` 564 (a screenshot takes 0.3 s anyway), `fh_init` 472, the drive's `msc_poll` 1102 and
+  - **Work done once in a while:** the PNG writer 660 and `scrpng_step` 564 (a screenshot takes 0.3 s anyway), the drive's `msc_poll` 1102 and
     `vfat_read_sector` 808 (the drive's speed), `shots_poll` 868 and `waves_poll` 736 split into an idle test and the rest.
-  - **The seven-segment font**, 5760: only the big digits of the meter and generator read it, 20 frames a second: the biggest piece, and the one to time most carefully.
   - Left alone: `scope_ui_poll`, `ui_scope_draw`, `fh_measure` and `fh_poll`, USB's interrupt, Helvetica.
 - **UI refresh rate:** at most 20 frames a second since 2026-12-10 (owner: the FPGA draws the trace itself; `DRAW_MS` 50 on
   all three screens, `CHECK_MS` 10), 30 from 2026-12-02 (measured then: 28.7 frames/s with the readouts changing, the

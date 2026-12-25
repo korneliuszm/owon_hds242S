@@ -1477,7 +1477,7 @@ static const scpi_cmd_t cmds[] = {
     {":WAVeform:MEASure", NULL, q_meas, NULL},
 };
 
-void zoyi_scpi_register(const char *version, volatile uint32_t *inject_key) {
+SLOW void zoyi_scpi_register(const char *version, volatile uint32_t *inject_key) {
     memset(&Z, 0, sizeof Z);
     Z.source = 1;
     Z.version = version;

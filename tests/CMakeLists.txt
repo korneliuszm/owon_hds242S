@@ -562,6 +562,9 @@ set_tests_properties(install_image PROPERTIES FIXTURES_REQUIRED fake_install)
 # against it, and the scope's link rate against the bridge's
 add_test(NAME layout COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/../tools/check_layout.py)
 
+# The check of constants past the fast flash, which every link of the main image runs, on a small map
+add_test(NAME cold_rodata COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/test_cold_rodata.py)
+
 add_executable(test_layout_c test_layout.c)
 target_include_directories(test_layout_c PRIVATE ../src)
 target_compile_options(test_layout_c PRIVATE ${HOST_FLAGS})

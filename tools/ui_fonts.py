@@ -401,16 +401,18 @@ def text_c(root, dest):
         weight = f"Helvetica {text[:-4]}, {repo}"
         h, a, glyphs = prop_font(bdf_source(adobe(root, f"{repo}/{text}"), adobe(root, f"{repo}/{symbol}")), px)
         cw = max(w for _, w in glyphs)
-        data = [b for cell, _ in glyphs for b in pack([row + [False] * (cw - len(row)) for row in cell], cw)]
+        data, place = trim_rows(name, glyphs)
         if any(len(cell) != h for cell, _ in glyphs):
             sys.exit(f"{name}: a glyph's height differs")
         widths = ", ".join(str(w) for _, w in glyphs)
         parts += [f"static const uint8_t {name}_bits[] = {{", c_bytes(data), "};",
                   f"static const uint8_t {name}_widths[] = {{{widths}}};",
+                  f"static const uint16_t {name}_place[] = {{", c_halves(place), "};",
                   f"const gfx_font_t font_{name} = {{  // {weight}, {px} px, {h} rows",
                   f"    .height = {h}, .width = {cw}, .row_bytes = {(cw + 7) // 8}, .spacing = 0, .ascent = {a},",
-                  f"    .extra = {len(EXTRAS)}, .widths = {name}_widths, .bits = {name}_bits,", "};", ""]
-        print(f"font_{name}: {h} rows, cell {cw}, {len(data) + len(glyphs)} bytes")
+                  f"    .extra = {len(EXTRAS)}, .widths = {name}_widths, .bits = {name}_bits,",
+                  f"    .place = {name}_place,", "};", ""]
+        print(f"font_{name}: {h} rows, cell {cw}, {len(data) + 2 * len(place) + len(glyphs)} bytes")
     parts += plex_unit(z.read(PLEX_TTF % UNIT_WEIGHT), UNIT_EM)
     (dest / "fonts_text.c").write_text("\n".join(parts))
 
@@ -441,14 +443,16 @@ def plex_unit(ttf, px):
     h, cw = bottom - top + 1, max(w for _, w in imgs)
     cells = [[[x < img.width and bool(img.getpixel((x, y))) for x in range(cw)] for y in range(top, bottom + 1)]
              for img, _ in imgs]
-    data = [b for cell in cells for b in pack(cell, cw)]
+    data, place = trim_rows("plex_unit", [(cell, w) for cell, (_, w) in zip(cells, imgs)])
     widths = ", ".join(str(w) for _, w in imgs)
-    print(f"font_plex_unit: {h} rows, cell {cw}, {len(data) + len(imgs)} bytes")
+    print(f"font_plex_unit: {h} rows, cell {cw}, {len(data) + 2 * len(place) + len(imgs)} bytes")
     return ["static const uint8_t unit_bits[] = {", c_bytes(data), "};",
             f"static const uint8_t unit_widths[] = {{{widths}}};",
+            "static const uint16_t unit_place[] = {", c_halves(place), "};",
             f"const gfx_font_t font_plex_unit = {{  // {UNIT_WEIGHT}, {px} px, {h} rows: the meter's unit",
             f"    .height = {h}, .width = {cw}, .row_bytes = {(cw + 7) // 8}, .spacing = 0, .ascent = {px + asc - top},",
-            f'    .chars = "{UNIT_CHARS.encode("unicode_escape").decode()}", .widths = unit_widths, .bits = unit_bits,', "};", ""]
+            f'    .chars = "{UNIT_CHARS.encode("unicode_escape").decode()}", .widths = unit_widths, .bits = unit_bits,',
+            "    .place = unit_place,", "};", ""]
 
 
 def pack(cell, width):
@@ -462,11 +466,44 @@ def pack(cell, width):
     return out
 
 
+def trim_rows(name, glyphs):
+    """(CELL, WIDTH) glyphs without their blank rows above and below, each in (WIDTH + 7) // 8 bytes a row: the bytes,
+    and gfx_font_t's place[]: where each glyph starts (11 bits) and its first row (5 bits), with an end entry."""
+    data, place = [], []
+    for cell, w in glyphs:
+        if any(any(row[w:]) for row in cell):
+            sys.exit(f"{name}: ink beyond a glyph's width")
+        ink = [y for y, row in enumerate(cell) if any(row)] or [0]
+        place.append(len(data) | ink[0] << 11)
+        if any(map(any, cell)):
+            data += pack([(row + [False] * w)[:w] for row in cell[ink[0]:ink[-1] + 1]], w)
+        if len(data) > 0x7FF or ink[0] > 31:
+            sys.exit(f"{name}: place[] is too narrow")
+    return data, place + [len(data)]
+
+
+def share_rows(cells, width):
+    """A font without its repeats: (each different row once, each cell row's class, per glyph its row for each class).
+    Cell rows that are alike in every glyph share a class, so a glyph lists one row a class, not one a cell row."""
+    glyphs = [[tuple(pack([row], width)) for row in cell] for cell in cells]
+    rows = sorted({row for g in glyphs for row in g})
+    columns = list(zip(*glyphs))  # per cell row: that row in every glyph
+    classes = list(dict.fromkeys(columns))
+    if len(rows) > 256 or len(classes) > 255:
+        sys.exit("share_rows: an index passes a byte")
+    return [b for row in rows for b in row], [classes.index(c) for c in columns], \
+        [[rows.index(c[g]) for c in classes] for g in range(len(glyphs))]
+
+
 def c_bytes(data):
     lines = []
     for i in range(0, len(data), 16):
         lines.append("    " + " ".join(f"0x{b:02X}," for b in data[i:i + 16]))
     return "\n".join(lines)
+
+
+def c_halves(data):
+    return "\n".join("    " + " ".join(f"0x{v:04X}," for v in data[i:i + 12]) for i in range(0, len(data), 12))
 
 
 def main():
@@ -487,14 +524,19 @@ def main():
                   f"    .height = {h}, .width = {w}, .row_bytes = {(w + 7) // 8}, .spacing = 0, .ascent = {asc},",
                   f"    .extra = {len(EXTRAS)}, .bits = {name}_bits,", "};", ""]
     cells = [seg_glyph(c) for c in SEG_CHARS]
-    data = [b for cell, _ in cells for b in pack(cell, SW)]
+    data, line, index = share_rows([cell for cell, _ in cells], SW)
     widths = ", ".join(str(w) for _, w in cells)
     chars = SEG_CHARS.replace("\\", "\\\\")
-    parts += ["static const uint8_t large_bits[] = {", c_bytes(data), "};",
+    parts += ["#ifndef FLASH_FOR_LOADER",
+              f"static const uint8_t large_bits[] = {{  // {len(data) // ((SW + 7) // 8)} different rows", c_bytes(data), "};",
+              "static const uint8_t large_map[] = {", f"    // each row's class, 0-{len(index[0]) - 1}", c_bytes(line),
+              "    // per glyph, the row of large_bits for each class", c_bytes([i for g in index for i in g]), "};",
               f"static const uint8_t large_widths[] = {{{widths}}};",
               f"const gfx_font_t font_large = {{  // seven segments, {SW}x{SH}",
               f"    .height = {SH}, .width = {SW}, .row_bytes = {(SW + 7) // 8}, .spacing = 5, .ascent = {SH},",
-              f'    .chars = "{chars}", .widths = large_widths, .bits = large_bits,', "};", ""]
+              f"    .classes = {len(index[0])}, .map = large_map,",
+              f'    .chars = "{chars}", .widths = large_widths, .bits = large_bits,', "};", "#endif", ""]
+    print(f"font_large: {SH} rows, cell {SW}, {len(data) + len(line) + sum(map(len, index)) + len(cells)} bytes")
     dest.write_text("\n".join(parts))
     text_c(root, dest_dir)
     print(f"wrote {dest} and {dest_dir / 'fonts_text.c'}")

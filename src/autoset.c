@@ -1,5 +1,6 @@
 #include "autoset.h"
 
+#include "hot.h"
 #include "log.h"
 #include "oscfmt.h"
 #include "scope.h"
@@ -202,7 +203,7 @@ void autoset_cancel(void) {
     log_printf("auto setup: cancelled");
 }
 
-bool autoset_active(void) { return st.active; }
+FAST bool autoset_active(void) { return st.active; }
 int autoset_progress(void) { return st.progress; }
 
 static void cat(char *t, size_t n, const char *a, const char *b, const char *c) {

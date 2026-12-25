@@ -302,7 +302,7 @@ SLOW void shots_init(const struct scrpng_hw *hw, uint8_t *buf, const uint16_t *p
     S.ph = PH_PREP;
 }
 
-bool shots_request(const char *screen, uint32_t now_ms) {
+SLOW bool shots_request(const char *screen, uint32_t now_ms) {
     if (!S.chip) {
         S.msg = M_NOCHIP;
         return false;
@@ -437,7 +437,7 @@ bool shots_read(uint32_t off, void *buf, size_t len) {
 
 void shots_stream_end(void) { S.stream = false; }
 
-bool shots_clear(void) {
+SLOW bool shots_clear(void) {
     if (!S.chip || S.want || S.stream || S.ph == PH_CLEAR) return false;
     memset(S.seq, 0, sizeof S.seq);
     prep_begin(0, S.now);
@@ -463,7 +463,7 @@ static void putu(char **p, char *end, uint32_t v) {
     }
 }
 
-size_t shots_status(char *buf, size_t cap) {
+SLOW size_t shots_status(char *buf, size_t cap) {
     if (cap < SHOTS_STATUS_MIN) return 0;
     static const char *const ph[] = {"idle", "erasing", "saving", "saving", "clearing"};
     char *p = buf, *end = buf + cap - 1;

@@ -101,7 +101,7 @@ static void relay_release(void) {
     relay.pulsing = false;
 }
 
-// Stock's main loop ends the pulse (08015E1C mode 2); in every screen, so a switch away does not hold the coils on
+// Stock's main loop ends the pulse (08015E1C mode 2); in every screen, so a switch away does not leave AE/7F high
 static void relay_poll(void) {
     if (relay.pulsing && (int32_t)(board_millis() - relay.off_at) >= 0) relay_release();
 }
@@ -173,7 +173,7 @@ static void stock_position(int ch) {
 
 // Stock's :CH2:DISPlay ON/OFF (emulated, sweep-channel.txt). OFF also rewrites B2-B7 for one channel, which stock
 // leaves at the two-channel values.
-static void stock_ch2(bool on) {
+SLOW static void stock_ch2(bool on) {
     if (on) {
         fe_link();
         fe_trim();
@@ -197,7 +197,7 @@ static void stock_bwl(void) { wr(0x2E, (uint16_t)(sc.ch1.bwl | sc.ch2.bwl << 1))
 
 // The trims reach the FPGA through the registers stock writes them to: 5A and B3 again for CH1's range (no relay,
 // no attenuator), D0 with its strobe when it moved
-static void stock_trims(bool d0, bool zero1, bool zero2) {
+SLOW static void stock_trims(bool d0, bool zero1, bool zero2) {
     if (d0) {
         wr(0xD0, scope_fe_d0());
         wait_ms(2);

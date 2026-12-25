@@ -1,5 +1,6 @@
 #include "menu.h"
 
+#include "../hot.h"
 #include "../keys.h"
 
 #define ROWS ((UI_MENU_H - 18) / UI_MENU_ROW)
@@ -97,7 +98,7 @@ static int leave(ui_menu_t *m) {
     return m->depth ? UI_MENU_REDRAW : UI_MENU_CLOSED;
 }
 
-static int enter(ui_menu_t *m, const ui_item_t *it) {
+SLOW static int enter(ui_menu_t *m, const ui_item_t *it) {
     switch (it->kind) {
     case UI_ITEM_MENU:
         if (m->depth < UI_MENU_DEPTH) {

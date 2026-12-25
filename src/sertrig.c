@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "decode_scpi.h"
+#include "hot.h"
 #include "oscfmt.h"
 #include "scope.h"
 #include "scpi.h"
@@ -10,7 +11,7 @@
 #define ERR_RANGE -222     // a value outside its range
 #define ERR_HARDWARE -241  // the hardware has no such thing
 
-void sertrig_poll(void) {
+FAST void sertrig_poll(void) {
     if (!scope_can_serial()) return;
     struct scope_trigger t;
     struct scope_serial_line l;

@@ -1,5 +1,6 @@
 #include "keyev.h"
 
+#include "hot.h"
 #include "keys.h"
 
 static const char *const names[KEYEV_KEYS + 1] = {
@@ -15,7 +16,7 @@ static const struct {
     {"MEAS", KEY_MEASURE},
 };
 
-static bool same_name(const char *a, const char *b) {
+SLOW static bool same_name(const char *a, const char *b) {
     for (; *a && *b; a++, b++) {
         char x = *a >= 'a' && *a <= 'z' ? (char)(*a - 32) : *a;
         if (x != *b) return false;
@@ -23,7 +24,7 @@ static bool same_name(const char *a, const char *b) {
     return !*a && !*b;
 }
 
-int keyev_by_name(const char *name) {
+SLOW int keyev_by_name(const char *name) {
     for (int i = 1; i <= KEYEV_KEYS; i++) {
         if (same_name(name, names[i])) return i;
     }
@@ -37,7 +38,7 @@ bool keyev_is_arrow(int key) { return key >= KEY_UP && key <= KEY_RIGHT; }
 
 void keyev_init(keyev_t *k) { *k = (keyev_t){0}; }
 
-bool keyev_inject(keyev_t *k, int key, uint32_t ms, uint32_t now) {
+SLOW bool keyev_inject(keyev_t *k, int key, uint32_t ms, uint32_t now) {
     if (key < 1 || key > KEYEV_KEYS || k->inj_key) return false;
     if (!ms) ms = KEYEV_INJECT_MS;
     ms = ms < KEYEV_INJECT_MIN_MS ? KEYEV_INJECT_MIN_MS : ms > KEYEV_INJECT_MAX_MS ? KEYEV_INJECT_MAX_MS : ms;

@@ -14,6 +14,7 @@
 #include "gen.h"
 #include "hot.h"
 #include "genwave.h"
+#include "hot.h"
 #include "hw.h"
 #include "ilv.h"
 #include "layout.h"
@@ -636,7 +637,7 @@ enum app_mode settings_init(enum app_mode boot) {
     return load_settings(boot);
 }
 
-void settings_poll(uint32_t now, bool quiet) {
+FAST void settings_poll(uint32_t now, bool quiet) {
     if (fl) df_busy();  // sees an erase end at once: DFLASH? shows its time
     uint32_t lines = scpi_lines() + uart_scpi_lines();
     if (lines != lines_seen) {

@@ -1,5 +1,7 @@
 #include "genuser.h"
 
+#include "hot.h"
+
 // Two banks: the table in force and the one a block is staged in, which becomes the table at end()
 static uint16_t bank[2][GENUSER_POINTS_MAX];
 static unsigned in_force;  // its bank
@@ -9,7 +11,7 @@ static const void *stager;  // the owner of the block being staged, NULL: none
 static uint32_t staged, expected;  // bytes so far and announced
 static bool bad;            // a staged code out of range
 
-int genuser_begin(const void *owner, uint32_t bytes) {
+SLOW int genuser_begin(const void *owner, uint32_t bytes) {
     if (stager && stager != owner) return -200;
     if ((bytes & 1U) || bytes / 2U < GENUSER_POINTS_MIN || bytes / 2U > GENUSER_POINTS_MAX) return -223;
     stager = owner;
@@ -31,7 +33,7 @@ void genuser_data(const void *owner, const uint8_t *p, size_t n) {
     }
 }
 
-int genuser_end(const void *owner) {
+SLOW int genuser_end(const void *owner) {
     if (!owner || owner != stager) return -200;
     stager = NULL;
     if (staged != expected) return -161;  // not reached through scpi_chan.c, which counts the block itself

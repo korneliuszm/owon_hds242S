@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "board.h"
+#include "hot.h"
 #include "hw.h"
 #include "msc.h"
 #include "reply_rd.h"
@@ -609,14 +610,14 @@ void USBD_LP_CAN0_RX0_IRQHandler(void) {
 
 // --- public ----------------------------------------------------------------------------------------------------
 
-bool usb_clock_init(void) {
+SLOW bool usb_clock_init(void) {
     if ((RCU_CFG0 & RCU_CFG0_SCSS) != RCU_SCSS_PLL || rcu_ck_sys() != 120000000U) return false;
     RCU_APB1EN &= ~RCU_APB1_USBD;  // the prescaler must not change under a running USBD clock
     RCU_CFG0 = (RCU_CFG0 & ~RCU_CFG0_USBDPSC) | RCU_USBDPSC_DIV2_5;  // 48 MHz from the 120 MHz PLL
     return true;
 }
 
-void usb_composite_files(const struct usbfs_cfg *cfg) {
+SLOW void usb_composite_files(const struct usbfs_cfg *cfg) {
     out.buf = uart_scpi_reply_buf();
     out.cap = UART_SCPI_REPLY_CAP;
     chan_init(&vendor.c, vendor_rx, sizeof vendor_rx, USBD_MPS_VENDOR_OUT);
@@ -625,7 +626,7 @@ void usb_composite_files(const struct usbfs_cfg *cfg) {
     msc_init(usbfs_ops(), (uint8_t *)uart_scpi_reply_buf());
 }
 
-bool usb_init(void) {
+SLOW bool usb_init(void) {
     usb_serial();
     RCU_APB2EN |= RCU_APB2_PB;
     gpio_set(PULLUP_PORT, PULLUP_PIN);  // detached until usb_poll attaches
@@ -649,7 +650,7 @@ bool usb_init(void) {
     return true;
 }
 
-bool usb_detach(void) {
+SLOW bool usb_detach(void) {
     if (!started) return false;
     NVIC_DisableIRQ(USBD_LP_CAN0_RX0_IRQn);
     gpio_set(PULLUP_PORT, PULLUP_PIN);

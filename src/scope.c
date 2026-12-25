@@ -432,7 +432,7 @@ void scope_poll(void) {
 }
 
 // One frame without a trigger; Single then completes (scope_poll stops). Stock writes nothing while stopped.
-bool scope_force_trigger(void) {
+SLOW bool scope_force_trigger(void) {
     if (!sc.running) return false;
     if (sc.paused) scope_pause(false);  // a host's hold: nothing under way to force
     scope_hw->force();
@@ -567,7 +567,7 @@ SLOW uint32_t scope_vdiv_next(int ch, bool up) {
 bool scope_set_range(int r) { return scope_set_range_ch(1, r); }
 
 // Stock's :CH2:DISPlay ON/OFF: front end for the new channel set, then a full setup
-bool scope_set_display(int ch, bool on) {
+SLOW bool scope_set_display(int ch, bool on) {
     if (ch != 2) return on;  // CH1 stays on
     if (on == sc.ch2.on) return true;
     sc.ch2.on = on;
@@ -731,7 +731,7 @@ uint32_t scope_depth_whole(bool running) {
 }
 
 // Taken at the next capture, as a timebase change: the position clamped to the new limits, running a full setup
-bool scope_set_depth(uint32_t values) {
+SLOW bool scope_set_depth(uint32_t values) {
     unsigned i = 0;
     while (i < SCOPE_DEPTHS && depths[i] != values) i++;
     if (i == SCOPE_DEPTHS || (!scope_hw->set_depth && values != TIMEBASE_DEPTH)) return false;
@@ -744,7 +744,7 @@ bool scope_set_depth(uint32_t values) {
     return true;
 }
 
-bool scope_set_roll(enum scope_roll m) {
+SLOW bool scope_set_roll(enum scope_roll m) {
     if (m > SCOPE_ROLL_OFF) return false;
     roll_mode = m;
     hoff_recompute();
@@ -799,7 +799,7 @@ static bool kind_has_either(unsigned k) { return k == SCOPE_TK_EDGE || k == SCOP
 bool scope_can_either(void) { return scope_hw->trig_kinds && kind_has_either(sc.trig.kind); }
 
 // Stock rewrites only 0x31 on an edge change; the thresholds move to the new edge's side here too
-bool scope_set_edge(enum scope_edge e) {
+SLOW bool scope_set_edge(enum scope_edge e) {
     if (e > SCOPE_EDGE_EITHER || (e == SCOPE_EDGE_EITHER && !scope_can_either())) return false;
     sc.trig.edge = (uint8_t)e;
     scope_hw->trigger();
@@ -884,7 +884,7 @@ void scope_set_trigger_mv(int mv) { scope_set_trigger_uv((int64_t)mv * 1000); }
 
 // Stock writes the source's levels only; both here, so a later source change finds the other one right
 // (stock's 08041C6C: 0x2F and the levels)
-bool scope_set_coupling(enum scope_trig_coupling c) {
+SLOW bool scope_set_coupling(enum scope_trig_coupling c) {
     if (c > SCOPE_TC_LFREJ || (c == SCOPE_TC_LFREJ && !scope_hw->trig_kinds)) return false;
     sc.trig.coupling = (uint8_t)c;
     scope_hw->levels(1);
@@ -1029,7 +1029,7 @@ SLOW bool scope_set_trigger2_uv(int64_t uv) {
     return true;
 }
 
-bool scope_set_probe(int ch, int factor) {
+SLOW bool scope_set_probe(int ch, int factor) {
     if ((ch != 1 && ch != 2) || (factor != 1 && factor != 10 && factor != 100 && factor != 1000)) return false;
     scope_chan(ch)->probe = (uint16_t)factor;
     log_printf("CH%d probe %dX", ch, factor);
@@ -1061,7 +1061,7 @@ bool scope_set_pos(int ch, int counts) {
 
 int32_t scope_level_dc_uv(int ch) { return (ch == 1 || ch == 2) ? scope_chan(ch)->trig_uv : 0; }
 
-void scope_level_dc_restore(int ch, int32_t uv) {
+SLOW void scope_level_dc_restore(int ch, int32_t uv) {
     if (ch != 1 && ch != 2) return;
     struct chan *c = scope_chan(ch);
     if (c->trig_uv == uv) return;
@@ -1071,7 +1071,7 @@ void scope_level_dc_restore(int ch, int32_t uv) {
 
 int32_t scope_level2_dc_uv(int ch) { return (ch == 1 || ch == 2) ? scope_chan(ch)->trig2_uv : 0; }
 
-void scope_level2_dc_restore(int ch, int32_t uv) {
+SLOW void scope_level2_dc_restore(int ch, int32_t uv) {
     if (ch != 1 && ch != 2) return;
     struct chan *c = scope_chan(ch);
     if (c->trig2_uv == uv) return;
@@ -1085,13 +1085,13 @@ bool scope_own_trims(void) { return scope_hw->own_trims; }
 uint32_t scope_unit_tag(void) { return (uint32_t)unit_tag[0] | (uint32_t)unit_tag[1] << 8 | (uint32_t)unit_tag[2] << 16; }
 
 // Trims carrying another unit's tag; untagged ones (set by hand before the tag existed) and all-zero ones pass
-bool scope_ilv_foreign(const struct ilv_cal *c) {
+SLOW bool scope_ilv_foreign(const struct ilv_cal *c) {
     return !ilv_is_zero(c) && (c->unit[0] | c->unit[1] | c->unit[2]) && memcmp(c->unit, unit_tag, sizeof unit_tag) != 0;
 }
 
 // The trims go to the front end again for CH1's range (no relay, no attenuator), the ADC phase when it moved.
 // A bad record is refused.
-bool scope_set_ilv(const struct ilv_cal *c) {
+SLOW bool scope_set_ilv(const struct ilv_cal *c) {
     if (!ilv_valid(c) || scope_ilv_foreign(c) || (scope_hw->own_trims && c->d0)) return false;  // ours: no D0
     bool d0_moved = c->d0 != ilv.d0;
     bool zero_moved[2];
@@ -1164,14 +1164,14 @@ void scope_channel(int ch, struct scope_channel *c) {
     c->rec_uv = sc.running ? s->uv : s->rec_uv;
 }
 
-bool scope_set_input(int ch, enum scope_input in) {
+SLOW bool scope_set_input(int ch, enum scope_input in) {
     if ((ch != 1 && ch != 2) || in > SCOPE_IN_GND) return false;
     scope_chan(ch)->input = (uint8_t)in;
     scope_hw->input();
     return true;
 }
 
-bool scope_set_bwl(int ch, bool on) {
+SLOW bool scope_set_bwl(int ch, bool on) {
     if (ch != 1 && ch != 2) return false;
     scope_chan(ch)->bwl = on;
     scope_hw->bwl();
@@ -1281,7 +1281,7 @@ bool scope_set_hoff(int32_t h) {
 }
 
 // The saved setting comes back whatever the screen is doing now; the clamp is the running one
-void scope_hoff_restore(int32_t h) {
+SLOW void scope_hoff_restore(int32_t h) {
     int32_t lo, hi;
     run_limits(&lo, &hi);
     hoff = h < lo ? lo : h > hi ? hi : h;
@@ -1293,7 +1293,7 @@ enum scope_tref scope_tref(void) {
     return tref_col > 0 ? SCOPE_TREF_LEFT : tref_col < 0 ? SCOPE_TREF_RIGHT : SCOPE_TREF_CENTER;
 }
 
-void scope_set_tref(enum scope_tref r) {
+SLOW void scope_set_tref(enum scope_tref r) {
     tref_col = r == SCOPE_TREF_LEFT ? SCOPE_TREF_COLUMNS : r == SCOPE_TREF_RIGHT ? -SCOPE_TREF_COLUMNS : 0;
     hoff_ps = 0;
     hoff_recompute();

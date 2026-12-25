@@ -2,6 +2,8 @@
 
 #include <string.h>
 
+#include "hot.h"
+
 static struct {
     bool valid;
     uint32_t base_utc, base_ms, stamp;
@@ -58,7 +60,7 @@ void clock_civil(uint32_t secs, struct clock_tm *t) {
 
 static bool leap(uint32_t y) { return (y % 4U == 0 && y % 100U != 0) || y % 400U == 0; }
 
-bool clock_from_civil(const struct clock_tm *t, uint32_t *secs) {
+SLOW bool clock_from_civil(const struct clock_tm *t, uint32_t *secs) {
     static const uint8_t mdays[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
     if (t->year < 2026U || t->year > 2105U || t->mon < 1U || t->mon > 12U || t->day < 1U || t->hour > 23U ||
         t->min > 59U || t->sec > 59U) {

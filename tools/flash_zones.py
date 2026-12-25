@@ -8,6 +8,7 @@ datasheet table 4-21: 1 hclk to read the code area, 56 to 4176 the data area). S
 import re
 import sys
 from collections import defaultdict
+from pathlib import Path
 
 BOUNDARY = 0x08040000
 SEC = re.compile(r"^ (\.\S+)\s*$")
@@ -19,7 +20,7 @@ def parse(path):
     out = []  # (addr, size, section, object)
     pending = None
     in_map = False
-    for line in open(path, errors="replace"):
+    for line in Path(path).read_text(errors="replace").splitlines():
         if line.startswith("Linker script and memory map"):
             in_map = True
             continue
@@ -42,12 +43,18 @@ def parse(path):
     return [e for e in out if 0x08000000 <= e[0] < 0x08100000 and e[1]]
 
 
+def fast_end(path) -> int:
+    return int(re.search(r"0x([0-9a-f]+)\s+_fast_end = ", Path(path).read_text(errors="replace")).group(1), 16)
+
+
 def main():
     a = sys.argv[1:]
     secs = parse(a[0])
     n = int(a[1]) if len(a) > 1 else 40
     low = sum(min(s, max(0, BOUNDARY - ad)) for ad, s, _, _ in secs)
     high = sum(s for ad, s, _, _ in secs) - low
+    end = fast_end(a[0])
+    print(f"free for hot code and constants: {BOUNDARY - end} B (_fast_end 0x{end:08X})")
     print(f"image {low + high} B: {low} B below 0x{BOUNDARY:08X}, {high} B beyond")
     beyond = [e for e in secs if e[0] + e[1] > BOUNDARY]
     by_file = defaultdict(int)
@@ -61,4 +68,5 @@ def main():
         print(f"  0x{ad:08X} {s:6d}  {sec}  {obj.split('/')[-1]}")
 
 
-main()
+if __name__ == "__main__":
+    main()
