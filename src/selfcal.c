@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "gen.h"  // the amplitude limits only
+#include "hot.h"
 
 // ---- limits (docs/internals.md "Self calibration") ----
 
@@ -246,7 +247,7 @@ void selfcal_init(const struct selfcal_ops *o) {
     for (int i = 0; i < ILV_RANGES; i++) rep.r[i].db_before = rep.r[i].db_after = SELFCAL_NO_LEVEL;
 }
 
-bool selfcal_active(void) { return st.state == SELFCAL_RUNNING; }
+FAST bool selfcal_active(void) { return st.state == SELFCAL_RUNNING; }
 enum selfcal_state selfcal_state(void) { return st.state; }
 enum selfcal_result selfcal_result(void) { return st.result; }
 uint32_t selfcal_runs(void) { return runs; }

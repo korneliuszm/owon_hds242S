@@ -101,7 +101,7 @@ static void relay_release(void) {
     relay.pulsing = false;
 }
 
-// Stock's main loop ends the pulse (08015E1C mode 2); in every screen, so a switch away does not hold the coils on
+// Stock's main loop ends the pulse (08015E1C mode 2); in every screen, so a switch away does not leave AE/7F high
 static void relay_poll(void) {
     if (relay.pulsing && (int32_t)(board_millis() - relay.off_at) >= 0) relay_release();
 }

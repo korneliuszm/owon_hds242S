@@ -1,6 +1,7 @@
 #include "trigout.h"
 
 #include "gen.h"
+#include "hot.h"
 #include "log.h"
 #include "scope.h"
 
@@ -34,7 +35,7 @@ static uint32_t wanted(void) {
     return (uint32_t)T.clocks << 16 | m;
 }
 
-void trigout_poll(void) {
+FAST void trigout_poll(void) {
     uint32_t w;
     if (!scope_can_trgout() || (w = wanted()) == T.wrote) return;
     scope_trgout((uint16_t)w, (uint16_t)(w >> 16));

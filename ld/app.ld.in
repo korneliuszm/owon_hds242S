@@ -23,9 +23,10 @@
   X(settings) X(selfcal) X(selfcal_hw) X(selfcal_ui) X(gwstore) X(gateware_ui) X(fpgaflash) X(dflash_etest) X(dflash_report) \
   X(usb_info) X(sysmenu) X(main) X(lcd) X(fpga_bench) X(shots) X(meter) X(scope_hw_fh) X(scope_hw_stock) X(battery) X(powermgr) \
   X(mbdiag_view) X(decode_csv) X(menu_scope)  /* diagnostic pages and menu tables, read only while one is open */
-/* The COLD_RODATA files' constants that are read per poll, reading, frame or key: tables, and main.c's lines about keys */
+/* The COLD_RODATA files' constants that are read per poll, reading, frame or key: tables,
+   main.c's lines about keys, and the command tables. tools/check_cold_rodata.py (at every link) fails for one that is missing here */
 #define HOT_PINS \
-  */main.c.obj(.rodata.str*) \
+  */main.c.obj(.rodata.str* .rodata.loader_cmd*) */loader_mgr.c.obj(.rodata.str* .rodata.cmds*) \
   */scope_hw_fh.c.obj(.rodata.scope_hw_fh* .rodata.segments* .rodata.trgout* .rodata.none*) */scope_hw_stock.c.obj(.rodata.scope_hw_stock*) \
   */meter.c.obj(.rodata.patterns* .rodata.func_pattern* .rodata.diode_* .rodata.autohold_beep*) \
   */battery.c.obj(.rodata.curve_*) */powermgr.c.obj(.rodata.off_ms* .rodata.dim_ms*)
@@ -66,7 +67,12 @@ SECTIONS
     . = ALIGN(4);
     _fast_end = .;  /* past here cold code and constants, the loader copy and .data's initial values */
   } > FLASH
-  .cold : {  /* an output section of its own: the linker merges equal strings, and puts them together, only within one */
+#ifdef BENCH_COLD_SLOW
+#define COLD_START MAX(., FLASH_ZERO_WAIT_END)  /* for timing: nothing cold in what is left of the fast flash */
+#else
+#define COLD_START
+#endif
+  .cold COLD_START : {  /* an output section of its own: the linker merges equal strings, and puts them together, only within one */
     COLD_FILES(OBJ_TEXT)
     *(.slow.text*)  /* single functions marked SLOW (src/hot.h) */
     . = ALIGN(4);

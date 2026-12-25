@@ -190,7 +190,7 @@ static void scope_log(void) {
 
 // ---- SCPI over USB (OpenOSC's command names; tools/host/hds25s.py) ----
 
-// A bench build says so in *IDN? (CMakeLists.txt BENCH_E6, BENCH_GROUPS: the groups' mask in hex, BENCH_LOCKED)
+// A bench build says so in *IDN? (CMakeLists.txt BENCH_E6, BENCH_GROUPS: the groups' mask in hex, BENCH_LOCKED, BENCH_COLD_SLOW)
 #if BENCH_E6
 #define VERSION_E6 "+bench-e6"
 #else
@@ -206,7 +206,12 @@ static void scope_log(void) {
 #else
 #define VERSION_L ""
 #endif
-#define VERSION "0.24.0" VERSION_E6 VERSION_G VERSION_L
+#if BENCH_COLD_SLOW
+#define VERSION_C "+bench-cold"
+#else
+#define VERSION_C ""
+#endif
+#define VERSION "0.24.0" VERSION_E6 VERSION_G VERSION_L VERSION_C
 
 static bool loader_requested, uart_loader_requested;
 
@@ -284,6 +289,7 @@ SLOW static void usb_start(void) {
 
 // One event from the key layer (keyev.c): a tap acts on press, a hold or repeat is another event after it.
 // A press that only woke the dimmed screen does nothing, and nor do its hold and repeats; an injected one acts.
+// FAST, though main.c is hot: a function of its own, so its log lines stay in the .rodata.str* that HOT_PINS keeps fast
 FAST static void key_event(keyev_t *kev, const keyev_event_t *ev, uint16_t code, uint32_t now) {
     // A host's paused record: the key acts on the running scope, or on the paused one while a reply still reads from it
     // (scope.c ends the pause where it must); Play's Stop keeps that record (zoyi_scpi.c before_set)

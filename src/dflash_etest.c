@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "dataflash.h"
+#include "hot.h"
 
 #define PATTERN 256U  // one page programmed
 #define PIECE 64U     // bytes read per poll
@@ -79,8 +80,7 @@ static __attribute__((noinline)) void program_and_check(void) {
     if (!df_erase_start(DF_TEST_BASE)) fail("second erase refused");
 }
 
-void dflash_etest_poll(void) {
-    if (E.state != S_RUNNING) return;
+static void step(void) {
     uint32_t now = df_now_us();
     if (E.seen && now - E.last > E.max_gap) E.max_gap = now - E.last;
     E.seen = true;
@@ -114,6 +114,10 @@ void dflash_etest_poll(void) {
     case P_PROG: program_and_check(); return;
     default: return;
     }
+}
+
+FAST void dflash_etest_poll(void) {
+    if (E.state == S_RUNNING) step();
 }
 
 static void put(char **p, char *end, const char *s) {
