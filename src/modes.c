@@ -38,6 +38,7 @@
 #include "usb.h"
 #include "ui/gfx.h"
 #include "debug_scpi.h"
+#include "hot.h"
 #include "res.h"
 #include "powermgr.h"
 #include "ui/meter_screen.h"
@@ -137,7 +138,7 @@ static void enter(enum app_mode m, uint32_t now) {
     }
 }
 
-bool modes_set(enum app_mode m, uint32_t now) {
+SLOW bool modes_set(enum app_mode m, uint32_t now) {
     if (m >= MODE_COUNT || (m == MODE_GEN && !gen_present())) return false;
     if (m == mode) return true;
     log_printf("mode %s -> %s", modes_name(mode), modes_name(m));
@@ -148,7 +149,7 @@ bool modes_set(enum app_mode m, uint32_t now) {
     return true;
 }
 
-void modes_init(enum app_mode boot, const char *version) {
+SLOW void modes_init(enum app_mode boot, const char *version) {
     ver = version;
     meter_init(false);  // volts, U15 off: started when the meter screen is entered
     mode = MODE_SCOPE;  // scope_init left the acquisition running
@@ -240,7 +241,7 @@ static void toast_shots(uint32_t now) {  // why a save did not start: Busy, No d
     if (shots_take_message(m, sizeof m)) modes_toast(m, now);
 }
 
-void modes_key(int key, uint32_t now) {
+SLOW void modes_key(int key, uint32_t now) {
     if (key == KEY_MODE) return;  // a tap acts at its release, a hold at the hold (OpenOSC #293)
     if (key == KEY_SAVE) {  // a screenshot of whatever is shown, menus and prompts included
         if (!res_save_may_start()) modes_toast("Busy, try again", now);  // it works in the record buffer (res.c)
@@ -260,7 +261,7 @@ void modes_key_release(int key, unsigned holds, uint32_t now) {
     if (key == KEY_MODE && holds == 0) modes_set(mode == MODE_SCOPE ? MODE_METER : MODE_SCOPE, now);
 }
 
-void modes_key_hold(int key, uint32_t now) {
+SLOW void modes_key_hold(int key, uint32_t now) {
     if (key == KEY_MODE) {  // held: the generator; from the generator, the meter
         if (!modes_set(mode == MODE_GEN ? MODE_METER : MODE_GEN, now)) modes_toast("No generator", now);
         return;
@@ -294,7 +295,7 @@ bool modes_run_led(void) { return led_on; }
 
 uint16_t modes_palette_cd(void) { return mode == MODE_SCOPE ? scope_ui_palette_cd() : GFX_PALETTE_CD; }
 
-void modes_send_palette(uint16_t cd) {
+SLOW void modes_send_palette(uint16_t cd) {
     uint16_t pal[14];
     memcpy(pal, scheme_palette, sizeof scheme_palette);
     pal[13] = cd;

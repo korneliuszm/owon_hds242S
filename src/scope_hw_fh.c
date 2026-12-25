@@ -587,7 +587,7 @@ SLOW static uint16_t trig_hyst(int level, int level2) {
 
 // Stock's level in counts (cal_trig): the level the edge crosses; the second level (runt, window, slope) the same way;
 // the hysteresis; and the counters' levels
-static void write_level(void) {
+SLOW static void write_level(void) {
     if (sc.trig.gen) {
         put(R_TRG_GEN_DELAY, TRG_GEN_DELAY);
         put(R_TRG_LEVEL, 0);
@@ -1429,7 +1429,7 @@ static void fh_ch2(bool on) {
 
 // Stock's D0 moves the interleaved halves apart; ours has one fixed phase (FH_ADC_PHASE): scope_set_ilv refuses a d0.
 // The capture under way starts again, so the next record is all at the new trims (selfcal.c waits fresh_ms for it)
-static void fh_trims(bool d0, bool zero1, bool zero2) {
+SLOW static void fh_trims(bool d0, bool zero1, bool zero2) {
     (void)d0;
     fe_vertical();
     if (zero1) fe_pos(1);
@@ -1945,7 +1945,7 @@ static unsigned fh_ref_slots(void) { return fh.off ? 0U : REF_SLOTS; }  // anoth
 // ---- boot ----
 
 // UNLOCK carries the map's version: a gateware of another stays locked, its hardware groups shut
-static void fh_init(void) {
+SLOW static void fh_init(void) {
     bool peak = fh.peak, hres = fh.hres, avg = fh.avg, persist = fh.persist, lines = fh.lines, thin = fh.thin;
     uint8_t avg_log2 = fh.avg_log2, segs = fh.segs;
     uint32_t depth = fh.depth;

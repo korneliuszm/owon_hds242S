@@ -78,7 +78,7 @@ SLOW static int s_only(const scpi_req_t *req) {
 // interleave by timebase, no parallel
 // screens, no OpenOSC upload or install; GEN and DMM left out (neither value fits). zoyi_gui shows panels by DATA and CAL.
 // FW is our version; OPENOSC= (ours) the OpenOSC command level we answer (scpi.h).
-static int q_cap(const scpi_req_t *req, scpi_out_t *out) {
+SLOW static int q_cap(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
     scpi_out_str(out, "MODEL=HDS25S,FW=");
     scpi_out_str(out, Z.version);
@@ -92,7 +92,7 @@ static int q_cap(const scpi_req_t *req, scpi_out_t *out) {
 // OpenOSC's `wifi,ble,apClients` in dBm. No Wi-Fi; the BLE level comes from the bridge, which appends it to a host's line
 // (bridge/main/rssitag.h); without it (USB, an older bridge, no level) NAN, as OpenOSC with its module unavailable.
 // Any other parameter is -108, as OpenOSC gives for a query that takes none; still one reply line (replywait.h)
-static int q_rssi(const scpi_req_t *req, scpi_out_t *out) {
+SLOW static int q_rssi(const scpi_req_t *req, scpi_out_t *out) {
     long dbm;
     bool ble = req->params[0];
     if (ble && (!scpi_param_long(req->params, &dbm) || dbm > 0 || dbm < -127))
@@ -211,7 +211,7 @@ static int counter_channel(const scpi_req_t *req) {
     return t.source == 2 ? 2 : 1;
 }
 
-static int q_fcnt(const scpi_req_t *req, scpi_out_t *out) {
+SLOW static int q_fcnt(const scpi_req_t *req, scpi_out_t *out) {
     int c = counter_channel(req);
     if (!c) return SCPI_ERR_UNDEFINED_HEADER;  // CHAN3 and the like
     struct scope_meas m;
@@ -256,7 +256,7 @@ SLOW static int s_force(const scpi_req_t *req) {
     return scope_force_trigger() ? SCPI_OK : ERR_STATE;  // stopped: nothing to force
 }
 
-static int q_tstat(const scpi_req_t *req, scpi_out_t *out) {
+SLOW static int q_tstat(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
     struct scope_info si;
     scope_info(&si);
@@ -300,7 +300,7 @@ SLOW static int s_tscal(const scpi_req_t *req) {
 }
 
 // Columns, 25 a division on the 300-column screen: h > 0 puts the trigger left of the centre
-static int q_toffs(const scpi_req_t *req, scpi_out_t *out) {
+SLOW static int q_toffs(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
     scpi_out_sci(out, (double)scope_hoff() * tb_seconds() / 25.0, 6);
     return SCPI_OK;
@@ -314,7 +314,7 @@ SLOW static int s_toffs(const scpi_req_t *req) {
     return scope_set_hoff((int32_t)oscfmt_round(h)) ? SCPI_OK : ERR_RANGE;
 }
 
-static int q_tpos(const scpi_req_t *req, scpi_out_t *out) {
+SLOW static int q_tpos(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
     scpi_out_sci(out, 50.0 - (double)scope_hoff() / 3.0, 4);
     return SCPI_OK;
@@ -335,7 +335,7 @@ static double tip_volts(const struct scope_channel *c, uint32_t uv) { return (do
 static double vdiv_of(const struct scope_channel *c) { return tip_volts(c, c->uv); }
 static double counts_vdiv(const struct scope_channel *c, unsigned range) { return tip_volts(c, vdiv_step_uv(range)); }
 
-static int q_disp(const scpi_req_t *req, scpi_out_t *out) {
+SLOW static int q_disp(const scpi_req_t *req, scpi_out_t *out) {
     int ch = chan(req);
     struct scope_channel c;
     if (!ch) return SCPI_ERR_ILLEGAL_VALUE;
@@ -352,7 +352,7 @@ SLOW static int s_disp(const scpi_req_t *req) {
     return scope_set_display(ch, on) ? SCPI_OK : ERR_STATE;  // CH1 stays on
 }
 
-static int q_scal(const scpi_req_t *req, scpi_out_t *out) {
+SLOW static int q_scal(const scpi_req_t *req, scpi_out_t *out) {
     int ch = chan(req);
     struct scope_channel c;
     if (!ch) return SCPI_ERR_ILLEGAL_VALUE;
@@ -375,7 +375,7 @@ SLOW static int s_scal(const scpi_req_t *req) {
     return scope_set_vdiv_uv(ch, uv) ? SCPI_OK : ERR_STATE;
 }
 
-static int q_offs(const scpi_req_t *req, scpi_out_t *out) {
+SLOW static int q_offs(const scpi_req_t *req, scpi_out_t *out) {
     int ch = chan(req);
     struct scope_channel c;
     if (!ch) return SCPI_ERR_ILLEGAL_VALUE;
@@ -396,7 +396,7 @@ SLOW static int s_offs(const scpi_req_t *req) {
     return scope_set_pos(ch, (int)n) ? SCPI_OK : ERR_STATE;  // stopped, stock's record can't move
 }
 
-static int q_prob(const scpi_req_t *req, scpi_out_t *out) {
+SLOW static int q_prob(const scpi_req_t *req, scpi_out_t *out) {
     int ch = chan(req);
     struct scope_channel c;
     if (!ch) return SCPI_ERR_ILLEGAL_VALUE;
@@ -425,7 +425,7 @@ SLOW static int s_coup(const scpi_req_t *req) {
     return scope_set_input(ch, (enum scope_input)c) ? SCPI_OK : ERR_STATE;
 }
 
-static int q_coup(const scpi_req_t *req, scpi_out_t *out) {
+SLOW static int q_coup(const scpi_req_t *req, scpi_out_t *out) {
     int ch = chan(req);
     if (!ch) return SCPI_ERR_ILLEGAL_VALUE;
     struct scope_channel c;
@@ -443,7 +443,7 @@ SLOW static int s_bwl(const scpi_req_t *req) {
     return scope_set_bwl(ch, on) ? SCPI_OK : ERR_STATE;
 }
 
-static int q_bwl(const scpi_req_t *req, scpi_out_t *out) {
+SLOW static int q_bwl(const scpi_req_t *req, scpi_out_t *out) {
     int ch = chan(req);
     if (!ch) return SCPI_ERR_ILLEGAL_VALUE;
     struct scope_channel c;
@@ -471,7 +471,7 @@ static int q_roll(const scpi_req_t *req, scpi_out_t *out) {
 
 // --- trigger -------------------------------------------------------------------------------------------------
 
-static int q_tsour(const scpi_req_t *req, scpi_out_t *out) {
+SLOW static int q_tsour(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
     struct scope_trigger t;
     scope_trigger(&t);
@@ -490,7 +490,7 @@ SLOW static int s_tsour(const scpi_req_t *req) {
     return scope_set_source(c + 1) ? SCPI_OK : ERR_STATE;  // CH2 needs CH2 on
 }
 
-static int q_tslop(const scpi_req_t *req, scpi_out_t *out) {
+SLOW static int q_tslop(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
     struct scope_trigger t;
     scope_trigger(&t);
@@ -638,7 +638,7 @@ SLOW static int s_tslop(const scpi_req_t *req) {
     return scope_can_trig_kinds() ? ERR_STATE : ERR_HARDWARE;  // Either: not this type's, not stock's
 }
 
-static int q_tlev(const scpi_req_t *req, scpi_out_t *out) {
+SLOW static int q_tlev(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
     struct scope_trigger t;
     scope_trigger(&t);
@@ -657,7 +657,7 @@ SLOW static int s_tlev(const scpi_req_t *req) {
 
 static const char *const sweep_names[] = {"AUTO", "NORM", "SING", NULL};
 
-static int q_tswe(const scpi_req_t *req, scpi_out_t *out) {
+SLOW static int q_tswe(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
     struct scope_trigger t;
     scope_trigger(&t);
@@ -755,7 +755,7 @@ SLOW static int s_wsour(const scpi_req_t *req) {
     return SCPI_OK;
 }
 
-static int q_wsour(const scpi_req_t *req, scpi_out_t *out) {
+SLOW static int q_wsour(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
     scpi_out_str(out, Z.source == 2 ? "CHAN2" : "CHAN1");
     return SCPI_OK;
@@ -1477,7 +1477,7 @@ static const scpi_cmd_t cmds[] = {
     {":WAVeform:MEASure", NULL, q_meas, NULL},
 };
 
-void zoyi_scpi_register(const char *version, volatile uint32_t *inject_key) {
+SLOW void zoyi_scpi_register(const char *version, volatile uint32_t *inject_key) {
     memset(&Z, 0, sizeof Z);
     Z.source = 1;
     Z.version = version;

@@ -173,7 +173,7 @@ static void stock_position(int ch) {
 
 // Stock's :CH2:DISPlay ON/OFF (emulated, sweep-channel.txt). OFF also rewrites B2-B7 for one channel, which stock
 // leaves at the two-channel values.
-static void stock_ch2(bool on) {
+SLOW static void stock_ch2(bool on) {
     if (on) {
         fe_link();
         fe_trim();
@@ -197,7 +197,7 @@ static void stock_bwl(void) { wr(0x2E, (uint16_t)(sc.ch1.bwl | sc.ch2.bwl << 1))
 
 // The trims reach the FPGA through the registers stock writes them to: 5A and B3 again for CH1's range (no relay,
 // no attenuator), D0 with its strobe when it moved
-static void stock_trims(bool d0, bool zero1, bool zero2) {
+SLOW static void stock_trims(bool d0, bool zero1, bool zero2) {
     if (d0) {
         wr(0xD0, scope_fe_d0());
         wait_ms(2);
@@ -227,7 +227,7 @@ static void acq_of(unsigned t, int32_t h, struct acq *a) {
     }
 }
 
-static void setup(const struct acq *a, uint16_t lay) {
+SLOW static void setup(const struct acq *a, uint16_t lay) {
     wr(0x27, scope_chan_mask());
     wr(0x03, lay);
     if (roll_reg != a->roll) {  // stock writes the roll flag only when it changes
@@ -258,7 +258,7 @@ static void setup(const struct acq *a, uint16_t lay) {
 }
 
 // The offset in 15/17 (and 24 at interpolated timebases); rolling, scope.c passes h = 0
-static void stock_capture(void) {
+SLOW static void stock_capture(void) {
     struct acq a;
     acq_of(sc.tb, sc.h_win, &a);
     setup(&a, sc.layers);
@@ -268,7 +268,7 @@ static void stock_layers(void) { wr(0x03, sc.layers); }
 
 // Trigger word (08041BE8): edge bit 0, sweep bits 13:12 (the running one: scope_choose_sweep), source bit 14; then
 // coupling 0x2F (0 DC, 1 AC)
-static void write_trigger(void) {
+SLOW static void write_trigger(void) {
     wr32(0x31, (sc.trig.edge == SCOPE_EDGE_FALL ? 1U : 0U) | (uint32_t)sc.trig.sweep_hw << 12 | (uint32_t)(sc.trig.source - 1) << 14);
     wr(0x2F, sc.trig.coupling ? 1U : 0U);
 }

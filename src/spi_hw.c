@@ -2,6 +2,7 @@
 
 #include "board.h"
 #include "gd32f303.h"
+#include "hot.h"
 #include "hw.h"
 
 #define CS_PIN GPIO_PIN_4
@@ -15,7 +16,7 @@
 #error "SPI_HW_PRESCALER must be 4 or 8"
 #endif
 
-void spi_hw_init(void) {
+SLOW void spi_hw_init(void) {
     RCU_APB2EN |= RCU_APB2_PA | RCU_APB2_SPI0;
     RCU_APB2RST |= RCU_APB2_SPI0;
     RCU_APB2RST &= ~RCU_APB2_SPI0;

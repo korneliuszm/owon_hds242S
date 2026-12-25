@@ -46,7 +46,7 @@ static bool ch2_on(void) {
     return c.on;
 }
 
-void sk_init(void) {
+SLOW void sk_init(void) {
     focus = before = SK_TRIG;
     scale_seen = 0;
     sel = 1;
@@ -72,7 +72,7 @@ const char *sk_cursor_name(void) {
     return names[cur.line % 6];
 }
 
-void sk_cursors_set(bool on) {
+SLOW void sk_cursors_set(bool on) {
     cur.on = on;
     if (on && focus != SK_ANALYZE) {
         before = focus;
@@ -84,7 +84,7 @@ void sk_cursors_set(bool on) {
     }
 }
 
-static void cat(char *t, size_t n, const char *a, const char *b, const char *c) {
+SLOW static void cat(char *t, size_t n, const char *a, const char *b, const char *c) {
     size_t o = 0;
     const char *p[3] = {a, b, c};
     for (int i = 0; i < 3; i++) {
@@ -105,7 +105,7 @@ static int to_zero(int at, int d) {
     return d;
 }
 
-static void say_div(char *t, size_t n, const char *label, int32_t hundredths, const char *tail) {
+SLOW static void say_div(char *t, size_t n, const char *label, int32_t hundredths, const char *tail) {
     char buf[16];
     ui_fmt_fixed(buf, hundredths, 2);
     char head[24];
@@ -127,7 +127,7 @@ static const char *home_text(void) {
 }
 
 // Left moves the trigger point left of the centre (more of the record after it), Right right
-static void hpos_key(int key, unsigned rep, char *t, size_t n) {
+SLOW static void hpos_key(int key, unsigned rep, char *t, size_t n) {
     const char *label = "Trig point";  // the same name in F2's and F3's modes
     if (scope_hoff_rolling()) {
         cat(t, n, "Roll: position fixed", 0, 0);
@@ -257,7 +257,7 @@ static void cursor_key(int key, unsigned rep, char *t, size_t n) {
     t[0] = 0;  // the readout box shows the result
 }
 
-static void announce(char *t, size_t n) {
+SLOW static void announce(char *t, size_t n) {
     char ch[5] = {'C', 'H', (char)('0' + sel), ' ', 0};
     if (focus == SK_SCALE) cat(t, n, ch, "scale: Up/Dn V, L/R time", 0);
     else if (focus == SK_POS) cat(t, n, ch, "pos: Up/Dn V, L/R trig pt", 0);
@@ -266,7 +266,7 @@ static void announce(char *t, size_t n) {
 }
 
 // F1-F3: the first tap selects the mode; the next one cycles the channel (Scale, Position) or the sweep (Trigger)
-static void soft(enum sk_focus f, int key, char *t, size_t n) {
+SLOW static void soft(enum sk_focus f, int key, char *t, size_t n) {
     undo.key = 0;
     if (focus != f) {
         focus = f;
@@ -308,7 +308,7 @@ static void analyze(char *t, size_t n) {
     announce(t, n);
 }
 
-bool sk_key(int key, unsigned rep, uint32_t now, char *t, size_t n) {
+SLOW bool sk_key(int key, unsigned rep, uint32_t now, char *t, size_t n) {
     t[0] = 0;
     sync();
     switch (key) {
@@ -342,7 +342,7 @@ bool sk_key(int key, unsigned rep, uint32_t now, char *t, size_t n) {
     return true;
 }
 
-bool sk_back(char *t, size_t n) {
+SLOW bool sk_back(char *t, size_t n) {
     if (!cur.on) return false;
     sk_cursors_set(false);
     cat(t, n, "Cursors off", 0, 0);
@@ -351,7 +351,7 @@ bool sk_back(char *t, size_t n) {
 
 // The middle of the extremes in uV (the range's V/div at the tip in mV): within half a count (V/div / 50) of 0 V it is 0 V
 // exactly, else the level walks off the grid at 10 V/div (OpenOSC #55)
-int64_t sk_midpoint_uv(double mid_uv, long tip_mv) {
+SLOW int64_t sk_midpoint_uv(double mid_uv, long tip_mv) {
     double half = (double)tip_mv * 1000 / 50 + 0.5;  // half a count, 0.5 uV for rounding
     if (mid_uv <= half && mid_uv >= -half) return 0;
     return (int64_t)(mid_uv < 0 ? mid_uv - 0.5 : mid_uv + 0.5);
@@ -377,18 +377,18 @@ static bool level_midpoint(void) {
     return true;
 }
 
-void sk_level_50(char *t, size_t n) {
+SLOW void sk_level_50(char *t, size_t n) {
     scope_hoff_home();
     cat(t, n, level_midpoint() ? "Level 50%, trig point " : "No signal: trig point ", home_text(), 0);
 }
 
-void sk_home_view(char *t, size_t n) {
+SLOW void sk_home_view(char *t, size_t n) {
     scope_hoff_home();
     bool moved = scope_set_pos(1, 0) && scope_set_pos(2, 0);  // not stock's stopped record
     cat(t, n, moved ? "View centered" : "Trig point ", moved ? 0 : home_text(), 0);
 }
 
-bool sk_hold(int key, uint32_t now, char *t, size_t n) {
+SLOW bool sk_hold(int key, uint32_t now, char *t, size_t n) {
     (void)now;
     t[0] = 0;
     bool tapped = undo.key == key;

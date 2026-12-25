@@ -163,7 +163,7 @@ SLOW static void notice(const char *text, bool last) {
 
 static const struct gwa_hw auto_hw = {unfit, blocked, calm, may_reload, running, dark, build, notice};
 
-void gateware_init(bool power_on) {
+SLOW void gateware_init(bool power_on) {
     ff_init(&spi1_hw_bus, spi1_hw_hold);
     gwi_init(blocked, GWI_STOCK_CRC);
     gateware_scpi_register(&hw);
@@ -196,7 +196,7 @@ bool gateware_reload_due(void) {
     return reload_from >= 0;
 }
 
-void gateware_reload(void) {
+SLOW void gateware_reload(void) {
     if (reload_from < 0) return;
     if (running() == GW_FREEHDS) {
         fpga_write(FH_REBOOT_ADDR, (uint16_t)reload_from);

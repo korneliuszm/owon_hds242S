@@ -1,5 +1,7 @@
 #include "oscfmt.h"
 
+#include "hot.h"
+
 static char upper(char c) { return (c >= 'a' && c <= 'z') ? (char)(c - 'a' + 'A') : c; }
 
 static bool caseeq(const char *a, const char *b) {
@@ -14,7 +16,7 @@ long oscfmt_round(double v) {
     return (long)(v < 0 ? v - 0.5 : v + 0.5);
 }
 
-bool oscfmt_parse(const char *tok, const char *unit, double *v) {
+SLOW bool oscfmt_parse(const char *tok, const char *unit, double *v) {
     double x;
     const char *u;
     if (!scpi_param_number(tok, &x, &u)) return false;

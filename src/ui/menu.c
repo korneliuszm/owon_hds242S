@@ -1,5 +1,6 @@
 #include "menu.h"
 
+#include "../hot.h"
 #include "../keys.h"
 
 #define ROWS ((UI_MENU_H - 18) / UI_MENU_ROW)
@@ -81,7 +82,7 @@ const char *ui_menu_value(const ui_menu_t *m, const ui_item_t *it, char *buf) {
     }
 }
 
-static void step(ui_menu_t *m, const ui_item_t *it, int dir) {
+SLOW static void step(ui_menu_t *m, const ui_item_t *it, int dir) {
     int32_t v = m->ops->get(it->id);
     if (it->kind == UI_ITEM_TOGGLE) {
         m->ops->set(it->id, !v);
@@ -97,7 +98,7 @@ static int leave(ui_menu_t *m) {
     return m->depth ? UI_MENU_REDRAW : UI_MENU_CLOSED;
 }
 
-static int enter(ui_menu_t *m, const ui_item_t *it) {
+SLOW static int enter(ui_menu_t *m, const ui_item_t *it) {
     switch (it->kind) {
     case UI_ITEM_MENU:
         if (m->depth < UI_MENU_DEPTH) {
@@ -162,7 +163,7 @@ static void select(ui_menu_level_t *s, int row) {
     }
 }
 
-int ui_menu_key(ui_menu_t *m, int key) {
+SLOW int ui_menu_key(ui_menu_t *m, int key) {
     if (!m->depth) {
         return UI_MENU_IGNORED;
     }

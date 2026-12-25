@@ -120,7 +120,7 @@ static void finish(enum mlog_end e) {
     L.sig++;
 }
 
-bool mlog_start(unsigned interval, uint32_t now_ms) {
+SLOW bool mlog_start(unsigned interval, uint32_t now_ms) {
     if (!L.chip) return false;
     if (L.run) finish(MLOG_END_STOPPED);
     struct log *g = &L.g[L.n++];  // with 20 kept, the oldest goes at this one's first row

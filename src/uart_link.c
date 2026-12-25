@@ -3,6 +3,7 @@
 // User Manual table 10-3) in chunks of uart_scpi.c's ring, each ended by the USART's transmission-complete interrupt.
 // That interrupt is the one the vector table already has: a DMA vector would change startup.c, which the loaders share.
 #include "board.h"
+#include "hot.h"
 #include "hw.h"
 #include "uart_baud.h"
 #include "uart_dma.h"
@@ -59,7 +60,7 @@ void uart_link_stop_tx(void) {  // before a jump into the loader, whose USART co
     USART_CTL2(USART0) &= ~USART_CTL2_DENT;
 }
 
-void uart_link_init(void) {
+SLOW void uart_link_init(void) {
     RCU_APB2EN |= RCU_APB2_PA;
     RCU_APB2EN |= RCU_APB2_USART0;
     usart_init(USART0, UART_LINK_BAUD);  // RCU reset first: drops whatever the bootloader left

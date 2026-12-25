@@ -196,7 +196,7 @@ void timebase_acq_roll(unsigned i, bool one, bool roll, struct timebase_acq *a) 
     a->post = mul == 2 ? 0xFC2 : 0xFC1;
 }
 
-int timebase_find(double s) {
+SLOW int timebase_find(double s) {
     for (unsigned i = 0; i < TIMEBASE_COUNT; i++) {
         double t = timebase_seconds(i);
         if (s > t * 0.999 && s < t * 1.001) return (int)i;
@@ -265,7 +265,7 @@ void timebase_hlimits(unsigned i, bool one, unsigned depth, int32_t *lo, int32_t
 }
 
 // Stopped: the window over the record kept at offset H_CAP, moved to H (stock 0803FE0C and 0803B758)
-void timebase_pan(unsigned i, bool one, unsigned depth, int32_t h_cap, int32_t h, struct timebase_pan *p) {
+SLOW void timebase_pan(unsigned i, bool one, unsigned depth, int32_t h_cap, int32_t h, struct timebase_pan *p) {
     float f0, f4;
     spc(i, one, &f0, &f4);
     double c = depth / 2.0 - 1.0;

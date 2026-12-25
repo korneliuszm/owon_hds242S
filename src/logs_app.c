@@ -4,6 +4,7 @@
 
 #include "clock.h"
 #include "deepread.h"
+#include "hot.h"
 #include "log.h"
 #include "meter.h"
 #include "meter_ui.h"
@@ -37,7 +38,7 @@ static bool running(uint32_t *stops) {
     return si.running;
 }
 
-void logs_app_saved(bool scope, uint32_t now) {
+SLOW void logs_app_saved(bool scope, uint32_t now) {
     struct scope_window w;
     scope_window(&w);
     if (!scope || running(&saved_stops) || w.roll || !(w.rate_hz > 0) || w.len == 0) return;  // a rolling record's order is unknown
@@ -100,7 +101,7 @@ void logs_app_poll(uint32_t now, bool scope_shown, bool meter_shown) {
 
 bool logs_app_meter_log(void) { return mlog_running(); }
 
-bool logs_app_set_meter_log(bool on, uint32_t now) {
+SLOW bool logs_app_set_meter_log(bool on, uint32_t now) {
     if (!on) {
         mlog_stop();
         return true;

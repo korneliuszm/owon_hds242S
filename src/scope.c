@@ -179,7 +179,7 @@ static unsigned pos_bit(int ch) { return ch == 1 ? SCOPE_FE_POS1 : ch == 2 ? SCO
 
 // A full setup: the offset in 15/17 (and 24 at interpolated timebases); rolling, stock keeps the last ones
 // (here those of h = 0). It ends any stopped pan and capture.
-void scope_priv_setup(uint16_t lay) {
+SLOW void scope_priv_setup(uint16_t lay) {
     sc.h_win = rolls(sc.tb) ? 0 : hoff;
     sc.layers = lay;
     scope_hw->capture();
@@ -234,18 +234,18 @@ static void capture_note(void) {
 bool scope_can_zoom(void) { return scope_hw->zooms && !sc.running && sc.cap.valid && scope_has_record(); }
 
 // Stopped, stock's record can be panned at the timebase it was taken with when a column is a whole sample or more
-static bool pannable(void) {
+SLOW static bool pannable(void) {
     if (scope_hw->zooms) return scope_can_zoom() && scope_hw->zooms(sc.tb);
     return !sc.running && sc.cap.valid && sc.cap.tb == sc.tb && sc.tb_applied == sc.tb && sc.cap.one == !scope_two() &&
            !rolls(sc.tb) && !timebase_interp(sc.tb, sc.cap.one);
 }
 
-static void run_limits(int32_t *lo, int32_t *hi) {
+SLOW static void run_limits(int32_t *lo, int32_t *hi) {
     if (scope_hw->hlimits) scope_hw->hlimits(false, 0, lo, hi);
     else timebase_hlimits(sc.tb, !scope_two(), scope_hw->depth(), lo, hi);
 }
 
-static void hoff_limits(int32_t *lo, int32_t *hi) {
+SLOW static void hoff_limits(int32_t *lo, int32_t *hi) {
     if (!pannable()) {
         run_limits(lo, hi);
     } else if (scope_hw->hlimits) {
@@ -266,7 +266,7 @@ static int32_t hclamp(int64_t h) {
 
 // The setting's limits: with a stopped record of ours also what a run reaches, so a host can set up the next capture
 // (the screen stays on the record, pan_apply, and the rest waits for Run)
-static void set_limits(int32_t *lo, int32_t *hi) {
+SLOW static void set_limits(int32_t *lo, int32_t *hi) {
     hoff_limits(lo, hi);
     if (!scope_hw->zooms || !pannable()) return;
     int32_t a, b;
@@ -284,7 +284,7 @@ static int64_t ps_of(int32_t h, unsigned t) {  // saturating: a large H at slow 
 
 // After a timebase or channel change: the same trigger time in the new columns (truncated, as stock), clamped
 // to the new limits; the time itself stays, so going back restores the column count
-static void hoff_recompute(void) {
+SLOW static void hoff_recompute(void) {
     int32_t lo, hi;
     int64_t h = hoff_ps / (int64_t)timebase_col_ps(sc.tb) + tref_col;
     set_limits(&lo, &hi);
@@ -305,7 +305,7 @@ static void pan_apply(void) {
 }
 
 // Running: a full setup. Stopped: the pan, where there is one; else it waits for Run.
-static void hoff_commit(void) {
+SLOW static void hoff_commit(void) {
     if (sc.running) {
         setup_current();
     } else if (pannable()) {
@@ -432,7 +432,7 @@ void scope_poll(void) {
 }
 
 // One frame without a trigger; Single then completes (scope_poll stops). Stock writes nothing while stopped.
-bool scope_force_trigger(void) {
+SLOW bool scope_force_trigger(void) {
     if (!sc.running) return false;
     if (sc.paused) scope_pause(false);  // a host's hold: nothing under way to force
     scope_hw->force();
@@ -441,14 +441,14 @@ bool scope_force_trigger(void) {
 }
 
 // Ours: a Single's record, a running one's and a stopped one's reach differently far (the time itself stays, hoff_ps)
-static void hoff_run(void) {
+SLOW static void hoff_run(void) {
     if (!scope_hw->hlimits) return;
     int32_t lo, hi;
     run_limits(&lo, &hi);
     hoff = hoff < lo ? lo : hoff > hi ? hi : hoff;
 }
 
-static void run_now(bool run) {
+SLOW static void run_now(bool run) {
     sc.paused = false;
     if (run && sc.trig.sweep_hw != sc.trig.sweep) {
         sc.trig.sweep_hw = sc.trig.sweep;
@@ -469,7 +469,7 @@ static void run_now(bool run) {
 
 // A Stop always waits for the capture under way, also one waiting for its trigger; a second Stop drops it (review of
 // 5bedc87a; owner, 2026-12-19)
-void scope_run(bool run) {
+SLOW void scope_run(bool run) {
     bool wait = !run && sc.running && !sc.paused && !sc.info.stopping && scope_hw->stop_soon;
     if (wait && scope_hw->stop_soon()) {
         sc.info.stopping = true;
@@ -567,7 +567,7 @@ SLOW uint32_t scope_vdiv_next(int ch, bool up) {
 bool scope_set_range(int r) { return scope_set_range_ch(1, r); }
 
 // Stock's :CH2:DISPlay ON/OFF: front end for the new channel set, then a full setup
-bool scope_set_display(int ch, bool on) {
+SLOW bool scope_set_display(int ch, bool on) {
     if (ch != 2) return on;  // CH1 stays on
     if (on == sc.ch2.on) return true;
     sc.ch2.on = on;
@@ -731,7 +731,7 @@ uint32_t scope_depth_whole(bool running) {
 }
 
 // Taken at the next capture, as a timebase change: the position clamped to the new limits, running a full setup
-bool scope_set_depth(uint32_t values) {
+SLOW bool scope_set_depth(uint32_t values) {
     unsigned i = 0;
     while (i < SCOPE_DEPTHS && depths[i] != values) i++;
     if (i == SCOPE_DEPTHS || (!scope_hw->set_depth && values != TIMEBASE_DEPTH)) return false;
@@ -744,7 +744,7 @@ bool scope_set_depth(uint32_t values) {
     return true;
 }
 
-bool scope_set_roll(enum scope_roll m) {
+SLOW bool scope_set_roll(enum scope_roll m) {
     if (m > SCOPE_ROLL_OFF) return false;
     roll_mode = m;
     hoff_recompute();
@@ -778,7 +778,7 @@ SLOW unsigned scope_timebase_next(bool up) {
     return up ? i + 1U < TB_COUNT ? i + 1U : i : i ? i - 1U : i;
 }
 
-bool scope_set_timebase(unsigned i) {
+SLOW bool scope_set_timebase(unsigned i) {
     if (!timebase_valid(i) || (timebase_is_fine(i) && !scope_can_fine())) return false;
     int64_t d = (int64_t)tref_col * ((int64_t)timebase_col_ps(sc.tb) - (int64_t)timebase_col_ps(i));
     if (scope_can_zoom() && __builtin_add_overflow(hoff_ps, d, &hoff_ps))  // a stopped zoom keeps the middle (owner)
@@ -799,7 +799,7 @@ static bool kind_has_either(unsigned k) { return k == SCOPE_TK_EDGE || k == SCOP
 bool scope_can_either(void) { return scope_hw->trig_kinds && kind_has_either(sc.trig.kind); }
 
 // Stock rewrites only 0x31 on an edge change; the thresholds move to the new edge's side here too
-bool scope_set_edge(enum scope_edge e) {
+SLOW bool scope_set_edge(enum scope_edge e) {
     if (e > SCOPE_EDGE_EITHER || (e == SCOPE_EDGE_EITHER && !scope_can_either())) return false;
     sc.trig.edge = (uint8_t)e;
     scope_hw->trigger();
@@ -809,7 +809,7 @@ bool scope_set_edge(enum scope_edge e) {
     return true;
 }
 
-bool scope_set_source(int ch) {
+SLOW bool scope_set_source(int ch) {
     if (ch != 1 && !(ch == 2 && sc.ch2.on)) return false;
     sc.trig.source = (uint8_t)ch;
     sc.trig.gen = false;
@@ -834,7 +834,7 @@ SLOW void scope_trgout(uint16_t mode, uint16_t width) {
 }
 
 // Stock (sweep-trigger.txt): trigger word, 0x2D = 0, full setup
-void scope_set_sweep(enum scope_sweep s) {
+SLOW void scope_set_sweep(enum scope_sweep s) {
     sc.trig.sweep = sc.trig.sweep_hw = s;
     sc.paused = false;
     scope_hw->trigger();
@@ -848,7 +848,7 @@ void scope_set_sweep(enum scope_sweep s) {
 
 // The same chosen as a setting (key, menu, TRIG:SWE): stopped, the record shown is kept and Run takes it. Nothing is written
 // meanwhile: after a finished Single 2D is still 0, and Owon's gateware might capture again on another sweep in 31
-void scope_choose_sweep(enum scope_sweep s) {
+SLOW void scope_choose_sweep(enum scope_sweep s) {
     if (sc.running) {
         scope_set_sweep(s);
         return;
@@ -869,7 +869,7 @@ static int32_t counts_uv(int n, long vdiv_mv) { return (int32_t)((long long)n * 
 
 // Kept to whole counts (stock: 250 mV at 200 mV/div reads back 248 mV, 3 mV at 10 mV/div 2.80 mV), the level
 // within +-4 div on screen. At the probe tip, in microvolts.
-void scope_set_trigger_uv(int64_t uv) {
+SLOW void scope_set_trigger_uv(int64_t uv) {
     struct chan *c = scope_chan(sc.trig.source);
     long vdiv = ranges[c->range].mv;
     uv = uv > 50000000000LL ? 50000000000LL : uv < -50000000000LL ? -50000000000LL : uv;  // 50 kV: beyond 4 div at 10 kV/div
@@ -884,7 +884,7 @@ void scope_set_trigger_mv(int mv) { scope_set_trigger_uv((int64_t)mv * 1000); }
 
 // Stock writes the source's levels only; both here, so a later source change finds the other one right
 // (stock's 08041C6C: 0x2F and the levels)
-bool scope_set_coupling(enum scope_trig_coupling c) {
+SLOW bool scope_set_coupling(enum scope_trig_coupling c) {
     if (c > SCOPE_TC_LFREJ || (c == SCOPE_TC_LFREJ && !scope_hw->trig_kinds)) return false;
     sc.trig.coupling = (uint8_t)c;
     scope_hw->levels(1);
@@ -1029,7 +1029,7 @@ SLOW bool scope_set_trigger2_uv(int64_t uv) {
     return true;
 }
 
-bool scope_set_probe(int ch, int factor) {
+SLOW bool scope_set_probe(int ch, int factor) {
     if ((ch != 1 && ch != 2) || (factor != 1 && factor != 10 && factor != 100 && factor != 1000)) return false;
     scope_chan(ch)->probe = (uint16_t)factor;
     log_printf("CH%d probe %dX", ch, factor);
@@ -1038,7 +1038,7 @@ bool scope_set_probe(int ch, int factor) {
 
 // Stock's position change (fpga-registers.md "Vertical"): 37/38, 29, 50 or 51 (with B2-B7), levels. The level
 // keeps its volts unless the new position pushes it past +-4 div. The AC level ignores the position.
-void scope_pos_restore(int ch, int counts) {
+SLOW void scope_pos_restore(int ch, int counts) {
     struct chan *c = scope_chan(ch);
     if ((ch != 1 && ch != 2) || counts < -100 || counts > 100) return;
     c->pos = (int16_t)counts;
@@ -1053,7 +1053,7 @@ void scope_pos_restore(int ch, int counts) {
     log_printf("CH%d position %d counts: 5%d=%04X", ch, counts, ch == 1 ? 0 : 1, pos_dac(ch, c));
 }
 
-bool scope_set_pos(int ch, int counts) {
+SLOW bool scope_set_pos(int ch, int counts) {
     if ((ch != 1 && ch != 2) || counts < -100 || counts > 100 || (!sc.running && !scope_can_zoom())) return false;
     scope_pos_restore(ch, counts);
     return true;
@@ -1061,7 +1061,7 @@ bool scope_set_pos(int ch, int counts) {
 
 int32_t scope_level_dc_uv(int ch) { return (ch == 1 || ch == 2) ? scope_chan(ch)->trig_uv : 0; }
 
-void scope_level_dc_restore(int ch, int32_t uv) {
+SLOW void scope_level_dc_restore(int ch, int32_t uv) {
     if (ch != 1 && ch != 2) return;
     struct chan *c = scope_chan(ch);
     if (c->trig_uv == uv) return;
@@ -1071,7 +1071,7 @@ void scope_level_dc_restore(int ch, int32_t uv) {
 
 int32_t scope_level2_dc_uv(int ch) { return (ch == 1 || ch == 2) ? scope_chan(ch)->trig2_uv : 0; }
 
-void scope_level2_dc_restore(int ch, int32_t uv) {
+SLOW void scope_level2_dc_restore(int ch, int32_t uv) {
     if (ch != 1 && ch != 2) return;
     struct chan *c = scope_chan(ch);
     if (c->trig2_uv == uv) return;
@@ -1085,13 +1085,13 @@ bool scope_own_trims(void) { return scope_hw->own_trims; }
 uint32_t scope_unit_tag(void) { return (uint32_t)unit_tag[0] | (uint32_t)unit_tag[1] << 8 | (uint32_t)unit_tag[2] << 16; }
 
 // Trims carrying another unit's tag; untagged ones (set by hand before the tag existed) and all-zero ones pass
-bool scope_ilv_foreign(const struct ilv_cal *c) {
+SLOW bool scope_ilv_foreign(const struct ilv_cal *c) {
     return !ilv_is_zero(c) && (c->unit[0] | c->unit[1] | c->unit[2]) && memcmp(c->unit, unit_tag, sizeof unit_tag) != 0;
 }
 
 // The trims go to the front end again for CH1's range (no relay, no attenuator), the ADC phase when it moved.
 // A bad record is refused.
-bool scope_set_ilv(const struct ilv_cal *c) {
+SLOW bool scope_set_ilv(const struct ilv_cal *c) {
     if (!ilv_valid(c) || scope_ilv_foreign(c) || (scope_hw->own_trims && c->d0)) return false;  // ours: no D0
     bool d0_moved = c->d0 != ilv.d0;
     bool zero_moved[2];
@@ -1164,14 +1164,14 @@ void scope_channel(int ch, struct scope_channel *c) {
     c->rec_uv = sc.running ? s->uv : s->rec_uv;
 }
 
-bool scope_set_input(int ch, enum scope_input in) {
+SLOW bool scope_set_input(int ch, enum scope_input in) {
     if ((ch != 1 && ch != 2) || in > SCOPE_IN_GND) return false;
     scope_chan(ch)->input = (uint8_t)in;
     scope_hw->input();
     return true;
 }
 
-bool scope_set_bwl(int ch, bool on) {
+SLOW bool scope_set_bwl(int ch, bool on) {
     if (ch != 1 && ch != 2) return false;
     scope_chan(ch)->bwl = on;
     scope_hw->bwl();
@@ -1264,7 +1264,7 @@ bool scope_hoff_rolling(void) { return roll_now(); }
 int32_t scope_hoff_shown(void) { return sc.h_win; }
 bool scope_hoff_pending(void) { return !roll_now() && !sc.running && (hoff != sc.h_win || scope_timebase_waits()); }
 
-bool scope_set_hoff(int32_t h) {
+SLOW bool scope_set_hoff(int32_t h) {
     int32_t lo, hi;
     if (roll_now()) {  // stock: keys do nothing and a SCPI value is only kept until the roll ends, within the limits
         hoff_limits(&lo, &hi);
@@ -1281,7 +1281,7 @@ bool scope_set_hoff(int32_t h) {
 }
 
 // The saved setting comes back whatever the screen is doing now; the clamp is the running one
-void scope_hoff_restore(int32_t h) {
+SLOW void scope_hoff_restore(int32_t h) {
     int32_t lo, hi;
     run_limits(&lo, &hi);
     hoff = h < lo ? lo : h > hi ? hi : h;
@@ -1293,7 +1293,7 @@ enum scope_tref scope_tref(void) {
     return tref_col > 0 ? SCOPE_TREF_LEFT : tref_col < 0 ? SCOPE_TREF_RIGHT : SCOPE_TREF_CENTER;
 }
 
-void scope_set_tref(enum scope_tref r) {
+SLOW void scope_set_tref(enum scope_tref r) {
     tref_col = r == SCOPE_TREF_LEFT ? SCOPE_TREF_COLUMNS : r == SCOPE_TREF_RIGHT ? -SCOPE_TREF_COLUMNS : 0;
     hoff_ps = 0;
     hoff_recompute();
@@ -1303,7 +1303,7 @@ void scope_set_tref(enum scope_tref r) {
 
 void scope_hoff_home(void) { scope_set_hoff(tref_col); }
 
-bool scope_hoff_step(int32_t columns) {
+SLOW bool scope_hoff_step(int32_t columns) {
     if (roll_now()) return false;
     int32_t before = hoff;
     scope_set_hoff((int32_t)hclamp((int64_t)hoff + columns));

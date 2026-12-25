@@ -74,7 +74,7 @@ static bool box_open(void) { return view.msg_title || autoset_active() || selfca
 
 // F1-F4 and the arrows bring up the cards: their titles say what the arrows move (owner, 2026-12-05). Not under a
 // message or progress box: the trim results' table reaches into the cards' rows
-static void cards_key(int key, uint32_t now) {
+SLOW static void cards_key(int key, uint32_t now) {
     if (box_open()) return;
     if ((key >= KEY_F1 && key <= KEY_F4) || (key >= KEY_UP && key <= KEY_RIGHT)) {
         cards_start = now;
@@ -147,7 +147,7 @@ void scope_ui_prefs(uint16_t *on, uint8_t *ch, bool *shown_panel) {
     *shown_panel = readouts;
 }
 
-void scope_ui_set_prefs(uint16_t on, uint8_t ch, bool shown_panel) {
+SLOW void scope_ui_set_prefs(uint16_t on, uint8_t ch, bool shown_panel) {
     meas_on = (uint16_t)(on & ((1U << MEAS_N) - 1U));
     meas_ch = ch == 2 ? 2 : 1;
     readouts = shown_panel;
@@ -585,7 +585,7 @@ SLOW static void op_set(uint16_t id, int32_t v) {
 // A menu row read or set from elsewhere (menu_scpi.c): the same path as the menu, then a redraw
 int32_t scope_ui_setting(uint16_t id) { return op_get(id); }
 
-void scope_ui_set_setting(uint16_t id, int32_t v) {
+SLOW void scope_ui_set_setting(uint16_t id, int32_t v) {
     if (id == UI_CH1_VDIV || id == UI_CH2_VDIV) vdiv_named(ch_of(id), v);  // a host names the step, never a fine one
     else op_set(id, v);
     force = true;
@@ -782,7 +782,7 @@ static void counter_text(char *o, const struct scope_meas *m) {
 
 bool scope_ui_span_record(void) { return span_record; }
 
-void scope_ui_set_span_record(bool on) {
+SLOW void scope_ui_set_span_record(bool on) {
     span_record = on;
     rec.ok = false;
     last_meas = 0;
@@ -1354,7 +1354,7 @@ void scope_ui_set_grid(bool on) {
     force = true;
 }
 
-void scope_ui_init(const char *version) {
+SLOW void scope_ui_init(const char *version) {
     static bool keys_ready;  // the mode and the cursors stay as they were over a trip to the meter
     if (!keys_ready) sk_init();
     keys_ready = true;
@@ -1375,7 +1375,7 @@ void scope_ui_init(const char *version) {
 
 // ---- the message box and toast, for selfcal_ui.c ----
 
-void scope_ui_msg(const char *title, const char *text, const ui_key_t *keys) {
+SLOW void scope_ui_msg(const char *title, const char *text, const ui_key_t *keys) {
     view.msg_title = title;
     about_text = text;
     view.msg_keys = keys;
@@ -1400,7 +1400,7 @@ void scope_ui_run_row(uint16_t id) { op_action(id); }
 bool scope_ui_busy(void) { return autoset_active() || selfcal_active() || gateware_ui_writing(); }
 
 // ANAL:ACT: Home view in its two halves (sk_home_view), Trigger 50 % and Single, each refused where the panel can't do it
-bool scope_ui_analyze(enum scope_ui_action a) {
+SLOW bool scope_ui_analyze(enum scope_ui_action a) {
     struct scope_info si;
     char buf[40];
     scope_info(&si);
@@ -1422,7 +1422,7 @@ bool scope_ui_analyze(enum scope_ui_action a) {
 }
 
 // :SYSTem:TRIM:RUN: not under a prompt or Auto Setup; the menu closes
-bool scope_ui_trim_start(enum selfcal_step step, uint32_t now) {
+SLOW bool scope_ui_trim_start(enum selfcal_step step, uint32_t now) {
     if (box_open()) return false;
     menu.depth = 0;
 #ifdef BOARD_HDS242S_V12
@@ -1434,7 +1434,7 @@ bool scope_ui_trim_start(enum selfcal_step step, uint32_t now) {
 // ---- keys ----
 
 // AUTO: starts Auto Setup, or cancels it while it runs (settings back as they were)
-static void auto_toggle(uint32_t now) {
+SLOW static void auto_toggle(uint32_t now) {
     if (autoset_active()) {
         autoset_cancel();
         toast("Auto Setup canceled", "", now);
@@ -1451,7 +1451,7 @@ static void auto_toggle(uint32_t now) {
     force = true;
 }
 
-static void direct_key(int key, unsigned rep, uint32_t now) {
+SLOW static void direct_key(int key, unsigned rep, uint32_t now) {
     struct scope_info si;
     struct scope_trigger t;
     char buf[40];
@@ -1521,7 +1521,7 @@ static void direct_key(int key, unsigned rep, uint32_t now) {
     force = true;
 }
 
-void scope_ui_key(int key, uint32_t now) {
+SLOW void scope_ui_key(int key, uint32_t now) {
     cards_key(key, now);
     if (view.msg_title && selfcal_ui_shown()) {
         selfcal_ui_key(key, now);
@@ -1581,7 +1581,7 @@ void scope_ui_key(int key, uint32_t now) {
 }
 
 // A held arrow repeating: it steps the mode's value; in a menu only Up/Down and the number editor take it
-void scope_ui_repeat(int key, unsigned n, uint32_t now) {
+SLOW void scope_ui_repeat(int key, unsigned n, uint32_t now) {
 #ifdef BOARD_HDS242S_V12
     if (mb_visible) { mb_key(key); force = true; return; }
 #endif
@@ -1595,7 +1595,7 @@ void scope_ui_repeat(int key, unsigned n, uint32_t now) {
 }
 
 // F1-F4 or Play held (main.c): the tap that began the hold has already acted, and the hold takes it back
-void scope_ui_hold(int key, uint32_t now) {
+SLOW void scope_ui_hold(int key, uint32_t now) {
 #ifdef BOARD_HDS242S_V12
     if (mb_visible) { return; }
 #endif

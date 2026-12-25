@@ -70,7 +70,7 @@ void decode_set_proto(enum decode_proto p) {
     stale();
 }
 uint32_t decode_baud(void) { return cfg.proto == DECODE_CAN ? cfg.can_rate : cfg.baud; }
-void decode_set_baud(uint32_t baud) {
+SLOW void decode_set_baud(uint32_t baud) {
     if (cfg.proto != DECODE_CAN && !baud) auto_baud = 0;  // Auto chosen: found anew
     *(cfg.proto == DECODE_CAN ? &cfg.can_rate : &cfg.baud) = baud;
     stale();
@@ -106,7 +106,7 @@ SLOW void decode_serial_line(struct scope_serial_line *l, int ch) {
     if (rs485) l->inverted = (cfg.rs485_inv != 0) != (!cfg.rs485_rx && ch == 2);  // of CH1 - CH2, CH2 is the inverse
 }
 
-void decode_set_source(int ch) {
+SLOW void decode_set_source(int ch) {
     if (ch != 1 && ch != 2) return;
     stale();
     if (cfg.proto == DECODE_I2C) cfg.sda = (uint8_t)ch;
@@ -813,7 +813,7 @@ static uint8_t lsb_u8, classic_u8;
 static const char *const radix_names[] = {"HEX", "ASCii", "DECimal", NULL}, *const radix_replies[] = {"HEX", "ASC", "DEC"};
 static const char *const form_names[] = {"HEX", "ASCii", NULL}, *const form_replies[] = {"HEX", "ASC", "HEX"};  // FORMat's view of the radix: Dec reads as HEX
 
-static int s_choice(const scpi_req_t *req) {
+SLOW static int s_choice(const scpi_req_t *req) {
     const struct choice *c = req->ctx;
     int i = scpi_param_choice(req->params, c->names);
     if (i < 0) return req->params[0] ? SCPI_ERR_ILLEGAL_VALUE : SCPI_ERR_MISSING_PARAM;
@@ -858,7 +858,7 @@ static int s_linlen(const scpi_req_t *req) {
     return SCPI_OK;
 }
 
-static int q_linlen(const scpi_req_t *req, scpi_out_t *out) {
+SLOW static int q_linlen(const scpi_req_t *req, scpi_out_t *out) {
     const char *p = req->params;
     long id;
     int e = lin_id(&p, &id);
@@ -879,7 +879,7 @@ static int s_cansrc(const scpi_req_t *req) {
     return SCPI_OK;
 }
 
-static int q_cansrc(const scpi_req_t *req, scpi_out_t *out) {
+SLOW static int q_cansrc(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
     scpi_out_str(out, can_replies[cfg.can_diff ? 2 : cfg.uart_src - 1]);
     return SCPI_OK;
@@ -909,7 +909,7 @@ static int q_canrate(const scpi_req_t *req, scpi_out_t *out) {
 }
 
 // DEC:CAN:SAMP and DEC:CAN:FD:SAMP 10-90 (%, 0.1 steps)
-static int set_sp(const scpi_req_t *req, uint16_t *pm) {
+SLOW static int set_sp(const scpi_req_t *req, uint16_t *pm) {
     double v;
     if (!req->params[0]) return SCPI_ERR_MISSING_PARAM;
     if (!scpi_param_number(req->params, &v, NULL)) return SCPI_ERR_DATA_TYPE;
@@ -918,7 +918,7 @@ static int set_sp(const scpi_req_t *req, uint16_t *pm) {
     return SCPI_OK;
 }
 
-static void out_sp(scpi_out_t *out, unsigned pm) {
+SLOW static void out_sp(scpi_out_t *out, unsigned pm) {
     char t[8] = {(char)('0' + pm / 100), (char)('0' + pm / 10 % 10), '.', (char)('0' + pm % 10), 0};
     scpi_out_str(out, t);
 }

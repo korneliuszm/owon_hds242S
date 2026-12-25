@@ -174,7 +174,7 @@ static void snapshot(uint8_t out[METER_FRAME_LEN], uint32_t *seq) {
     __set_PRIMASK(pm);
 }
 
-static void begin_switch(void) {
+SLOW static void begin_switch(void) {
     uint8_t p = func_pattern[target];
     if (cur_pattern != p) apply_pattern(p);
     log_printf("meter: stock case %u for %s", patterns[cur_pattern].stock_case, meter_func_name(target));
@@ -436,7 +436,7 @@ void meter_poll(void) {
 }
 
 // U15 on (reg 0xAA bit 0), then EE after 500 ms and the function from meter_poll, as stock's 08019C08(1)
-static void start_u15(void) {
+SLOW static void start_u15(void) {
     write_aa(aa | 1U);
     cur_pattern = PAT_NONE;  // the first switch rewrites every line
     link_since = board_millis();
@@ -485,7 +485,7 @@ static enum meter_func resume_of(enum meter_func f) { return f == METER_FREQ ? M
 
 // Leaving the meter: volts first (never a shunt across the leads while another screen shows), then stop
 // receiving, as stock's :MODe disables the USART1 RX interrupt (0801C3D0). U15 stays on for KEEPALIVE_MS.
-void meter_suspend(void) {
+SLOW void meter_suspend(void) {
     if (suspended) return;
     resume_func = resume_of(target);
     if (state == ST_STARTING) write_aa(aa & ~1U);  // EE not sent yet: off now, so re-entry starts it afresh
@@ -504,7 +504,7 @@ void meter_suspend(void) {
 
 // Back to the meter: U15 restarted if the keep-alive ran out, else the last function again (current only if it was
 // selected when the meter screen was left; never from the stored setting)
-void meter_resume(void) {
+SLOW void meter_resume(void) {
     if (!suspended) return;
     suspended = false;
     rx_state = RX_IDLE;
@@ -533,7 +533,7 @@ enum meter_func meter_saved_func(void) { return suspended ? resume_func : target
 bool meter_is_current(enum meter_func f) { return meterfmt_is_current(f); }
 bool meter_freq_enabled(void) { return METER_FREQ_ENABLE; }
 
-bool meter_select(enum meter_func f, bool allow_current) {
+SLOW bool meter_select(enum meter_func f, bool allow_current) {
     if (f >= METER_FUNC_COUNT) return false;
     if (suspended) {  // the screen must show what is selected, current above all
         log_printf("meter: refused %s outside the meter screen", meter_func_name(f));
@@ -595,12 +595,12 @@ uint32_t meter_fed(struct meter_decoded *d) {
 
 void meter_session(struct meter_session *s) { *s = session; }
 
-void meter_hold(bool on) {
+SLOW void meter_hold(bool on) {
     if (session.hold != on) log_printf("meter: hold %s", on ? "on" : "off");
     meterfmt_session_hold(&session, on);
 }
 
-bool meter_rel(bool on) {
+SLOW bool meter_rel(bool on) {
     bool ok = meterfmt_session_rel(&session, on);
     log_printf("meter: relative %s%s", on ? "on" : "off", ok ? "" : " refused (no reading)");
     return ok;
@@ -608,7 +608,7 @@ bool meter_rel(bool on) {
 
 void meter_clear_stats(void) { meterfmt_session_clear_stats(&session); }
 
-void meter_autohold(bool on) {
+SLOW void meter_autohold(bool on) {
     if (session.autohold != on) log_printf("meter: auto hold %s", on ? "on" : "off");
     meterfmt_session_autohold(&session, on);
 }

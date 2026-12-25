@@ -159,7 +159,7 @@ SLOW void waves_init(int (*read)(int ch, int8_t *dst, unsigned n), int8_t *buf) 
     prep_begin();
 }
 
-bool waves_request(const struct wave_meta *m) {
+SLOW bool waves_request(const struct wave_meta *m) {
     if (!W.chip || W.want || !m->chmask || m->chmask > 3U || !m->len || m->len > WAVE_LEN_MAX) return false;
     W.m = *m;
     W.want = true;
