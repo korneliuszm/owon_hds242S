@@ -1154,6 +1154,24 @@ int main(void) {
     CHECK(scpi_error_pop() == -113);
 
     test_line();
+    // A logic line needs 1 V of swing: an idle line's ripple is no bytes (fake record: -30..30 counts)
+    info.running = false;
+    rate = 192000;
+    set("DEC:PROT UART");
+    set("DEC:UART:SOUR CHAN1");
+    set("DEC:UART:BAUD 9600");
+    uart_record(1, 20, "Hello", 0);
+    chans[0].probe = 1, chans[0].rec_range = 3;  // 100 mV/div: 4 divisions (100 counts) asked, 60 there
+    CHECK(decode_capture() < 0);
+    chans[0].rec_range = 5;  // 500 mV/div: 1 V is 50 counts
+    CHECK(decode_capture() >= 0);
+    chans[0].rec_range = 4;  // 200 mV/div: the same 60 counts are 0.48 V
+    CHECK(decode_capture() < 0);
+    set("DEC:PROT MODBUS");  // a receiver's output is a logic line too
+    set("DEC:RS485:SOUR CHAN1");
+    CHECK(decode_capture() < 0);
+    chans[0].probe = 10, chans[0].rec_range = 6;
+
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

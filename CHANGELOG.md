@@ -6,6 +6,8 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
 
 ## Unreleased
 
+- **The decoder no longer reads an idle line's noise as bytes**: UART, RS-232, and RS-485 or Modbus with a Receiver input need a
+  swing of 1 V at the probe's tip (or 4 divisions on a finer V/div), else "no signal". CH1 - CH2, LIN and CAN are as before.
 - **Modbus diagnostics record again under FreeHDS's own FPGA design** (HDS242S V12): every count stayed 0, as its record reader
   gave no time of the record, and the decode log dated its frames by the same missing time. Found on the scope 2026-12-25.
 - **X-Y and component tester** (HDS242S V12): Analyze > X-Y. X-Y draws CH1 against CH2. Component drives a part from Gen Out
