@@ -82,6 +82,21 @@ static struct xy_result linear(double r, double zr, double zx) {
 
 static int near(double a, double want, double rel) { return fabs(a - want) <= want * rel; }
 
+// The sum of the current's second differences round the period: how ragged the curve is
+static double ragged(int smooth) {
+    double sum = 0;
+    for (unsigned b = 0; b < XY_PHASES; b++) {
+        float v, i[3];
+        for (unsigned k = 0; k < 3; k++) {
+            unsigned at = (b + k) % XY_PHASES;
+            assert(smooth ? xy_curve(&fold, at, KV, KV, 2000, (float)RIN, &v, &i[k])
+                          : xy_point(&fold, at, KV, KV, 2000, (float)RIN, &v, &i[k]));
+        }
+        sum += fabs((double)i[0] - 2 * (double)i[1] + (double)i[2]);
+    }
+    return sum;
+}
+
 int main(void) {
     picture();
     struct xy_result s = linear(1000, 1000, 0);
@@ -99,6 +114,9 @@ int main(void) {
         s = linear(2000, 0.001, -z);
         assert(s.part == XY_PART_C && near(s.c, 1 / (2 * M_PI * 500 * z), 0.25));
     }
+    linear(2000, 0.001, -6770);  // 47 nF at 500 Hz
+    printf("ragged %g smoothed %g\n", ragged(0), ragged(1));
+    assert(ragged(1) < ragged(0) / 3);
     s = linear(1000, 1000, -1000);
     assert(s.part == XY_PART_RC && near(s.r, 1000, 0.1));
     s = linear(1000, 1e9, 0);

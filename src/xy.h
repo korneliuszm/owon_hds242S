@@ -42,6 +42,10 @@ struct xy_result {
 // generator's side of the series resistor, v2 the part's side; rin is the second channel's input resistance, which takes a
 // little of the current. False for an empty bin.
 bool xy_point(const struct xy_fold *f, unsigned bin, float kv1, float kv2, float r, float rin, float *v, float *i);
+// The same point for drawing, the mean of it and XY_SMOOTH bins each side: one channel's steps become slopes, at the
+// price of a knee rounded by as much (7 of 256 bins)
+#define XY_SMOOTH 3U
+bool xy_curve(const struct xy_fold *f, unsigned bin, float kv1, float kv2, float r, float rin, float *v, float *i);
 void xy_analyze(const struct xy_fold *f, float kv1, float kv2, float r, float rin, float hz, struct xy_result *res);
 
 #endif

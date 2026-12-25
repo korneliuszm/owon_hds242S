@@ -265,7 +265,7 @@ static void draw_part(float kv1, float kv2, float hz) {
     bool any = false;
     for (unsigned b = 0; b < XY_PHASES; b++) {
         float v, i;
-        if (!xy_point(&work->fold, b, kv1, kv2, r, INPUT_OHM, &v, &i)) continue;
+        if (!xy_curve(&work->fold, b, kv1, kv2, r, INPUT_OHM, &v, &i)) continue;
         int xx = cx + px(v * 25.0f / TEST_V_DIV, cx - 1), yy = cy - px(i * 25.0f / x.i_div, cy - 1);
         if (any) xy_line(work->bits, x0, y0, xx, yy);
         else fx = xx, fy = yy, any = true;

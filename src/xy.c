@@ -78,6 +78,18 @@ bool xy_point(const struct xy_fold *f, unsigned bin, float kv1, float kv2, float
     return true;
 }
 
+bool xy_curve(const struct xy_fold *f, unsigned bin, float kv1, float kv2, float r, float rin, float *v, float *i) {
+    if (!f->n[bin]) return false;
+    float sv = 0, si = 0, n = 0;
+    for (unsigned k = 0; k <= 2U * XY_SMOOTH; k++) {
+        float pv, pi;
+        if (!xy_point(f, (bin + XY_PHASES - XY_SMOOTH + k) % XY_PHASES, kv1, kv2, r, rin, &pv, &pi)) continue;
+        sv += pv, si += pi, n += 1;
+    }
+    *v = sv / n, *i = si / n;
+    return true;
+}
+
 static float fabs_(float x) { return x < 0 ? -x : x; }
 
 void xy_analyze(const struct xy_fold *f, float kv1, float kv2, float r, float rin, float hz, struct xy_result *res) {
