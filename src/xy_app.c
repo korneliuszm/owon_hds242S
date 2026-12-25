@@ -30,7 +30,7 @@
 #define INPUT_OHM 1e6f           // a channel's input
 
 static const float FREQ_HZ[XY_FREQS] = {50, 500, 5000};
-static const float RES_OHM[XY_RESISTORS] = {100, 1000, 10000, 100000};
+static const float RES_OHM[XY_RESISTORS] = {100, 1000, 2000, 10000, 100000};
 
 struct work {
     uint8_t bits[XY_BYTES];

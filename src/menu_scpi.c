@@ -671,9 +671,9 @@ static int q_fft_info(const scpi_req_t *req, scpi_out_t *out) {
 static const char *const xy_modes_w[] = {"OFF", "XY", "COMPonent", NULL};
 static const struct row xy_mode = {UI_XY_MODE, xy_modes_w, 0, 2};
 static const char *const xy_freqs_w[] = {"50", "500", "5000", NULL};
-static const char *const xy_res_w[] = {"100", "1000", "10000", "100000", NULL};
+static const char *const xy_res_w[] = {"100", "1000", "2000", "10000", "100000", NULL};
 static const struct row xy_freq = {UI_XY_FREQ, xy_freqs_w, 0, 2};
-static const struct row xy_res = {UI_XY_RES, xy_res_w, 0, 3};
+static const struct row xy_res = {UI_XY_RES, xy_res_w, 0, 4};
 static int s_xy_mode(const scpi_req_t *req) {
     int rc = s_row(req);
     if (rc != SCPI_OK) return rc;

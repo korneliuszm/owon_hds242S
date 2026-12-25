@@ -430,7 +430,7 @@ Ours (OpenOSC has none), HDS242S V12 builds only.
 |---|---|
 | `:XY:DISPlay OFF\|XY\|COMPonent`, `?` | Analyze > X-Y > Show. `COMPonent` is `-221` off the scope screen, during Auto Setup or Self calibration, or while the trigger's pulse holds Gen Out |
 | `:XY:FREQuency 50\|500\|5000`, `?` | The tester's test frequency |
-| `:XY:RESistor 100\|1000\|10000\|100000`, `?` | The series resistor fitted, ohms |
+| `:XY:RESistor 100\|1000\|2000\|10000\|100000`, `?` | The series resistor fitted, ohms |
 
 ## Self calibration
 

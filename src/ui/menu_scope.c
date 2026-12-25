@@ -293,7 +293,7 @@ static PAGE(fft_page, "FFT", fft_items);
 // The X-Y view and the component tester (xy_app.c)
 static const char *const xy_modes[] = {"Off", "X-Y", "Component", 0};
 static const char *const xy_freqs[] = {"50Hz", "500Hz", "5kHz", 0};
-static const char *const xy_resistors[] = {"100\x81", "1k\x81", "10k\x81", "100k\x81", 0};  // \x81: UI_OHM
+static const char *const xy_resistors[] = {"100\x81", "1k\x81", "2k\x81", "10k\x81", "100k\x81", 0};  // \x81: UI_OHM
 static const ui_item_t xy_items[] = {
     {"Show", UI_ITEM_CHOICE, UI_XY_MODE, xy_modes},
     {"Test freq", UI_ITEM_CHOICE, UI_XY_FREQ, xy_freqs},

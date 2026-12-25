@@ -463,7 +463,7 @@ Gen Out ----+---- resistor ----+---- part ----+
 - CH1 goes on Gen Out, CH2 on the joint of the resistor and the part. All three grounds are one: connect them to the part's other end.
 - Use direct leads (1x), not 10x probes: the tester takes both channels as 1x.
 - Test only parts that are out of circuit, and discharge a capacitor first.
-- Up/Down choose the resistor you fitted (100 ohm, 1k, 10k, 100k), Left/Right the test frequency (50 Hz, 500 Hz, 5 kHz). Play holds the curve. Back and F1-F3 leave.
+- Up/Down choose the resistor you fitted (100 ohm, 1k, 2k, 10k, 100k), Left/Right the test frequency (50 Hz, 500 Hz, 5 kHz). Play holds the curve. Back and F1-F3 leave.
 
 The voltage is across the part (500 mV a division), the current through it (the scale shows at the top right). Under them: Open, Short, R, C, L, R with C or L, or Diode with the voltage across it at the most current each way. Treat the values as estimates (about 5-10 %).
 

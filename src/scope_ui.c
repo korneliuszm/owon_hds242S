@@ -1146,7 +1146,7 @@ static void fill_xy(ui_scope_view_t *v) {
         return;
     }
     static const char *const freqs[] = {"50Hz", "500Hz", "5kHz"};
-    static const char *const res[] = {"100" UI_OHM, "1k" UI_OHM, "10k" UI_OHM, "100k" UI_OHM};
+    static const char *const res[] = {"100" UI_OHM, "1k" UI_OHM, "2k" UI_OHM, "10k" UI_OHM, "100k" UI_OHM};
     cat3(p->head, sizeof p->head, freqs[i.freq % XY_FREQS], "  R ", res[i.res % XY_RESISTORS]);
     if (p->state != 1) return;
     char *o = p->scale;

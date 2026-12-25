@@ -12,10 +12,10 @@
 #include "xy.h"
 
 enum xy_field { XY_F_MODE, XY_F_FREQ, XY_F_RES, XY_FIELDS };
-// MODE enum xy_mode; FREQ 0-2: 50, 500, 5000 Hz; RES 0-3: the series resistor fitted, 100, 1k, 10k, 100k ohm
+// MODE enum xy_mode; FREQ 0-2: 50, 500, 5000 Hz; RES 0-4: the series resistor fitted, 100, 1k, 2k, 10k, 100k ohm
 enum xy_mode { XY_OFF, XY_PLOT, XY_TESTER, XY_MODES };
 #define XY_FREQS 3
-#define XY_RESISTORS 4
+#define XY_RESISTORS 5
 
 int xy_app_get(enum xy_field f);
 // Out of range: ignored. False: the tester is refused (no generator, or the trigger's pulse holds Gen Out)
