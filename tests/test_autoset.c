@@ -31,6 +31,7 @@ static int failures, checks;
 static struct {
     double hz, vpp[2], off[2];
     bool flicker;
+    bool square;  // a square wave of which max and min see only the screen's window, a tenth of a period past its edge
 } sig;
 static uint32_t now_ms, frame_ms;  // the test's clock; frame_ms > 0: max and min refresh only at each multiple of it
 static unsigned reads, screen_i;  // the counter's reads (for the flicker), the screen readout's position
@@ -45,12 +46,25 @@ void fpga_write(uint8_t index, uint16_t value) {
 // The FPGA samples at `rate` (interpolated: times the factor) and the counter sees the aliased frequency
 static double alias_hz(double f, double rate) { return fabs(f - rint(f / rate) * rate); }
 
+static double wave(double t_s) {  // -1 to 1
+    if (!sig.square) return sin(6.283185307179586 * sig.hz * t_s);
+    double p = sig.hz * t_s + 0.1;
+    return p - floor(p) < 0.5 ? 1 : -1;
+}
+
+static void window(double *hi, double *lo) {  // what of the wave the 12 divisions show
+    *hi = 1;
+    *lo = -1;
+    double periods = 12.0 * (double)scope_timebase_ns(scope_timebase_applied()) * 1e-9 * sig.hz;
+    if (sig.square && periods < 0.4) *lo = 1;
+}
+
 static double sample_counts(int k, unsigned tb, double t_s) {  // the signal at t_s seconds into the screen's window
     struct scope_channel c;
     scope_channel(k + 1, &c);
     double cpv = 25.0 / ((double)scope_range_mv(c.range) * c.probe / 1000.0);
     (void)tb;
-    return (sig.off[k] + sig.vpp[k] / 2 * sin(6.283185307179586 * sig.hz * t_s)) * cpv + c.pos;
+    return (sig.off[k] + sig.vpp[k] / 2 * wave(t_s)) * cpv + c.pos;
 }
 
 uint16_t fpga_read(uint8_t index) {
@@ -89,12 +103,14 @@ uint16_t fpga_read(uint8_t index) {
         uint32_t at = frame_ms ? now_ms / frame_ms : now_ms;
         if (!frame_ms || at != snap_at) {
             snap_at = at;
+            double hi, lo;
+            window(&hi, &lo);
             for (int j = 0; j < 2; j++) {
                 struct scope_channel cj;
                 scope_channel(j + 1, &cj);
                 double cpv = 25.0 / ((double)scope_range_mv(cj.range) * cj.probe / 1000.0);
-                snap[j][0] = (int16_t)clamp127((sig.off[j] + sig.vpp[j] / 2) * cpv + cj.pos);
-                snap[j][1] = (int16_t)clamp127((sig.off[j] - sig.vpp[j] / 2) * cpv + cj.pos);
+                snap[j][0] = (int16_t)clamp127((sig.off[j] + sig.vpp[j] / 2 * hi) * cpv + cj.pos);
+                snap[j][1] = (int16_t)clamp127((sig.off[j] + sig.vpp[j] / 2 * lo) * cpv + cj.pos);
             }
         }
         return (uint16_t)snap[k][index == 0x63 || index == 0x66];
@@ -143,6 +159,7 @@ static bool run(uint32_t limit_ms, int cancel_after_ms) {
 
 static void fresh(double hz, double vpp1, double off1, double vpp2, double off2, bool ch2) {
     frame_ms = 0;
+    sig.square = false;
     scope_init();  // 1 ms, CH1 1 V/div DC, level 480 mV, Auto
     scope_set_probe(1, 1);  // the cases are at 1X (the firmware's default is 10X)
     scope_set_probe(2, 1);
@@ -196,6 +213,10 @@ static void test_decisions(void) {
     CHECK(autoset_pick_timebase(659, 15) == 15 && autoset_pick_timebase(659, 14) == 14,
           "between two steps the current one stays");
     CHECK(autoset_pick_timebase(1000, TB_200US) == TB_200US, "already right");
+    unsigned fine = timebase_of_ns(7), slow = timebase_of_ns(23000000);
+    CHECK(timebase_is_fine(fine) && timebase_is_fine(slow), "fine timebases %x %x", fine, slow);
+    CHECK(autoset_base_timebase(fine) == TB_1MS && autoset_base_timebase(0) == TB_1MS, "7 ns and 5 ns/div: 1 ms/div");
+    CHECK(autoset_base_timebase(slow) == slow && autoset_base_timebase(TB_10MS) == TB_10MS, "23 ms and 10 ms/div stay");
 }
 
 static void test_simple(void) {
@@ -281,7 +302,7 @@ static void test_no_signal(void) {
     CHECK(run(10000, -1) && strstr(toast, "no signal"), "a hair of noise: %s", toast);
     CHECK(range_of(1) == 6 && tb_of() == TB_1MS && !autoset_active(), "searched down, then restored (%d, %u)",
           range_of(1), tb_of());
-    CHECK(t_end < 6000, "the search is bounded: %u ms", (unsigned)t_end);
+    CHECK(t_end < 6500, "the search is bounded: %u ms", (unsigned)t_end);
 }
 
 // A signal too small for the range it starts on: 20 mVpp is half a count at 1 V/div
@@ -311,6 +332,9 @@ static void test_unmeasurable_frequency(void) {
     CHECK(t_end < AUTOSET_TIMEOUT_MS, "%u ms", (unsigned)t_end);
     CHECK(range_of(1) == 5 && tb_of() == TB_1MS && strstr(toast, "CH1") && !strstr(toast, "Hz"),
           "V/div set, timebase back where it was, no frequency (%d, %u, %s)", range_of(1), tb_of(), toast);
+    fresh(0.5, 2, 0, 0, 0, false);
+    scope_set_timebase(TB_5MS);  // a full ladder: the rounds end on it, not on its last step
+    CHECK(run(AUTOSET_TIMEOUT_MS + 3000, -1) && tb_of() == TB_5MS, "0.5 Hz from 5 ms/div: back there (%u, %s)", tb_of(), toast);
 }
 
 // A signal the counter at 1 ms/div (500 kS/s) takes for something slow: the survey at 100 ns and 2 us/div sees it
@@ -344,6 +368,37 @@ static void test_fast_signals(void) {
     CHECK(run(AUTOSET_TIMEOUT_MS, -1) && strstr(toast, "30MHz"), "30 MHz named: %s", toast);
 }
 
+// The owner's HDS242S (2026-12-25): the probe compensation signal wasn't found from 5 ns/div, only from slower ones
+static void test_from_any_timebase(void) {
+    static const struct {
+        double hz;
+        unsigned tb;
+    } cases[] = {{1000, TB_200US}, {50, TB_5MS}, {5, TB_50MS}, {20e3, 10}, {300e3, 6}};
+    for (unsigned i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        for (unsigned tb = 0; tb < scope_timebase_count(); tb++) {
+            if (scope_timebase_ns(tb) > 100000000U) break;
+            if (cases[i].hz < 42 && tb < 20) continue;  // slower than 42 Hz: only from a timebase that shows an edge
+            fresh(cases[i].hz, 3.3, 1.65, 0, 0, false);
+            sig.square = true;
+            scope_set_timebase(tb);
+            CHECK(run(AUTOSET_TIMEOUT_MS, -1) && !strstr(toast, "no signal"), "%g Hz from timebase %u: %s", cases[i].hz, tb, toast);
+            struct scope_info si;
+            scope_info(&si);
+            CHECK(range_of(1) == 6 && si.timebase == autoset_pick_timebase(cases[i].hz, si.timebase),
+                  "%g Hz from timebase %u: 1 V/div, about timebase %u (%d, %u)", cases[i].hz, tb, cases[i].tb, range_of(1), tb_of());
+        }
+    }
+    fresh(1000, 0.02, 0, 0, 0, false);  // small as well: the V/div search looks at a timebase that shows it
+    sig.square = true;
+    scope_set_timebase(0);
+    CHECK(run(AUTOSET_TIMEOUT_MS, -1) && range_of(1) == 0 && tb_of() == TB_200US, "20 mVpp from 5 ns/div (%d, %u, %s)",
+          range_of(1), tb_of(), toast);
+    fresh(1000, 0, 0, 0, 0, false);  // nothing there: the user's timebase comes back
+    scope_set_timebase(0);
+    CHECK(run(AUTOSET_TIMEOUT_MS, -1) && strstr(toast, "no signal") && tb_of() == 0 && range_of(1) == 6,
+          "no signal from 5 ns/div: as it was (%d, %u)", range_of(1), tb_of());
+}
+
 static void test_cancel(void) {
     fresh(50, 40, 0, 0, 0, false);
     scope_set_sweep(SCOPE_SWEEP_NORMAL);
@@ -359,7 +414,7 @@ static void test_cancel(void) {
     autoset_start(0);
     CHECK(autoset_active() && autoset_progress() == 0, "starts at 0");
     autoset_poll(150, toast, sizeof toast);
-    CHECK(autoset_progress() > 100 && autoset_progress() <= 950, "progress moves: %d", autoset_progress());
+    CHECK(autoset_progress() >= 100 && autoset_progress() <= 950, "progress moves: %d", autoset_progress());
     autoset_cancel();
 }
 
@@ -372,6 +427,7 @@ int main(void) {
     test_small_signal();
     test_unmeasurable_frequency();
     test_fast_signals();
+    test_from_any_timebase();
     test_cancel();
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;

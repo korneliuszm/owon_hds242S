@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""Write the HDS25S GD32F303's internal flash over SWD, inside the app range only.
+"""Write the scope's GD32F303 internal flash over SWD, inside the app range only.
 
   selftest [--page ADDR]: on a blank page, program a pattern, verify, erase, verify blank. Drives the FMC
                           registers directly (no code on the target), so the stock firmware resumes afterwards.
-  restore-app IMAGE:      write the app range (0x0800C800-0x0807CFFF) from a full 512 KB dump, verify it, reset.
+  restore-app IMAGE:      write the app range from a full dump of this unit (512 KB, or 1 MB), verify it, reset.
                           First checks what is there; --force writes even when it differs from IMAGE.
-  write-app BIN:          erase the app range and write FreeHDS's install.bin (stage 0, loader slots A and B,
-                          main image, commit record), verify it, reset. Anything else is refused, and so is a unit
-                          whose record names another board than the HDS25/242/272's (the 100 and 200 MHz ones).
-  write-stage0 BIN:       erase and program only the stage 0 page (0x0800C800-0x0800CFFF) from build/stage0.bin (or a
+  write-app BIN:          erase the app range and write FreeHDS's install.bin, or install-1mb.bin on the 1 MB board
+                          (stage 0, loader slots A and B, main image, commit record), verify it, reset. Anything else
+                          is refused, and so is a unit whose record names another board than the HDS25/242/272's (the
+                          100 and 200 MHz ones).
+  write-stage0 BIN:       erase and program only the stage 0 page from build/stage0.bin, or stage0-1mb.bin (or a
                           page image), body first and the stack word last, verify it, reset: the only way to change
                           stage 0 (the migration images that rewrote it are gone: tags layout-v1-migration and
                           layout-v2-migration). Refused before anything is erased unless the scope holds a loader slot
@@ -17,18 +18,17 @@
   resume:                 start a core found halted (a probe stops it on contact, a killed session leaves it so), where
                           that is safe (swd_guard.tcl).
 
-Every session but resume's refuses an MCU other than the board's: by default the GD32F303 with 512 KB. Owon's newer
-boards have 1 MB and other addresses (docs/models.md, and FREEHDS_BOARD below).
+Two boards (docs/models.md): the GD32F303 with 512 KB, and the newer HDS242S's with 1 MB. The file says which one it is
+for (an install image or a stage 0 by where it is linked, a dump by its size), and every session but resume's reads the
+MCU's device ID and flash size first and refuses another one, before anything is halted or written.
 Every session holds the watchdog before it halts the core (swd_guard.tcl). A read that fails lets the core run on; once a
 write has begun a failure leaves it halted, its power held: running half-written flash would switch the scope off.
 
-FREEHDS_BOARD=HDS242S_V12 selects the newer HDS242S board: app range 0x0800D000-0x0807FFFF (flash bank 0), the
-unit record at 0x080FD000, restore-app takes the full 1 MB dump and writes bank 0's app range only, after checking that
-bank 1 (stock's application tail, up to 0x080FBFFF) still matches it.
-
-Refuses any page outside 0x0800C800-0x0807CFFF: the Owon bootloader and the per-unit pages
-(0x0807D000-0x0807FFFF) are never written (docs/install-recovery.md). Layout V3 (src/layout.h): write-app takes
-only a V3 install.bin; the V1 constants (V1_*) stay only so an install.bin of the first layout is refused by name.
+Refuses any page outside the app range: 0x0800C800-0x0807CFFF, on the 1 MB board 0x0800D000-0x0807CFFF. The Owon
+bootloader and the per-unit pages (0x0807D000-0x0807FFFF; 0x080FC000 up) are never written (docs/install-recovery.md). With FREEHDS_BOARD=HDS242S_V12 ours reaches the end of flash bank 0.
+Stock's app is longer on the 1 MB board: restore-app writes there up to 0x0807FFFF, the end of flash bank 0, after
+checking that bank 1 (stock's app up to 0x080FBFFF), which nothing here writes, still matches the dump.
+Layout V3 (src/layout.h); the V1 constants (V1_*) stay only so an install.bin of the first layout is refused by name.
 """
 import argparse
 import hashlib
@@ -38,31 +38,32 @@ import struct
 import subprocess
 import sys
 import zlib
+from dataclasses import dataclass
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 OUT = HERE.parents[1] / "out" / "firmware" / "restore"
 FLASH = 0x08000000
-APP_START, APP_END = 0x0800C800, 0x0807D000  # end exclusive
-# The layout (V3), repeated from src/layout.h (tools/check_layout.py compares them): stage 0 where Owon's
-# bootloader jumps, the main image right after it, the loader slots A and B (32 KB each) below the commit page
-STAGE0_BASE = 0x0800C800
+# The layout (V3), repeated from src/layout.h (tools/check_layout.py compares them): stage 0 where Owon's bootloader
+# jumps, the main image right after it, the loader slots A and B (32 KB each) below the commit page
+STAGE0_BASE_512K, STAGE0_BASE_1M = 0x0800C800, 0x0800D000
+STAGE0_VERSION_512K, STAGE0_VERSION_1M = 3, 4
 STAGE0_SIZE = 0x800
+APP_BASE_512K, APP_BASE_1M = 0x0800D000, 0x0800D800
+OWON_PAGES_BASE_512K, OWON_PAGES_BASE_1M = 0x0807D000, 0x080FC000  # flag page, unit record, calibration: never written
+OWON_REC_512K, OWON_REC_1M = 0x0807D800, 0x080FD000
+FLASH_TOP_512K, FLASH_TOP_1M = 0x08080000, 0x08100000
 SLOT_SIZE = 0x8000
 COMMIT_PAGE = 0x0807C800
-REC_MODEL = 0x0807D83C
-CHIP_ID, CHIP_KB = 0x414, 512  # the MCU: device ID, flash size (swd_guard.tcl right_chip)
-FLASH_SIZE = 0x80000
-OWON_PAGES = 0x0807D000
+FLASH_END = 0x0807D000  # the end of ours, exclusive
+BANK0_END = 0x08080000  # what this tool can write ends here; on the 1 MB board stock's app runs on into bank 1
+# This fork's HDS242S V12 build (cmake -DFREEHDS_BOARD=HDS242S_V12): the 1 MB board, its slots and commit page where its
+# first SWD install put them (src/layout.h), so ours ends with flash bank 0
 BOARD = os.environ.get("FREEHDS_BOARD", "HDS25S")
-if BOARD == "HDS242S_V12":  # the newer HDS242S board (src/layout.h): its bootloader jumps to 0x0800D000, ours ends
-    APP_START, APP_END = 0x0800D000, 0x08080000  # with flash bank 0; Owon's pages from 0x080FC000 are never written
-    STAGE0_BASE = 0x0800D000
+if BOARD == "HDS242S_V12":
     COMMIT_PAGE = 0x0807F800
-    REC_MODEL = 0x080FD03C
-    CHIP_ID, CHIP_KB = 0x430, 0  # the size register was never read there: not compared (docs/models.md)
-    FLASH_SIZE = 0x100000
-    OWON_PAGES = 0x080FC000  # flag page, unit record, calibration: never written
+    FLASH_END = 0x08080000
+    STAGE0_VERSION_1M = 3
 elif BOARD != "HDS25S":
     raise SystemExit(f"FREEHDS_BOARD={BOARD}: HDS25S or HDS242S_V12")
 SLOT_B_BASE = COMMIT_PAGE - SLOT_SIZE
@@ -71,12 +72,39 @@ SLOT_IMAGE_MAX = SLOT_SIZE - 0x800
 SLOT_HEADER_OFF = SLOT_IMAGE_MAX
 LOADER_TAG_OFF = 0x100
 SLOT_MAGIC, LOADER_TAG_MAGIC, COMMIT_MAGIC = 0x4F534C53, 0x4F534C54, 0x4F53434C
-APP_BASE = STAGE0_BASE + STAGE0_SIZE
-APP_MAX = SLOT_A_BASE - APP_BASE
-FLASH_END = APP_END
 STAGE0_TAG_OFF = 0x7F0
 STAGE0_TAG_MAGIC = 0x4F535330
-STAGE0_VERSION = 3
+APP_TAG_OFF = 0x100
+APP_TAG_MAGIC = 0x4F534154
+
+
+@dataclass(frozen=True)
+class Board:
+    """What differs between the two boards (src/boardmap.c's table, for this tool)."""
+    name: str
+    kb: int  # the MCU's flash, by which swd_guard.tcl names the board
+    stage0_base: int
+    stage0_version: int
+    app_base: int
+    owon_pages: int
+    rec_model: int
+    flash_top: int
+    restore_end: int  # where restore-app stops: Owon's pages, or the end of flash bank 0
+
+    @property
+    def app_max(self) -> int:
+        return SLOT_A_BASE - self.app_base
+
+    @property
+    def install_len(self) -> int:
+        return COMMIT_PAGE + 16 - self.stage0_base
+
+
+B512K = Board("512 KB", 512, STAGE0_BASE_512K, STAGE0_VERSION_512K, APP_BASE_512K, OWON_PAGES_BASE_512K,
+              OWON_REC_512K + 0x3C, FLASH_TOP_512K, OWON_PAGES_BASE_512K)
+B1M = Board("1 MB", 1024, STAGE0_BASE_1M, STAGE0_VERSION_1M, APP_BASE_1M, OWON_PAGES_BASE_1M,
+            OWON_REC_1M + 0x3C, FLASH_TOP_1M, BANK0_END)
+BOARDS = (B1M,) if BOARD == "HDS242S_V12" else (B512K, B1M)  # that build is for the 1 MB board alone
 # The first layout, frozen here only to refuse an old install.bin by name (src/layout_v1.h is gone: tag layout-v1-migration)
 V1_STAGE0_BASE = 0x0800C800
 V1_SLOT_SIZE = 0xC000
@@ -96,15 +124,13 @@ CHUNK = 0x8000  # programmed per algorithm run; the watchdog is fed between chun
 FMC = 0x40022000  # KEY0 +0x04, STAT0 +0x0C, CTL0 +0x10, ADDR0 +0x14
 PATTERN = [0x1234, 0x5678, 0x9ABC, 0xDEF0, 0x0F0F, 0xA55A, 0x0000, 0xFFFE]
 
-GUARD = f"""set board_name {BOARD}; set board_id {CHIP_ID}; set board_kb {CHIP_KB}
-set board_app {STAGE0_BASE:#x}; set board_end {FLASH + FLASH_SIZE:#x}
-""" + (HERE / "swd_guard.tcl").read_text()  # rd32, feed, contact, right_chip, reading, let_go
+GUARD = (HERE / "swd_guard.tcl").read_text()  # rd32, feed, contact, right_chip, reading, let_go
 WRONG_CHIP = r"refused: this MCU has \d+ KB of flash"  # right_chip's message, not the script's own text
 
 
-def connect(speed: int, target: str = "", more: str = "", any_chip: bool = False) -> str:
+def connect(speed: int, target: str = "", more: str = "", any_chip: bool = False, board: Board | None = None) -> str:
     """The start of every session: the target (TARGET: more of its options, MORE: more set-up), then contact and, but
-    for ANY_CHIP (starting a halted core again), the refusal of another board's MCU."""
+    for ANY_CHIP (starting a halted core again), the refusal of an MCU that is not BOARD's (None: either board's)."""
     return f"""transport select swd
 adapter speed {speed}
 swd newdap chip cpu -enable
@@ -113,7 +139,8 @@ target create chip.cpu cortex_m -dap chip.dap{target}
 {more}gdb_port disabled
 tcl_port disabled
 telnet_port disabled
-{GUARD}init
+{GUARD}set board_want {board.kb if board else 0}
+init
 contact
 """ + ("" if any_chip else "reading { right_chip }\n")
 
@@ -178,17 +205,18 @@ proc hold_power {} {
 """
 
 
-def session(speed: int) -> str:
+def session(speed: int, board: Board | None = None) -> str:
     """A session that may write the flash: the core still runs after it."""
     return connect(speed, " -work-area-phys 0x20000000 -work-area-size 0x4000 -work-area-backup 0",
-                   "cortex_m reset_config vectreset\nflash bank gd32 stm32f1x 0x08000000 0 0 0 chip.cpu\n") + HOLD_POWER
+                   "cortex_m reset_config vectreset\nflash bank gd32 stm32f1x 0x08000000 0 0 0 chip.cpu\n", board=board) + HOLD_POWER
 
 
 # Right after the halt, before power, reset or flash are touched: another model runs on as it was
-CHECK_MODEL = f"""reading {{
+def check_model(board: Board) -> str:
+    return f"""reading {{
 halt
 set model ""
-foreach b [read_memory {REC_MODEL:#x} 8 20] {{ if {{$b == 0}} break; append model [format %c $b] }}
+foreach b [read_memory {board.rec_model:#x} 8 20] {{ if {{$b == 0}} break; append model [format %c $b] }}
 if {{![regexp {{{MODEL_RE}}} $model]}} {{ error "refused: FreeHDS does not run on this model: $model" }}
 echo "model $model"
 }}
@@ -206,7 +234,8 @@ def openocd(interface: str, script: str) -> subprocess.CompletedProcess:
 def not_wrong_chip(said: str) -> None:
     """Ends the tool where right_chip refused."""
     if re.search(WRONG_CHIP, said):
-        print(f"refused: not the board of FREEHDS_BOARD={BOARD} (docs/models.md, The 1 MB boards); nothing was written")
+        print("refused: the MCU is not the one this file or command is for (docs/models.md, The 1 MB boards); "
+              "nothing was written")
         raise SystemExit(2)
 
 
@@ -218,31 +247,29 @@ def let_go(interface: str, speed: int) -> bool:
 
 def restore_app(args) -> int:
     full = Path(args.image).read_bytes()
-    if len(full) != FLASH_SIZE:
-        print(f"refused: {args.image} is {len(full)} bytes, expected a full {FLASH_SIZE // 1024} KB dump")
+    board = next((b for b in BOARDS if len(full) == b.flash_top - FLASH), None)
+    if board is None:
+        print(f"refused: {args.image} is {len(full)} bytes, expected a full dump of the MCU's flash, 512 KB or 1 MB")
         return 2
-    app = full[APP_START - FLASH:APP_END - FLASH]
+    lo, hi, top = board.stage0_base, board.restore_end, board.owon_pages
+    app = full[lo - FLASH:hi - FLASH]
     OUT.mkdir(parents=True, exist_ok=True)
-    before = OUT / "app_before.bin"
-    size = APP_END - APP_START
+    before, rest = OUT / "app_before.bin", OUT / "bank1_before.bin"
 
     # 1. Read what is there now; resume the firmware untouched. Skipped with --no-precheck (app known broken:
     # resuming it would run the bootloader, which drops the power hold).
-    # HDS242S V12: stock's application runs on into flash bank 1 (0x08080000 up), which this tool never writes, so
-    # its tail must still be the dump's: the precheck reads bank 1 up to Owon's pages and refuses when it differs.
-    rest = OUT / "bank1_before.bin"
-    rest_lo, rest_hi = APP_END, OWON_PAGES
+    # 1 MB: stock's app runs on into flash bank 1, which this tool never writes, so that part must still be the dump's
     if not args.no_precheck:
-        extra = f"dump_image {{{rest}}} {rest_lo:#x} {rest_hi - rest_lo:#x}\n" if rest_hi > rest_lo else ""
+        extra = f"dump_image {{{rest}}} {hi:#x} {top - hi:#x}\n" if top > hi else ""
+        before.unlink(missing_ok=True)
         rest.unlink(missing_ok=True)
-        proc = openocd(args.interface,
-                       session(args.speed) + f"reading {{ halt; dump_image {{{before}}} {APP_START:#x} {size:#x}\n{extra}}}\n"
-                       "let_go\nshutdown\n")
+        proc = openocd(args.interface, session(args.speed, board) + f"reading {{ halt; dump_image {{{before}}} {lo:#x} {hi - lo:#x}\n"
+                       f"{extra}}}\nlet_go\nshutdown\n")
         if proc.returncode or not before.exists() or (extra and not rest.exists()):
             print("FAIL: could not read the app range")
             return 1
-        if extra and rest.read_bytes() != full[rest_lo - FLASH:rest_hi - FLASH]:
-            print(f"refused: {rest_lo:#010x}-{rest_hi - 1:#010x} (flash bank 1, never written by this tool) differs "
+        if extra and rest.read_bytes() != full[hi - FLASH:top - FLASH]:
+            print(f"refused: {hi:#010x}-{top - 1:#010x} (flash bank 1, never written by this tool) differs "
                   f"from {args.image}: not the dump of this unit, or bank 1 was changed by other means")
             return 2
         same = before.read_bytes() == app
@@ -253,32 +280,34 @@ def restore_app(args) -> int:
     elif not args.force:
         print("refused: --no-precheck needs --force")
         return 2
-    elif rest_hi > rest_lo:
-        print("refused on the HDS242S V12 board: bank 1 must be checked against the dump first (no --no-precheck)")
+    elif top > hi:
+        print("refused on the 1 MB board: bank 1 must be checked against the dump first (no --no-precheck)")
         return 2
 
-    return program_app(args, app)
+    return program_app(args, board, app, hi)
 
 
-def program_app(args, data: bytes, check: str = "") -> int:
-    """Erase the whole app range, program DATA at its start, verify, reset. CHECK runs first and may refuse."""
+def program_app(args, board: Board, data: bytes, end: int, check: str = "") -> int:
+    """Erase BOARD's app range up to END, program DATA at its start, verify, reset. CHECK runs first and may refuse."""
+    start = board.stage0_base
+    assert start + len(data) <= end <= board.owon_pages and end <= BANK0_END
     data += b"\xff" * (len(data) % 2)
     OUT.mkdir(parents=True, exist_ok=True)
     after = OUT / "app_after.bin"
     # Erase the app pages in groups and program in chunks, feeding the watchdog in between. A core-only
     # reset (vectreset) clears firmware interrupts (an IRQ into erased flash hung the flash algorithm,
     # 2026-11-29) but leaves GPIO alone, and PA1 is driven high anyway so the board stays powered.
-    lines = [session(args.speed) + (check or "reading { halt }"), "hold_power", "reset halt", "hold_power", "reg primask 1",
+    lines = [session(args.speed, board) + (check or "reading { halt }"), "hold_power", "reset halt", "hold_power", "reg primask 1",
              "flash probe 0"]
     # By address, not OpenOCD's sector numbers (right only while it reports 2 KB sectors, review P11): without
     # "pad", a range that does not start and end on its sectors is refused, never widened into the per-unit pages
-    for a in range(APP_START, APP_END, 16 * PAGE):
-        lines.append(f"feed; flash erase_address {a:#x} {min(16 * PAGE, APP_END - a):#x}")
+    for a in range(start, end, 16 * PAGE):
+        lines.append(f"feed; flash erase_address {a:#x} {min(16 * PAGE, end - a):#x}")
     for off in range(0, len(data), CHUNK):
         part = OUT / f"app_{off:06x}.bin"
         part.write_bytes(data[off:off + CHUNK])
-        lines.append(f"feed; flash write_bank 0 {{{part}}} {APP_START - FLASH + off:#x}")
-    lines += ["feed", f"dump_image {{{after}}} {APP_START:#x} {len(data):#x}", "reset run", "shutdown"]
+        lines.append(f"feed; flash write_bank 0 {{{part}}} {start - FLASH + off:#x}")
+    lines += ["feed", f"dump_image {{{after}}} {start:#x} {len(data):#x}", "reset run", "shutdown"]
     after.unlink(missing_ok=True)
     proc = openocd(args.interface, "\n".join(lines) + "\n")
     if check and "refused: FreeHDS does not run" in proc.stdout:
@@ -297,20 +326,29 @@ def _vectors_ok(img: bytes, base: int, length: int) -> bool:
     return 0x20000000 < sp <= 0x2000FFF0 and sp % 8 == 0 and reset & 1 and base <= reset - 1 < base + length
 
 
+def stage0_board(page: bytes) -> Board | None:
+    """The board PAGE, a stage 0, is linked for: its vectors lie in that board's stage 0 page."""
+    if len(page) < 8:
+        return None
+    return next((b for b in BOARDS if _vectors_ok(page, b.stage0_base, STAGE0_SIZE)), None)
+
+
 def check_stage0(page: bytes) -> list[str]:
-    """Why PAGE (build/stage0.bin or a page image) is not a stage 0 of the current layout, empty if it is: vectors
-    inside its page, below its version tag, and a tag of STAGE0_VERSION or later (an older one judges other slot addresses)."""
+    """Why PAGE (build/stage0.bin, stage0-1mb.bin or a page image) is not a stage 0 of the current layout, empty if it is:
+    vectors inside its page, below its version tag, and a tag new enough for its board (an older one judges other slot
+    addresses)."""
     why = []
     if not 8 <= len(page) <= STAGE0_SIZE:
         return [f"{len(page)} bytes; a stage 0 is at most one page ({STAGE0_SIZE})"]
-    if not _vectors_ok(page, STAGE0_BASE, STAGE0_SIZE):
+    board = stage0_board(page)
+    if board is None:
         why.append("no stage 0 vectors (stack word, and an entry inside its own page)")
-    elif struct.unpack_from("<I", page, 4)[0] - 1 >= STAGE0_BASE + STAGE0_TAG_OFF:
+    elif struct.unpack_from("<I", page, 4)[0] - 1 >= board.stage0_base + STAGE0_TAG_OFF:
         why.append("the entry point lies in or past the version tag")
+    need = (board or BOARDS[0]).stage0_version
     tag = struct.unpack_from("<II", page.ljust(STAGE0_SIZE, b"\xff"), STAGE0_TAG_OFF)
-    if tag[0] != STAGE0_TAG_MAGIC or tag[1] < STAGE0_VERSION:
-        why.append(f"no stage 0 version tag of {STAGE0_VERSION} at page offset {STAGE0_TAG_OFF:#x} "
-                   "(a stage 0 of an older layout?)")
+    if tag[0] != STAGE0_TAG_MAGIC or tag[1] < need:
+        why.append(f"no stage 0 version tag of {need} at page offset {STAGE0_TAG_OFF:#x} (a stage 0 of an older layout?)")
     return why
 
 
@@ -329,38 +367,53 @@ def _slot_ok(img: bytes, base: int) -> int | None:
 def _is_v1_install(data: bytes) -> bool:
     """True when DATA is a complete install image of the first layout (so the refusal can say what it is)."""
     for base in (V1_SLOT_A_BASE, V1_SLOT_B_BASE):
-        if _slot_ok(data[base - STAGE0_BASE:base - STAGE0_BASE + V1_SLOT_SIZE], base) is None:
+        if _slot_ok(data[base - V1_STAGE0_BASE:base - V1_STAGE0_BASE + V1_SLOT_SIZE], base) is None:
             return False
     return True
 
 
+def install_board(data: bytes) -> Board:
+    """The board DATA, an install image, is for: by its stage 0, or where that is damaged by its length."""
+    return stage0_board(data) or next((b for b in BOARDS if len(data) == b.install_len), BOARDS[0])
+
+
 def check_install(data: bytes) -> list[str]:
-    """Why DATA is not a complete FreeHDS install image (build/install.bin, layout V3), empty if it is: stage 0
-    of STAGE0_VERSION or later whose entry lies in its page, at least one loader slot that stage 0 would start (header,
-    vectors, tag, CRC), and the main image with a matching commit record. Bare loaders, bare main images and
-    images of the first layout fail."""
+    """Why DATA is not a complete FreeHDS install image (build/install.bin or install-1mb.bin, layout V3), empty if it is:
+    a stage 0 new enough for its board whose entry lies in its page, both loader slots as that stage 0 starts them (header,
+    vectors, tag, CRC), and the main image linked for the board, with a matching commit record. Bare loaders, bare main
+    images and images of the first layout fail."""
     why = []
-    if len(data) != COMMIT_PAGE + 16 - STAGE0_BASE:
-        return [f"{len(data)} bytes; an install image is {COMMIT_PAGE + 16 - STAGE0_BASE} (stage 0 up to the commit record)"]
-    if _is_v1_install(data):
+    board = install_board(data)
+    if len(data) != board.install_len:
+        return [f"{len(data)} bytes; an install image for the {board.name} board is {board.install_len} (stage 0 up to the commit record)"]
+    if board is B512K and _is_v1_install(data):
         return ["an install image of the first layout (V1), no longer supported: build the current install.bin "
                 "(layout V3; docs/install-recovery.md section 7)"]
+    at = lambda addr, n: data[addr - board.stage0_base:addr - board.stage0_base + n]  # noqa: E731
     why += [f"stage 0: {w}" for w in check_stage0(data[:STAGE0_SIZE].rstrip(b"\xff") or data[:8])]
     versions = []
     for name, base in (("A", SLOT_A_BASE), ("B", SLOT_B_BASE)):
-        v = _slot_ok(data[base - STAGE0_BASE:base - STAGE0_BASE + SLOT_SIZE], base)
+        v = _slot_ok(at(base, SLOT_SIZE), base)
         versions.append(v)
         if v is None:
             why.append(f"loader slot {name} is not a valid loader slot")
     if all(v is None for v in versions):
         why.append("no valid loader slot: stage 0 would have nothing to start")
-    app_off = APP_BASE - STAGE0_BASE
-    magic, length, crc, check = struct.unpack_from("<4I", data, COMMIT_PAGE - STAGE0_BASE)
-    app = data[app_off:app_off + length]
-    if not (magic == COMMIT_MAGIC and check == ~(magic ^ length ^ crc) & 0xFFFFFFFF and 8 <= length <= APP_MAX
-            and _vectors_ok(app, APP_BASE, length) and zlib.crc32(app) == crc):
+    magic, length, crc, check = struct.unpack("<4I", at(COMMIT_PAGE, 16))
+    app = at(board.app_base, length)
+    if not (magic == COMMIT_MAGIC and check == ~(magic ^ length ^ crc) & 0xFFFFFFFF and 8 <= length <= board.app_max
+            and _vectors_ok(app, board.app_base, length) and zlib.crc32(app) == crc):
         why.append("no intact main image with a matching commit record")
+    elif not linked_here(app, board):
+        why.append(f"a main image that is not for the {board.name} board")
     return why
+
+
+def linked_here(app: bytes, board: Board) -> bool:
+    """The loader's rule (update.c linked_here): an image's tag names its place, and only the 512 KB board has images
+    without one (those up to 0.24, and app.bin with its lead page)."""
+    magic, link = struct.unpack_from("<2I", app.ljust(APP_TAG_OFF + 8, b"\xff"), APP_TAG_OFF)
+    return link == board.app_base if magic == APP_TAG_MAGIC else board is B512K
 
 
 # slots.c's scan_slot on the scope itself, in Tcl so that the check and the write share one halted session: slot_fault says
@@ -416,13 +469,15 @@ def write_stage0_script(page: bytes, speed: int, after: Path) -> str:
     offset 8 up, the reset vector, then the stack word last (low half, then high half: the commit). Refused first, with
     nothing touched, when CHECK_SLOTS finds no slot it could start. Power is held (PA1) and the core is reset-halted
     before the erase; the watchdog is frozen while halted."""
+    board = stage0_board(page)
+    base = board.stage0_base
     page = page.ljust(STAGE0_SIZE, b"\xff")
     words = [struct.unpack_from("<H", page, o)[0] for o in range(0, STAGE0_SIZE, 2)]
     # half-word indexes: the body from offset 8 up, the reset vector (offset 4-7), the stack word's low half, then its
     # high half last: the commit
     order = list(range(4, STAGE0_SIZE // 2)) + [2, 3, 0, 1]
-    body_lines = [f"mwh {STAGE0_BASE + 2 * i:#x} {words[i]:#06x}; fmc_wait" for i in order if words[i] != 0xFFFF]
-    return (session(speed) + FMC_PROCS + SLOT_PROCS + f"""
+    body_lines = [f"mwh {base + 2 * i:#x} {words[i]:#06x}; fmc_wait" for i in order if words[i] != 0xFFFF]
+    return (session(speed, board) + FMC_PROCS + SLOT_PROCS + f"""
 reading {{
 halt
 {CHECK_SLOTS}}}
@@ -432,13 +487,13 @@ hold_power
 reg primask 1
 feed
 fmc_unlock
-page_erase {STAGE0_BASE:#x}
+page_erase {base:#x}
 mww 0x40022010 0x1
 """ + "\n".join(body_lines) + f"""
 mww 0x40022010 0; fmc_check program
 fmc_lock
 feed
-dump_image {{{after}}} {STAGE0_BASE:#x} {STAGE0_SIZE:#x}
+dump_image {{{after}}} {base:#x} {STAGE0_SIZE:#x}
 reset run
 shutdown
 """)
@@ -451,8 +506,9 @@ def write_stage0(args) -> int:
         print(f"refused: {args.image} is not a stage 0 of the current layout: " + "; ".join(problems))
         return 2
     version = struct.unpack_from("<I", page, STAGE0_TAG_OFF + 4)[0]
-    if version > STAGE0_VERSION:  # it may look for the slots elsewhere: only its own tool knows where
-        print(f"refused: {args.image} is a stage 0 of a later layout (tag {version}, this tool knows {STAGE0_VERSION}): "
+    known = stage0_board(page).stage0_version
+    if version > known:  # it may look for the slots elsewhere: only its own tool knows where
+        print(f"refused: {args.image} is a stage 0 of a later layout (tag {version}, this tool knows {known}): "
               "use the mcuflash.py it came with")
         return 2
     OUT.mkdir(parents=True, exist_ok=True)
@@ -462,7 +518,7 @@ def write_stage0(args) -> int:
     if re.search(re.escape(NO_SLOT) + r" \(A at \w+: \w", proc.stdout):  # the message, not the script's own text ($a)
         print(f"{NO_SLOT}; nothing was written")
         print("The scope holds another flash layout, or both of its loader slots are erased or damaged: write the whole "
-              "build/install.bin with write-app instead (stage 0, both loader slots and the main image together)")
+              "install image with write-app instead (build/install.bin with write-app, install-1mb.bin on the 1 MB board: stage 0, both loader slots and the main image together)")
         return 2
     want = page.ljust(STAGE0_SIZE, b"\xff")
     if proc.returncode or not after.exists() or after.read_bytes() != want:
@@ -478,11 +534,12 @@ def write_app(args) -> int:
     problems = check_install(data)
     if problems:
         print(f"refused: {args.image} is not a FreeHDS install image (this repo's "
-              "build/install.bin): " + "; ".join(problems))
+              "build/install.bin, or install-1mb.bin): " + "; ".join(problems))
         print("A bare loader or main image never goes here: update the main image over USB with "
               "tools/oscupdate.py")
         return 2
-    return program_app(args, data, CHECK_MODEL)
+    board = install_board(data)
+    return program_app(args, board, data, FLASH_END, check_model(board))
 
 
 def main() -> int:
@@ -491,18 +548,18 @@ def main() -> int:
     ap.add_argument("--speed", type=int, default=500, help="SWD clock in kHz")
     sub = ap.add_subparsers(dest="cmd", required=True)
     st = sub.add_parser("selftest", help="program, verify and erase one blank page")
-    st.add_argument("--page", type=lambda s: int(s, 0), default=APP_BASE + APP_MAX - PAGE,
+    st.add_argument("--page", type=lambda s: int(s, 0), default=SLOT_A_BASE - PAGE,
                     help="a blank page; default: the last of the main image's room, below slot A")
-    ra = sub.add_parser("restore-app", help="write the app range from a full 512 KB dump")
+    ra = sub.add_parser("restore-app", help="write the app range from a full dump (512 KB, or 1 MB)")
     ra.add_argument("image")
     ra.add_argument("--force", action="store_true", help="write even if the app range differs from IMAGE")
     ra.add_argument("--no-precheck", action="store_true", help="skip the read-only check (with --force)")
-    ws = sub.add_parser("write-stage0", help="rewrite only the stage 0 page from build/stage0.bin")
-    ws.add_argument("image", help="FreeHDS build/stage0.bin (or a page image)")
+    ws = sub.add_parser("write-stage0", help="rewrite only the stage 0 page")
+    ws.add_argument("image", help="FreeHDS build/stage0.bin, or stage0-1mb.bin (or a page image)")
     sub.add_parser("hold-power", help="halt the MCU and drive PA1 (power hold) high; hold the power key first")
     sub.add_parser("resume", help="start a core that a probe or a killed session left halted, where that is safe")
-    wa = sub.add_parser("write-app", help="erase the app range and write FreeHDS's install.bin")
-    wa.add_argument("image", help="FreeHDS build/install.bin")
+    wa = sub.add_parser("write-app", help="erase the app range and write FreeHDS's install image")
+    wa.add_argument("image", help="FreeHDS build/install.bin, or install-1mb.bin")
     args = ap.parse_args()
     if args.cmd == "restore-app":
         return restore_app(args)
@@ -517,8 +574,8 @@ def main() -> int:
     if args.cmd == "resume":
         return 0 if let_go(args.interface, args.speed) else 1
 
-    if args.page % PAGE or not (APP_START <= args.page and args.page + PAGE <= APP_END):
-        print(f"refused: {args.page:#010x} is not a page inside {APP_START:#010x}-{APP_END - 1:#010x}")
+    if args.page % PAGE or not (APP_BASE_1M <= args.page and args.page + PAGE <= FLASH_END):  # ours on either board
+        print(f"refused: {args.page:#010x} is not a page inside {APP_BASE_1M:#010x}-{FLASH_END - 1:#010x}")
         return 2
     proc = subprocess.run(["openocd", "-f", args.interface, "-c", selftest_script(args.page, args.speed)],
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)

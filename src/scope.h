@@ -50,12 +50,14 @@ struct scope_channel {
     uint32_t uv, rec_uv;
 };
 
-// Trigger kinds, our gateware's TRG_MODE kinds 0-7 (docs/gateware-registers.md); stock's gateware has Edge only
+// Trigger kinds, our gateware's TRG_MODE kinds 0-7 (docs/gateware-registers.md), I2C its kind 7 too; stock's has Edge only
 enum scope_trig_kind {
     SCOPE_TK_EDGE, SCOPE_TK_PULSE, SCOPE_TK_RUNT, SCOPE_TK_WINDOW, SCOPE_TK_SLOPE, SCOPE_TK_TIMEOUT, SCOPE_TK_NTH,
     SCOPE_TK_SERIAL,  // UART (scope_can_serial)
+    SCOPE_TK_I2C,     // scope_can_i2c
     SCOPE_TK_COUNT
 };
+static inline bool scope_kind_bus(unsigned k) { return k >= SCOPE_TK_SERIAL; }  // a serial line's: DC, no edge of its own
 // The UART trigger: what it waits for, a data byte's comparison, and which frame after a silence (Keysight's 4000X)
 enum scope_serial_event { SCOPE_SE_START, SCOPE_SE_STOP, SCOPE_SE_DATA, SCOPE_SE_PARITY, SCOPE_SE_FRAMING, SCOPE_SE_COUNT };
 enum scope_serial_qual { SCOPE_SQ_EQUAL, SCOPE_SQ_NOT, SCOPE_SQ_GREATER, SCOPE_SQ_LESS, SCOPE_SQ_COUNT };  // TRG_COND's order
@@ -72,6 +74,18 @@ struct scope_serial_line {  // its format, the decoder's (sertrig.c)
     uint32_t baud;     // 0: not known
     uint8_t bits, parity;  // 5-8; 0 none, 1 odd, 2 even
     bool inverted;     // the line idles low
+};
+// The I2C trigger: SDA on the decoder's channel (sertrig.c), SCL on the other. Events in TRG_SERIAL's order, types 1-6
+enum scope_i2c_event { SCOPE_IE_START, SCOPE_IE_STOP, SCOPE_IE_RESTART, SCOPE_IE_ADDRESS, SCOPE_IE_DATA, SCOPE_IE_NACK, SCOPE_IE_COUNT };
+enum scope_i2c_dir { SCOPE_ID_ANY, SCOPE_ID_READ, SCOPE_ID_WRITE, SCOPE_ID_COUNT };
+enum scope_i2c_ack { SCOPE_IA_ANY, SCOPE_IA_ACK, SCOPE_IA_NACK, SCOPE_IA_COUNT };
+#define SCOPE_I2C_BYTE_MAX 4096U
+struct scope_i2c {  // zeros the defaults, no padding: compared whole. A mask's 0 bits don't matter, so 0 is any
+    uint8_t event, dir, ack, qual;  // qual: enum scope_serial_qual, the last byte asked for's
+    uint8_t addr, addr_mask;        // 7 bits
+    uint8_t value, mask;            // a data byte
+    uint8_t value2, mask2;          // the one after it, mask2 0 none: both in a row
+    uint16_t nth;                   // the byte's place after the address, 0 any
 };
 // Whether it can trigger. Without a baud rate the gateware takes, the start bit's edge triggers in its place
 enum scope_serial_state { SCOPE_SER_OK, SCOPE_SER_NO_BAUD, SCOPE_SER_FAST, SCOPE_SER_NO_PARITY, SCOPE_SER_STATES };
@@ -99,7 +113,7 @@ struct scope_trigger {
     int64_t level_uv;  // of the source channel, at the probe tip, in microvolts as stock keeps it; the coupling in use
     int level_mv;      // the same in whole mV
     enum scope_trig_coupling coupling;  // stock's reg 0x2F: 0 DC, 1 AC
-    bool ac;           // the level is AC's (or LF reject's): not with the UART trigger, which is DC whatever the coupling
+    bool ac;           // the level is AC's (or LF reject's): not with UART and I2C, which are DC whatever the coupling
     enum scope_trig_kind kind;
     enum scope_when when;
     uint32_t low_ns, up_ns;  // the limits; Timeout's time and the Nth edge's idle time are the lower one
@@ -275,6 +289,15 @@ void scope_serial(struct scope_serial *s);
 bool scope_set_serial(const struct scope_serial *s);  // false: a value out of range, or none here
 void scope_set_serial_line(const struct scope_serial_line *l);  // nothing is written where it is the same
 enum scope_serial_state scope_serial_state(uint32_t *baud);  // of the settings, whatever the kind; baud: the line's
+bool scope_can_i2c(void);                 // the I2C trigger: our gateware, FEATURES bit 13
+void scope_i2c(struct scope_i2c *s);
+bool scope_set_i2c(const struct scope_i2c *s);  // false: a value out of range, or none here
+int scope_i2c_sda(void);                  // SDA's channel, SCL is on the other
+void scope_set_i2c_sda(int ch);           // nothing is written where it is the same
+bool scope_i2c_both(void);                // both channels are on: with one, its falling edge triggers meanwhile
+// I2C as a user or a host chooses it: both levels to the middle of their lines' swings. False with a channel off
+bool scope_pick_i2c(void);
+bool scope_level_mid(int ch);             // a channel's DC level to the middle of its swing; false: no signal there
 bool scope_set_trigger2_uv(int64_t uv);   // the second level, as scope_set_trigger_uv
 int64_t scope_trig_level_round(int64_t uv);  // the level those keep of uv: whole counts within the screen
 bool scope_trig_two_levels(void);         // the kind set uses the second level

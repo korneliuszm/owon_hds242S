@@ -1,6 +1,7 @@
 #include "usb_info.h"
 
 #include "board.h"
+#include "boardmap.h"
 #include "clock.h"
 #include "dataflash.h"
 #include "layout.h"
@@ -47,11 +48,11 @@ void usb_info_text(struct tw *w) {
     tw_chr(w, '\n');
     tw_kv(w, "data_flash_state", df_state_name(di->state));
     tw_kvu(w, "shots", shots_count());
-    #ifdef BOARD_HDS242S_V12
-    tw_kv(w, "cal_bin", "per-unit pages 0x080FD000-0x080FFFFF, read only");
-#else
-    tw_kv(w, "cal_bin", "per-unit pages 0x0807D000-0x0807FFFF, read only");
-#endif
+    tw_str(w, "cal_bin=per-unit pages 0x");
+    tw_hex(w, boardmap()->calbin, 8);
+    tw_str(w, "-0x");
+    tw_hex(w, boardmap()->calbin + CALBIN_SIZE - 1U, 8);
+    tw_str(w, ", read only\n");
     char when[CLOCK_NOW_TEXT];
     tw_kv(w, "time", clock_now_text(when, board_millis()) ? when : "not set");
 }

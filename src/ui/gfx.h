@@ -105,7 +105,8 @@ int gfx_text_scaled(int x, int y, const char *s, const gfx_font_t *f, uint8_t c,
 int gfx_text_zoom(int x, int y, const char *s, const gfx_font_t *f, uint8_t c, int num, int den);
 int gfx_text_zoom_xy(int x, int y, const char *s, const gfx_font_t *f, uint8_t c, int xn, int xd, int yn, int yd);
 int gfx_text_width(const char *s, const gfx_font_t *f);
-int gfx_text_halo(int x, int y, const char *s, const gfx_font_t *f, uint8_t c, uint8_t halo);  // over a 1 px outline
+// Over a 1 px outline. Unused since 2026-12-25 and not linked: take it out with the next LOADER_VERSION (the loaders' bytes change)
+int gfx_text_halo(int x, int y, const char *s, const gfx_font_t *f, uint8_t c, uint8_t halo);
 int gfx_char_width(char ch, const gfx_font_t *f);
 enum { GFX_LEFT, GFX_CENTRE, GFX_RIGHT };
 // Text aligned in the box x..x+w, centred vertically in h; clipped to the box

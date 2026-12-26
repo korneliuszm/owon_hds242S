@@ -9,7 +9,8 @@ small loader that makes later updates safe. The design record and the stock boot
 - **First install** (over SWD, after a full backup of the unit; debugprobe on the MCU header, scope on; wiring:
   [hardware/photos/swd-wiring.jpg](hardware/photos/swd-wiring.jpg)):
   `tools/re/mcuflash.py write-app build/install.bin`. `install.bin` holds stage 0, the main image, both loader slots
-  and the commit record (layout V3). Only the application area `0x0800C800`-`0x0807CFFF` is touched; the settings live in
+  and the commit record (layout V3); the newer HDS242S with a 1 MB MCU takes `install-1mb.bin` instead
+  ([models.md](models.md#the-1-mb-boards)). Only the application area `0x0800C800`-`0x0807CFFF` (1 MB: from `0x0800D000`) is touched; the settings live in
   the data flash and survive. `mcuflash.py` refuses anything but a complete V3 `install.bin` (V1 and V2 images too). Steps and
   checks: [install-recovery.md](install-recovery.md#6-as-built-2026-11-30-stage-0-two-loader-slots-loader-updated-from-the-main-image).
   The browser flasher does the same from Chrome with a CMSIS-DAP probe (First install with a debug probe;
@@ -40,17 +41,26 @@ small loader that makes later updates safe. The design record and the stock boot
 `src/layout.h` is the one source (layout V3, 2026-12-10): the linker scripts are
 preprocessed with it, `tools/mkinstall.py` reads it, and `tools/check_layout.py` compares `tools/re/mcuflash.py`,
 `tools/oscupdate.py` and the browser flasher's `flasher/src/fw/update.ts` (USB updater, `LAYOUT_NUMBER` included) and
-`flasher/src/swd/gd32.ts` (SWD install) with it.
+`flasher/src/swd/gd32.ts` (SWD install) with it. The addresses are the 512 KB boards'; what differs on the newer HDS242S with 1 MB follows the table.
 
 | Range | Size | Contents |
 |---|---|---|
 | `0x08000000`-`0x0800C7FF` | 50 KB | Owon's bootloader: never ours |
 | `0x0800C800`-`0x0800CFFF` | 2 KB | **Stage 0**, 1.3 KB of code and a version tag at `+0x7F0`: where Owon's bootloader jumps. Written only over SWD (the migration images that rewrote it once each are gone) |
-| `0x0800D000`-`0x0806C7FF` | 382 KB (`APP_MAX`) | **Main image** (241 KB now, loaders included; its hot code and constants below `0x08040000`, the zero-wait flash) |
+| `0x0800D000`-`0x0806C7FF` | 382 KB (`APP_MAX_512K`) | **`app.bin`**: the 2 KB lead page, then the main image, linked at `0x0800D800` (336 KB in all, loaders included; its hot code and constants below `0x08040000`, the zero-wait flash) |
 | `0x0806C800`-`0x080747FF` | 32 KB | **Loader slot A**: the loader image (up to 30 KB; 23 KB now), then its header page (`0x08074000`) |
 | `0x08074800`-`0x0807C7FF` | 32 KB | **Loader slot B** (header page `0x0807C000`) |
 | `0x0807C800`-`0x0807CFFF` | 2 KB | Commit record of the main image |
 | `0x0807D000`-`0x0807FFFF` | 12 KB | Owon's per-unit pages: never ours |
+
+**On the 1 MB board** ([models.md](models.md#the-1-mb-boards)) Owon's bootloader reaches to `0x0800CFFF`, stage 0 has the page at `0x0800D000`, and the main image follows at `0x0800D800`
+without the lead page (380 KB, `APP_MAX_1M`); its commit record covers the image alone. Slots and commit page are the same. Owon's pages are at `0x080FC000`. `src/boardmap.c`
+tells the loader and the main image which board it is, by the place of stage 0's tag.
+
+**The lead page** (`src/lead.c`, 2 KB, `FF` where nothing is said): the image's initial stack and reset handler, so that a loader starts it as it starts any image (`reset_handler` sets
+VTOR to the image's own table); at `0x10` `struct lead_tag` (magic `OSLP`, version 1, the image's address), by which the tools know a file for both boards. It never has stage 0's tag at
+`0x7F0` (`mkinstall.py` checks that in every build). The image carries `struct app_tag` (magic `OSAT`, its address) at its own offset `0x100`. A loader refuses an image tagged for another address
+("an image for another board"), and on the 1 MB board one without a tag; images up to 0.24 have none and run on the 512 KB boards as before.
 
 The settings are not in this flash any more: they live in the SPI data flash's ring (layout V1 kept them in two pages at
 `0x0807B800`, inside slot B since V2). Layout V2, of the loaders V7 to V20 (2026-11-30 to 2026-12-10): the same but
@@ -77,20 +87,20 @@ header (`struct slot_header`): magic, version, length, CRC-32, check word, in th
 programmed last by every slot write. The slots lie in the slow flash (beyond `0x08040000`), so the scan at every boot
 reads 2 x 29 KB at its speed: 10.2 ms, measured by the migration image (2026-11-30). The version tag
 (`struct stage0_tag`, magic `OSS0`, version 3: the layout it serves) lets the tools tell a page of this build from an
-old one; the first build has none and counts as version 1. The main image writes loader slots only under a stage 0 tagged
-`STAGE0_VERSION` or later (`loader_mgr_stage0_ok`): an older stage 0 judges other slot addresses, so the new slots would
+old one; the first build has none and counts as version 1. The 1 MB board's (`stage0-1mb.bin`, the same source with `STAGE0_1M`) is tagged 4. The main image writes loader slots only under a stage 0 tagged
+`STAGE0_VERSION_512K` (3) or `STAGE0_VERSION_1M` (4) or later (`loader_mgr_stage0_ok`): an older stage 0 judges other slot addresses, so the new slots would
 overwrite the loaders it starts and leave it none.
 
 ## The resident loader
 
 `src/loader/`, about 23 KB of the slot's 30 KB (`-Os` since V18, which made the 32 KB slots of layout V3 possible); linked once per slot (`loader_a.bin`, `loader_b.bin`, same code and
-version), in the slow flash. It starts the main image at `0x0800D000` only when the commit record at `0x0807C800` is valid and the
+version), in the slow flash. One pair serves both boards. It starts the main image at `0x0800D000` (1 MB: `0x0800D800`) only when the commit record at `0x0807C800` is valid and the
 image's CRC-32 and vector table check out (about 30 ms); otherwise, when F1 is held at power-on, or when the main
 image asked for it (`:SYSTem:LOADer`, through a RAM mailbox at `0x2000FFF0`), it stays: Play/Pause light blinking,
 listening on USB (1209:0002 as the main image, product string `FreeHDS`; V24 alone used OpenOSC's 0483:572A,
 reverted by V25: see *Loader V24 in a spare slot* below) and on USART0 (the internal header, where the BLE bridge sits), and showing its screen (FPGA and LCD
 brought up only then, up to 0.6 s after the stay is decided). The screen says why the loader stayed and how to leave it
-(F1 starts an intact image, the power key held switches off), shows its version (`V27` now) in a corner, and during an
+(F1 starts an intact image, the power key held switches off), shows its version (`V28` now) in a corner, and during an
 update shows the progress box with the bytes received and the announced length. The power key does nothing while an
 update is receiving; since V11 a job with no update line for 30 s ends as failed ("no data for 30 s"), so a stalled host
 (BLE out of range, a laptop asleep) can't keep the scope on until the cell is empty (review C1). It draws only between bytes
@@ -106,15 +116,16 @@ in the loader (`lcd_init` as the main image).* A command line gets its reply on 
 | `:LOADer:PUT <offset>,<base64>,<crc32 hex>` | (UART window; since the windowed loader) At most 171 bytes a line as unpadded base64 (a 254-character line), no reply and no flash write: a whole, in-order line goes into the 8 KB RAM window, anything else is ignored |
 | `:LOADer:PUT? <offset>,<base64>,<crc32 hex>` | The same line as `PUT`, then erases, programs and compares every complete page of the window, and replies with the bytes received in order. Without parameters it only does the second part (a host whose reply was lost asks this) |
 | `:LOADer:WINdow?` | `<window bytes>,<most bytes in a PUT line>` (`8192,171`); an older loader answers `error`, which tells the host to use `DATA?` |
-| `:LOADer:LAYout?` | (V7 and later) `<main image base, 8 hex digits>,<most bytes>,<layout number>,<1 in a rehearsal else 0>`: `0800D000,391168,3,0` (V21 on; `0800D000,358400,2,0` from V7 to V20, layout V2). An older loader (layout V1) answers `error`, and `oscupdate.py` refuses it |
-| `:LOADer:END?` | Last page, CRC over the flash, vector check, then the commit record: `OK`, or `error` |
+| `:LOADer:LAYout?` | (V7 and later) `<main image base, 8 hex digits>,<most bytes>,<layout number>,<1 in a rehearsal else 0>`: `0800D000,391168,3,0` (V21 on; on the 1 MB board `0800D800,389120,3,0`, V28 on; `0800D000,358400,2,0` from V7 to V20, layout V2). An older loader (layout V1) answers `error`, and `oscupdate.py` refuses it |
+| `:LOADer:END?` | Last page, CRC over the flash, vector and tag check, then the commit record: `OK`, or `error` |
 | `:LOADer:RUN` | Starts the committed image (refused without one) |
 | `:LOADer:STATus?` | `IDLE`/`RECEIVING`/`DONE`/`FAILED,<received>,<length>,"<reason>"` |
 
 Loaders before the slot design were numbered 0.1 (USB only), 0.2 (`DATA?` over UART) and 0.3 (`PUT`/`WINdow?`); the
 versions since are integers (4 was the first, 7 now), and all have every command above (`LAYout?` since 7). The loader
 can't write any loader slot, stage 0, the bootloader, the settings or the per-unit pages (its `flash.c` takes only
-`0x0800D000`-`0x0806C7FF` and the commit page `0x0807C800`); the main image may be at most 382 KB (`APP_MAX`, 391,168 bytes).
+`0x0800D000`-`0x0806C7FF`, on the 1 MB board from `0x0800D800`, and the commit page `0x0807C800`); an `app.bin` may be at most 382 KB
+(391,168 bytes) on either board.
 **Rehearsal** (V7): with mailbox `LOAT` (set only by the removed migration image) the loader answers `LAYout?` with the
 last field 1, shows "rehearsal: nothing is written", and takes an image through the real line protocol with every CRC
 and count checked while it erases and programs nothing, never touches the commit page and refuses `:LOADer:RUN`. A
@@ -131,7 +142,7 @@ not rebuild B; the version comes from the image's own tag). A slot B write rebui
 (`loader_update.c`), so it programs in 256-byte calls instead of one per page; the CRC and the read-back are the same.
 Rules:
 
-- *Only under a stage 0 of this layout* (its tag `STAGE0_VERSION` or later): otherwise nothing is written, `SLOTs?`
+- *Only under a stage 0 of this layout* (its tag `STAGE0_VERSION_512K` or `_1M`, by board, or later): otherwise nothing is written, `SLOTs?`
   says `STAGE0`, `:SYSTem:LOADer:UPDate` is refused (`-200`), and `:SYSTem:LOADer` still jumps to stage 0, which
   judges its own slots (or starts this image again).
 - *When:* about 5 s after boot, at a quiet moment (no key down, no USB reply going out, no power box, not about to jump

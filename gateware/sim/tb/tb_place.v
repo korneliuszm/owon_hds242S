@@ -8,7 +8,7 @@ module tb_place;
     reg         [7:0]  back = 0;
     wire signed [10:0] place;
     wire               ok;
-    trig_place dut (.clk(clk), .rst(rst), .go(go), .sub(sub), .lane(lane), .back(back), .per(per), .place(place),
+    trig_place dut (.clk(clk), .rst(rst), .go(go), .sub2({sub, 1'b0}), .lane(lane), .back(back), .per(per), .place(place),
                     .ok(ok));
     integer i, n, bits, errors = 0, big = 0;
     reg signed [39:0] num, want;

@@ -63,21 +63,23 @@ module meas #(parameter [16:0] MS = 17'd125000) (      // clocks a millisecond
     reg  [15:0] gate, ms, seq, f_lvl;
     reg  [7:0]  f_gap;
     reg  [16:0] pre;
-    reg         g_end;
-    wire        tick = pre == MS - 17'd1;
+    reg         g_end, tick, full;      // tick and full a clock ahead: ms moves only with tick
     wire [15:0] g_seq_a, g_seq_b;
     wire [31:0] g_edges_a, g_edges_b;
     wire [33:0] g_clocks_a, g_clocks_b;
     initial {gate, ms, seq, pre, g_end, f_lvl, f_gap} = {16'd100, 32'd0, 17'd0, 1'b0, 16'd0, 8'd12};
+    initial {tick, full} = 2'b00;
     always @(posedge clk) begin
         f_gap <= hyst < 8'd12 ? 8'd12 : hyst;
         pre   <= tick ? 17'd0 : pre + 17'd1;
-        g_end <= tick && ms + 16'd1 >= (gate == 16'd0 ? 16'd1 : gate);
-        if (tick) ms <= ms + 16'd1 >= (gate == 16'd0 ? 16'd1 : gate) ? 16'd0 : ms + 16'd1;
+        tick  <= pre == MS - 17'd2;
+        full  <= ms + 16'd1 >= (gate == 16'd0 ? 16'd1 : gate);
+        g_end <= tick && full;
+        if (tick) ms <= full ? 16'd0 : ms + 16'd1;
         if (done) seq <= seq + 16'd1;
         if (wr && wa == `R_FREQ_GATE) gate <= wd;
         if (wr && wa == `R_FREQ_LEVEL) f_lvl <= wd;
-        if (rst) {gate, ms, seq, pre, g_end, f_lvl} <= {16'd100, 32'd0, 17'd0, 1'b0, 16'd0};
+        if (rst) {gate, ms, seq, pre, g_end, f_lvl, tick} <= {16'd100, 32'd0, 17'd0, 1'b0, 16'd0, 1'b0};
     end
     freq ctr_a (.clk(clk), .rst(rst), .s(s_a), .level(f_lvl[7:0]), .gap(f_gap), .gate_end(g_end), .seq(g_seq_a),
                 .edges(g_edges_a), .clocks(g_clocks_a));

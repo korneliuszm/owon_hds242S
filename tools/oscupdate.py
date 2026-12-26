@@ -20,8 +20,10 @@ An FPGA image (packed by tools/gateware.py pack) goes to the running main image,
 installs it by itself once that is safe (docs/gateware.md "By itself"). It is sent in windows of lines as below; cut short, the
 scope holds no image and this is run again. --fpga-stock needs no screen: it is the way back if one of ours leaves it dark. Given with a firmware, both must be for the same FPGA register map, or nothing is sent.
 
-The loader says where the main image goes with :LOADer:LAYout? (layout V3: linked at 0x0800D000, up to 382 KB,
-loader V21 and later), and the image is checked against it before anything is sent. A loader of layout V2 (48 KB
+The loader says where the main image goes with :LOADer:LAYout? (layout V3, loader V21 and later), and the image is
+checked against it before anything is sent. One app.bin suits every board: a scope with a 512 KB MCU takes it whole at
+0x0800D000 (as it takes older files, up to 0.24); on the newer HDS242S with 1 MB, whose loader says 0x0800D800, its
+first 2 KB, the lead page, are left out, and a file without one is refused (docs/models.md). A loader of layout V2 (48 KB
 slots, loaders up to V20) takes nothing from here: the unit needs the one-time move to V3 first, with the migration
 image M3 built from tag layout-v2-migration (docs/install-recovery.md section 8). A loader that does not answer it is
 of the first layout (tag layout-v1-migration): refused.
@@ -49,18 +51,21 @@ import hds25s  # noqa: E402
 
 # Repeated from FreeHDS src/layout.h (its tools/check_layout.py compares them): the main image
 # follows stage 0 and ends at loader slot A, below B and the commit page (layout V3)
-STAGE0_BASE = 0x0800C800
+STAGE0_BASE_512K, STAGE0_BASE_1M = 0x0800C800, 0x0800D000
 STAGE0_SIZE = 0x800
 COMMIT_PAGE = 0x0807C800
 BOARD = os.environ.get("FREEHDS_BOARD", "HDS25S")
-if BOARD == "HDS242S_V12":  # the newer HDS242S board (src/layout.h): stage 0 where its bootloader jumps
-    STAGE0_BASE = 0x0800D000
+if BOARD == "HDS242S_V12":  # this fork's build for the 1 MB HDS242S (src/layout.h): slots up to the end of bank 0
     COMMIT_PAGE = 0x0807F800
 SLOT_SIZE = 0x8000
 SLOT_B_BASE = COMMIT_PAGE - SLOT_SIZE
 SLOT_A_BASE = SLOT_B_BASE - SLOT_SIZE
-APP_BASE = STAGE0_BASE + STAGE0_SIZE
-APP_MAX = SLOT_A_BASE - APP_BASE
+APP_BASE_512K, APP_BASE_1M = STAGE0_BASE_512K + STAGE0_SIZE, STAGE0_BASE_1M + STAGE0_SIZE
+APP_MAX_512K, APP_MAX_1M = SLOT_A_BASE - APP_BASE_512K, SLOT_A_BASE - APP_BASE_1M
+# app.bin's lead page and the tag in the image after it (src/lead.c)
+LEAD_SIZE, LEAD_TAG_OFF, LEAD_TAG_MAGIC, LEAD_VERSION = 0x800, 0x10, 0x4F534C50, 1
+APP_LINK_BASE, APP_TAG_OFF, APP_TAG_MAGIC = 0x0800D800, 0x100, 0x4F534154
+STAGE0_TAG_OFF, STAGE0_TAG_MAGIC = 0x7F0, 0x4F535330
 LAYOUT_NUMBER = 3  # the layout this tool sends to (:LOADer:LAYout?'s third field)
 CHUNK = 112  # bytes per :LOADer:DATA line: header + 224 hex digits (+ CRC over BLE) within 256 characters
 BLE_NAME = "HDS25S"
@@ -191,7 +196,8 @@ class Layout:
     dry: bool = False
 
 
-LAYOUT_V3 = Layout(LAYOUT_NUMBER, APP_BASE, APP_MAX)
+LAYOUT_512K = Layout(LAYOUT_NUMBER, APP_BASE_512K, APP_MAX_512K)
+LAYOUT_1M = Layout(LAYOUT_NUMBER, APP_BASE_1M, APP_MAX_1M)  # the newer HDS242S (docs/models.md)
 
 
 def parse_layout(reply: str) -> Layout:
@@ -212,28 +218,55 @@ def loader_layout(s: hds25s.HDS25S, tries: int = 2) -> Layout:
                      "is no longer supported; install by SWD (FreeHDS tools/re/mcuflash.py write-app)")
 
 
-def vectors_ok(img: bytes, layout: Layout = LAYOUT_V3) -> bool:
-    sp, reset = int.from_bytes(img[0:4], "little"), int.from_bytes(img[4:8], "little")
-    return 0x20000000 < sp <= 0x2000FFF0 and reset & 1 and layout.base <= reset - 1 < layout.base + len(img)
+def words(img: bytes, off: int, n: int) -> tuple[int, ...]:
+    """N 32-bit words of IMG at OFF; FF past its end, as in erased flash."""
+    part = img[off:off + 4 * n].ljust(4 * n, b"\xff")
+    return tuple(int.from_bytes(part[i:i + 4], "little") for i in range(0, 4 * n, 4))
+
+
+def vectors_ok(img: bytes, layout: Layout = LAYOUT_512K) -> bool:
+    sp, reset = words(img, 0, 2)
+    return 0x20000000 < sp <= 0x2000FFF0 and bool(reset & 1) and layout.base <= reset - 1 < layout.base + len(img)
+
+
+def has_lead_page(img: bytes) -> bool:
+    """IMG is an app.bin for both boards: our lead page, then an image with its own tag, both for APP_LINK_BASE."""
+    return (words(img, LEAD_TAG_OFF, 3) == (LEAD_TAG_MAGIC, LEAD_VERSION, APP_LINK_BASE)
+            and words(img, LEAD_SIZE + APP_TAG_OFF, 2) == (APP_TAG_MAGIC, APP_LINK_BASE))
 
 
 def check_image(img: bytes, layout: Layout) -> str | None:
-    """Why IMG does not go to a loader of LAYOUT (None if it does): the layout, its size, the address it is linked at,
-    and a loader that writes nothing."""
+    """Why the file IMG does not go to a loader of LAYOUT (None if it does): a loader that writes nothing, its layout,
+    a file for the other board, its size, the address it is linked at."""
     if layout.dry:
         return "the loader is in a rehearsal: it writes nothing; power-cycle"
     if layout.number == 2:
         return ("the loader serves layout V2 (48 KB loader slots): this unit needs the one-time move to layout V3 "
                 "first with the migration image M3, built from tag layout-v2-migration and sent by that tag's "
                 "tools/oscupdate.py --migrate (FreeHDS docs/install-recovery.md section 8)")
-    if layout != LAYOUT_V3:
-        return (f"the loader serves layout V{layout.number} at {layout.base:#x} ({layout.max} bytes): "
-                f"this tool knows only V{LAYOUT_NUMBER} at {APP_BASE:#x}")
-    if not 8 <= len(img) <= layout.max:
-        return f"{len(img)} bytes; the loader (layout V{layout.number}) takes 8 to {layout.max}"
-    if vectors_ok(img, layout):
-        return None
-    return f"not a main image linked at {layout.base:#x} ({len(img)} bytes): an old build of the first layout?"
+    if layout not in (LAYOUT_512K, LAYOUT_1M):
+        return (f"the loader serves layout V{layout.number} at {layout.base:#x} ({layout.max} bytes): this tool knows "
+                f"V{LAYOUT_NUMBER} at {APP_BASE_512K:#x} ({APP_MAX_512K}) and at {APP_BASE_1M:#x} ({APP_MAX_1M}, the 1 MB "
+                "board). A 1 MB board with the first build for it needs install-1mb.bin by SWD once (docs/models.md)")
+    if words(img, STAGE0_TAG_OFF, 1)[0] == STAGE0_TAG_MAGIC:
+        return "a stage 0 or an install image: those are written with a probe (tools/re/mcuflash.py). Take app.bin"
+    if layout == LAYOUT_1M and not has_lead_page(img):
+        return ("this scope is the newer HDS242S with a 1 MB MCU, and the file is not an app.bin for it: those up to "
+                "0.24 are for the 512 KB boards alone")
+    sent = to_send(img, layout)
+    if not 8 <= len(sent) <= layout.max:
+        return f"{len(sent)} bytes; the loader (layout V{layout.number}) takes 8 to {layout.max}"
+    if not vectors_ok(sent, layout):
+        return f"not a main image linked at {layout.base:#x} ({len(img)} bytes): an old build of the first layout?"
+    magic, link = words(sent, APP_TAG_OFF, 2)
+    if magic == APP_TAG_MAGIC and link != layout.base:
+        return f"an app.bin without its first {LEAD_SIZE} bytes: take the whole file"
+    return None
+
+
+def to_send(img: bytes, layout: Layout) -> bytes:
+    """What the loader gets of the file IMG: all of it, on the 1 MB board without the lead page."""
+    return img[LEAD_SIZE:] if layout == LAYOUT_1M else img
 
 
 FPGA_MAGIC, FPGA_FORMAT, FPGA_HEAD = b"OSGW", 1, 64   # src/gwstore.h: the header, then the image
@@ -469,7 +502,7 @@ def loader_window(s: hds25s.HDS25S) -> tuple[int, int] | None:
     return w, line
 
 
-def update_ble(img: bytes, crc: int, name: str, window: int = WINDOW, hex_mode: bool = False):
+def update_ble(img: bytes, name: str, window: int = WINDOW, hex_mode: bool = False):
     s = hds25s.HDS25S(ble=name, timeout_ms=BLE_REPLY_MS)
     try:
         print(f"loader: {into_loader_ble(s)}")
@@ -477,6 +510,8 @@ def update_ble(img: bytes, crc: int, name: str, window: int = WINDOW, hex_mode: 
         refusal = check_image(img, layout)
         if refusal:
             raise SystemExit(refusal)
+        img = to_send(img, layout)
+        crc = zlib.crc32(img)
         limits = None if hex_mode else loader_window(s)
         clear_errors(s)  # also the -113 of WINdow? on an older loader
         if limits:
@@ -550,9 +585,8 @@ def update(path: Path, ble: str | None = None, window: int = WINDOW, hex_mode: b
         finally:
             s.close()
         return
-    crc = zlib.crc32(img)
     if ble:
-        update_ble(img, crc, ble, window, hex_mode)
+        update_ble(img, ble, window, hex_mode)
         return
     s = into_loader()
     print(f"loader: {s.idn()}")
@@ -562,6 +596,8 @@ def update(path: Path, ble: str | None = None, window: int = WINDOW, hex_mode: b
     if refusal:
         s.close()
         raise SystemExit(f"{path}: {refusal}")
+    img = to_send(img, layout)
+    crc = zlib.crc32(img)
     t0 = time.time()
     s.write(f":LOADer:BEGin {len(img)},{crc:08X}")
     check(s, "begin")

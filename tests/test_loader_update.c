@@ -30,7 +30,7 @@ static bool fake_erase(uint32_t addr) {
         violations++;
         return false;
     }
-    uint8_t *p = mem + (addr - STAGE0_BASE);
+    uint8_t *p = mem + (addr - OURS_BASE);
     for (int h = 0; h < 2; h++) {
         if (!step()) {
             for (uint32_t i = 0; i < FLASH_PAGE / 2; i++) p[h * FLASH_PAGE / 2 + i] |= (uint8_t)rnd();
@@ -46,7 +46,7 @@ static bool fake_program(uint32_t addr, const void *data, size_t n) {
         violations++;
         return false;
     }
-    uint8_t *p = mem + (addr - STAGE0_BASE);
+    uint8_t *p = mem + (addr - OURS_BASE);
     const uint8_t *d = data;
     for (size_t i = 0; i < n; i += 2) {
         if (!step()) {
@@ -123,14 +123,14 @@ static void setup(uint32_t va, uint32_t vb, uint32_t len) {
 
 // Everything but slot S, as it was in BEFORE
 static bool others_untouched(int s) {
-    uint32_t lo = SLOT_BASE(s) - STAGE0_BASE;
+    uint32_t lo = SLOT_BASE(s) - OURS_BASE;
     return memcmp(mem, before, lo) == 0 &&
            memcmp(mem + lo + SLOT_SIZE, before + lo + SLOT_SIZE, FLASH_BYTES - lo - SLOT_SIZE) == 0;
 }
 
 // Only slot B and A were written, nothing else
 static bool others_untouched_2(void) {
-    uint32_t lo = SLOT_A_BASE - STAGE0_BASE, hi = SLOT_B_BASE + SLOT_SIZE - STAGE0_BASE;
+    uint32_t lo = SLOT_A_BASE - OURS_BASE, hi = SLOT_B_BASE + SLOT_SIZE - OURS_BASE;
     return memcmp(mem, before, lo) == 0 && memcmp(mem + hi, before + hi, FLASH_BYTES - hi) == 0;
 }
 
@@ -174,7 +174,7 @@ static void plain(void) {
         slots_scan(mem, &s);
         CHECK(s.slot[c->target].valid && s.slot[c->target].version == c->blob_v);
         CHECK(s.slot[c->target].length == len);
-        CHECK(memcmp(mem + (SLOT_BASE(c->target) - STAGE0_BASE), img[c->target], len) == 0);  // the link, byte for byte
+        CHECK(memcmp(mem + (SLOT_BASE(c->target) - OURS_BASE), img[c->target], len) == 0);  // the link, byte for byte
         uint32_t was = c->va > c->vb ? c->va : c->vb;
         CHECK(s.active >= 0);
         if (c->blob_v > was) CHECK(s.active == c->target);  // newer than everything: it boots
@@ -271,7 +271,7 @@ static void power_cuts(const struct scenario *c, uint32_t len, long stride) {
         if (old.active >= 0) {  // a loader boots throughout
             CHECK(now.active >= 0);
             bool old_still = now.active == old.active && now.slot[old.active].version == old.slot[old.active].version &&
-                             memcmp(mem + (SLOT_BASE(old.active) - STAGE0_BASE), before + (SLOT_BASE(old.active) - STAGE0_BASE), SLOT_SIZE) == 0;
+                             memcmp(mem + (SLOT_BASE(old.active) - OURS_BASE), before + (SLOT_BASE(old.active) - OURS_BASE), SLOT_SIZE) == 0;
             bool new_boots = now.active == p.target && now.slot[p.target].version == c->blob_v;
             if (!old_still && !new_boots) printf("  %s, len %u, cut after %ld: active %d v%u\n", c->name, len, k, now.active, now.active >= 0 ? now.slot[now.active].version : 0), fails++;
         }

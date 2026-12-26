@@ -77,15 +77,25 @@ endif()
 # Two of it (gw_model.h): the design as built, and gw_model_quick, whose MCU milliseconds and panel frame are shorter.
 set(GW_QUICK_MS 36125)  # clocks a millisecond: its frame of 326 x 278 pixels of 6 clocks is then the real one's 15.05 ms
 set_source_files_properties(${GW_HOST}/gw_model.cpp PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra;-Werror")
+# verilate() keeps the list of generated files of its first run: with a design grown by a file the link failed
+# (2026-12-25). So a changed design is configured again, and without the old list
+file(GLOB GW_SOURCES CONFIGURE_DEPENDS ${GW_RTL}/*.v ${GW_RTL}/*.vh ${GW_RTL}/vendor/*.v ${GW_HOST}/*.v)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${GW_SOURCES})
 foreach(m gw_model gw_model_quick)
   set(gw_ms 125000)
   set(gw_define "")
-  if(m STREQUAL gw_model_quick)
+  if(NOT m STREQUAL gw_model)
     set(gw_ms ${GW_QUICK_MS})
     set(gw_define "-DQUICK_MS=17'd${gw_ms}")
   endif()
   add_library(${m} STATIC ${GW_HOST}/gw_model.cpp)
   target_compile_definitions(${m} PRIVATE GW_MS_CLOCKS=${gw_ms})
+  set(gw_list ${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/${m}.dir/Vfh_host.dir/Vfh_host_copy.cmake)
+  foreach(f ${GW_SOURCES})
+    if(EXISTS ${gw_list} AND ${f} IS_NEWER_THAN ${gw_list})
+      file(REMOVE ${gw_list})
+    endif()
+  endforeach()
   target_include_directories(${m} PUBLIC ${GW_HOST})
   target_include_directories(${m} SYSTEM PRIVATE ${VERILATOR_ROOT}/include ${VERILATOR_ROOT}/include/vltstd)
   verilate(${m} SOURCES ${GW_HOST}/fh_host.v ${GW_HOST}/../models/eg_phy_bram32k.v TOP_MODULE fh_host PREFIX Vfh_host

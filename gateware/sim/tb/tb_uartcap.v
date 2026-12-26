@@ -88,7 +88,7 @@ module tb_uartcap;
             mcu.write(`R_TRG_SERIAL, 16'h1E53);
             refused(1, "type 6 was taken");
             mcu.write(`R_TRG_SERIAL, 16'h9B53);
-            refused(1, "an unknown protocol was taken");
+            refused(`FH_I2C == 0, "bit 15, I2C's, in an image with or without it");
             mcu.write(`R_TRG_SERIAL, 16'h1B53);
             mcu.read(`R_TRG_SERIAL, r);
             if (r !== 16'h1B53) fail("TRG_SERIAL doesn't read back");

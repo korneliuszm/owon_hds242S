@@ -13,6 +13,7 @@
 #include "modes.h"
 #include "scope.h"
 #include "scpi.h"
+#include "sertrig.h"
 #include "timebase.h"
 #include "trigout.h"
 #include "usb.h"
@@ -71,6 +72,7 @@ bool scope_has_record(void) { return !no_record; }
 static uint16_t key_down = KEYS_IDLE;
 static unsigned link_polls;
 uint16_t keys_code(void) { return key_down; }
+void sertrig_poll(void) {}
 void uart_link_poll(void) { link_polls++; }
 
 int8_t *deep_buffer(void) { return buf; }
@@ -261,6 +263,10 @@ bool scope_set_trig_kind(enum scope_trig_kind k) {
     trig.kind = k;
     return true;
 }
+// I2C: an image with it (i2c_ours), and both channels on (i2c_both)
+static bool i2c_ours, i2c_both;
+bool scope_can_i2c(void) { return i2c_ours; }
+bool scope_pick_i2c(void) { return i2c_both && scope_set_trig_kind(SCOPE_TK_I2C); }
 bool scope_set_trig_when(enum scope_when w) {
     if (!kinds_ours) return false;
     trig.when = w;
@@ -450,7 +456,7 @@ static void test_trig_kinds(void) {
     CHECK(!strcmp(q("TRIG:WHEN?"), "GRE") && !strcmp(q("TRIG:TIME:LOW?"), "1.000000000e-06"));
     CHECK(!strcmp(q("TRIG:TIME:UPP?"), "1.000000000e-05") && !strcmp(q("TRIG:NEDG:EDGE?"), "2"));
     CHECK(!strcmp(q("TRIG:HOLD?"), "0.000000000e+00") && err() == 0);
-    static const char *const refused[] = {"TRIG:MODE RUNT", "TRIG:MODE WIND", "TRIG:MODE TIM", "TRIG:MODE NEDG", "TRIG:MODE SBUS1",
+    static const char *const refused[] = {"TRIG:MODE RUNT", "TRIG:MODE WIND", "TRIG:MODE TIM", "TRIG:MODE NEDG", "TRIG:MODE UART", "TRIG:MODE I2C",
                                           "TRIG:WHEN LESS", "TRIG:TIME:LOW 5us", "TRIG:TIME:UPP 1ms",
                                           "TRIG:HOLD 1us", "TRIG:NEDG:EDGE 3", "TRIG:LEV:LOW 0.1", "TRIG:LEV:HIGH 1"};
     for (unsigned i = 0; i < sizeof refused / sizeof refused[0]; i++) {
@@ -464,9 +470,9 @@ static void test_trig_kinds(void) {
     kinds_ours = true;
     q("TRIG:MODE RUNT");  // from the defaults (GRE): the runt ignores the condition, so it is taken
     CHECK(err() == 0 && trig.kind == SCOPE_TK_RUNT && trig.when == SCOPE_WHEN_GREATER);
-    static const char *const modes[] = {"EDGE", "PULSe", "RUNT", "WINDow", "SLOPe", "TIMeout", "NEDGe", "SBUS1"};
-    static const char *const mode_replies[] = {"EDGE", "PULS", "RUNT", "WIND", "SLOP", "TIM", "NEDG", "SBUS1"};
-    for (unsigned k = 0; k < SCOPE_TK_COUNT; k++) {
+    static const char *const modes[] = {"EDGE", "PULSe", "RUNT", "WINDow", "SLOPe", "TIMeout", "NEDGe", "UART"};
+    static const char *const mode_replies[] = {"EDGE", "PULS", "RUNT", "WIND", "SLOP", "TIM", "NEDG", "UART"};
+    for (unsigned k = 0; k <= SCOPE_TK_SERIAL; k++) {
         char line[24] = "TRIG:MODE ";
         strcat(line, modes[k]);
         q(line);
@@ -474,6 +480,17 @@ static void test_trig_kinds(void) {
     }
     q("TRIG:MODE VID");  // no video trigger here
     CHECK(err() == -241 && trig.kind == SCOPE_TK_SERIAL);
+    q("TRIG:MODE SBUS1");  // UART's name before 0.26.0
+    CHECK(err() == -224 && trig.kind == SCOPE_TK_SERIAL);
+    i2c_ours = true;  // I2C: refused with a channel off; VID as before
+    q("TRIG:MODE I2C");
+    CHECK(err() == -221 && trig.kind == SCOPE_TK_SERIAL);
+    i2c_both = true;
+    q("TRIG:MODE I2C");
+    CHECK(err() == 0 && trig.kind == SCOPE_TK_I2C && !strcmp(q("TRIG:MODE?"), "I2C"));
+    q("TRIG:MODE VID");
+    CHECK(err() == -241 && trig.kind == SCOPE_TK_I2C);
+    i2c_ours = i2c_both = false;
     // Our runt has no width condition (provisional, 2026-12-19: chosen for the owner, to confirm): RUNT over any
     // condition is taken, a condition other than ANY over RUNT is -221
     q("TRIG:MODE PULS");

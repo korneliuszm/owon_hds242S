@@ -2,8 +2,8 @@
 
 Open-source firmware for Owon's HDS25, HDS242 and HDS272 handheld oscilloscopes with a meter (with or without the
 generator, S; tested on the owner's HDS25S and an HDS242S, the others untested: `docs/models.md`; GD32F303VET6 MCU,
-Anlogic EG4X20 FPGA), modelled on [OpenOSC](https://github.com/bve/OpenOSC) but independent of it. Our stage 0 sits at `0x0800C800`, the main image
-at `0x0800D000`, the resident loader in two 32 KB slots A and B (layout V3 since 2026-12-10, `src/layout.h`); Owon's bootloader and the unit's
+Anlogic EG4X20 FPGA), modelled on [OpenOSC](https://github.com/bve/OpenOSC) but independent of it. Our stage 0 sits at `0x0800C800`, the main image (`app.bin`)
+at `0x0800D000` (an HDS242S with a 1 MB MCU: `0x0800D000` and `0x0800D800`), the resident loader in two 32 KB slots A and B (layout V3 since 2026-12-10, `src/layout.h`); Owon's bootloader and the unit's
 calibration stay untouched. Users: `README.md`, `docs/user-guide.md`. Build, tests, tools, source layout and debugging:
 [docs/development.md](docs/development.md). A clone of OpenOSC for reference is in `../../SDKs/OpenOSC` (pull it before reading). Full code reviews are
 logged in [docs/reviews.md](docs/reviews.md): a new one starts at the last one's commit, and one precedes every release. The stock firmware analysis, hardware notes and SWD tools are here too
@@ -21,10 +21,10 @@ measuring scripts and the power results; its `hds25s.py` and the others only for
 Flash and storage (no Owon firmware file exists to recover from; no plan to go back to stock, though `mcuflash.py restore-app` stays for it):
 
 - **Never write MCU flash `0x08000000`-`0x0800C7FF` (Owon's bootloader) or `0x0807D000`-`0x0807FFFF` (upgrade flag,
-  identity, calibration: the only copy)**, and never the data flash below `0x100000` (stock's FAT volume: its boot
+  identity, calibration: the only copy)**, on the 1 MB HDS242S (`docs/models.md`) `0x08000000`-`0x0800CFFF` or `0x08080000` up, and never the data flash below `0x100000` (stock's FAT volume: its boot
   sector at `0x3F000`, FAT, root and `SYSTEM/table.bin`; stock reformats it if mounting fails)
   (owner, 2026-11-29/30). Stock's volume nominally spans the whole chip but holds 8 KB, all below `0x48000`. Everything of
-  ours fits `0x0800C800`-`0x0807CFFF` and the data flash's `0x100000`-`0x7FFFFF` (clusters stock's FAT marks free; the
+  ours fits `0x0800C800`-`0x0807CFFF` (1 MB: from `0x0800D000`) and the data flash's `0x100000`-`0x7FFFFF` (clusters stock's FAT marks free; the
   owner gave `0x100000`-`0x6FFFFF` to our logs on 2026-12-03); its map is `src/dflash_layout.h`.
 - **The FPGA's SPI1 flash is written only for gateware work, and only after its restore is proven** (owner, 2026-12-16;
   read-only before that): first the backup is verified, then the stock image is itself written back and verified
@@ -66,9 +66,9 @@ Flash and storage (no Owon firmware file exists to recover from; no plan to go b
   own page with its own WebUSB connections and refuses a scope whose `*IDN?` isn't FreeHDS's (a genuine OpenOSC unit
   shares the USB IDs).
   Both SWD writers hold the watchdog before they halt the core (`tools/re/swd_guard.tcl`, `gd32.ts` `contact`), keep PA1 high, reset only the core (VECTRESET; never SYSRESETREQ or nRESET) and refuse any page
-  outside `0x0800C800`-`0x0807CFFF`, and to install on a model outside `MODEL_RE` (the 100 and 200 MHz boards have
-  another ADC: `docs/models.md`), or on any MCU but the GD32F303 with 512 KB (newer boards of the same model name have 1 MB); change them together. `write-app` takes only
-  a complete V3 `install.bin`, `write-stage0` rewrites only stage 0, and only where a loader slot it can start is installed, `restore-app` writes a full 512 KB dump; halting stock and
+  outside `0x0800C800`-`0x0807CFFF` (1 MB, `mcuflash.py` alone: `0x0800D000`-`0x0807CFFF`, and to `0x0807FFFF` when it restores stock there), and to install on a model outside `MODEL_RE` (the 100 and 200 MHz boards have
+  another ADC: `docs/models.md`), or on any MCU but the file's board's (device ID `0x414` with 512 KB, `0x430` with 1024 KB; the flasher's SWD install takes the first alone); change them together. `write-app` takes only
+  a complete V3 `install.bin` or `install-1mb.bin`, `write-stage0` rewrites only stage 0, and only where a loader slot it can start is installed, `restore-app` writes a full dump (512 KB or 1 MB); halting stock and
   erasing under it hung the algorithm and powered the scope off (2026-11-29). Never erase the loader slots or stage 0 by
   hand. Never build or publish an Owon `.upp`: Owon's bootloader erases stock first, so no backup is possible.
 - **The first install needs a probe; every later one goes over USB or BLE** (owner): plan updates and recovery without SWD,
@@ -84,10 +84,13 @@ Flash and storage (no Owon firmware file exists to recover from; no plan to go b
   `docs/development.md`, and a change meant to leave the loader alone must keep `loader_a.bin`/`loader_b.bin` byte-identical.
   The loader keeps `usb.c`; the main image's composite device is `usb_comp.c` (a fix to clock, attach or control-endpoint code
   goes into both). App-only behaviour in a shared file goes under `#ifdef FLASH_FOR_APP`.
+- **One `app.bin`, one loader for both boards** (512 KB, and the HDS242S with 1 MB; since 2026-12-24): what differs is asked of `boardmap.c`, which alone decides, by the place of our stage 0's tag;
+  never by the chip's ID, and no `#ifdef` per board (stage 0 alone is built per board). `app.bin` keeps its lead page (`lead.c`): the released tools and loaders V21-V27 take it as an image's first
+  page, and it never has stage 0's tag at `0x7F0` (`mkinstall.py` checks). On a 512 KB board register writes and timing stay as they were.
 - **`src/layout.h` is the single source of the flash layout**: the linker scripts and `tools/oslayout.py` read it;
   `tools/oscupdate.py`, `tools/re/mcuflash.py`, `flasher/src/fw/update.ts` and `flasher/src/swd/gd32.ts` repeat constants, and `tools/check_layout.py` (ctest `layout`) fails when they
   differ. A layout change needs a migration image (the last one: M3, V2 to V3, at tag `layout-v2-migration`) or an install over SWD.
-  The main image writes loader slots only under a stage 0 tagged `STAGE0_VERSION` or later (`loader_mgr_stage0_ok`):
+  The main image writes loader slots only under a stage 0 tagged `STAGE0_VERSION_512K`, or `_1M`, or later (`loader_mgr_stage0_ok`):
   an older stage 0 judges other slot addresses, so writing ours would destroy the loaders it can start.
 - **Settings records only grow**: existing bytes keep their place and meaning; a new field takes spare bytes whose zero means
   the default, or a new block of `settings_blocks[]` with its own check, applied through its module's setter. A block that

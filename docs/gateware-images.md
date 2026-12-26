@@ -11,7 +11,7 @@ be stored, switched to and filled, and when it is worth it.
 - **Two images fit, not three.** One is 716,251 bytes, 2 MB is 2,097,152. TD can't compress for this chip: `bit_convert -compress` answers "Compress cannot
   support current device" (TD 2026.2 SP1, 2026-12-23). The mapping gateware's, with next to no block memory preset, is 626,777, still too long for a third beside golden's address.
 - **Loading from either slot takes one register write** in our image (`REBOOT_ADDR`, `REBOOT_KEY`; multi boot). Owon's can't do it: from there it takes the power key.
-- **Room:** all 80 memory blocks are taken, 86-87 % of the slices, 74 % of the LUTs, 19 of 29 multipliers.
+- **Room:** all 80 memory blocks are taken, 86-89 % of the slices, 74-76 % of the LUTs, 19 of 29 multipliers.
 
 | | FPGA's flash | Data flash | A switch between two of ours |
 |---|---|---|---|
@@ -42,12 +42,12 @@ already hides what it lacks and keeps its settings.
 
 | Image | Beside the base | Left out | Why |
 |---|---|---|---|
-| **Scope**, loaded at power-on | sin(x)/x curve, averaging, segments, UART trigger: with the base all of today's | | nobody loses anything |
-| **Serial** | UART, I2C, SPI and CAN triggers | sin(x)/x (about 1,080 LUTs, 4 multipliers), segments and averaging (610-810 LUTs) | frees some 1,700-1,900 LUTs, about 9 %; UART took 400, the others are not designed yet |
+| **Scope**, loaded at power-on | sin(x)/x curve, averaging, segments, UART and I2C triggers, CIC2 for high resolution: with the base all of today's | | nobody loses anything |
+| **Serial** | SPI and CAN triggers beside UART and I2C | sin(x)/x (about 1,080 LUTs, 4 multipliers), segments and averaging (610-810 LUTs) | frees some 1,700-1,900 LUTs, about 9 %; UART took 400, I2C 125, the others are not designed yet |
 | **Intensity**, an idea | brightness by how often a point is hit (about 30 memory blocks) | half the record memory or more, persistence | the only wish that memory, not logic, rules out. A third image, so a slow switch or instead of Serial |
 
-**A second image isn't needed yet.** An I2C trigger is *likely* about UART's size and may fit the one image, at about 90 % of the slices, with
-timing the risk (0.13 to 0.20 ns to spare now). SPI and CAN on top *likely* won't.
+**A second image isn't needed yet.** An I2C trigger fits the one image: about 125 LUTs and 30 slices, 87.2 % of them, timing met in 4 builds of 4
+([gateware-i2c.md](gateware-i2c.md), 2026-12-25; with CIC2 as well 88.1 %, 5 of 6 with the timing remedy). SPI and CAN on top *likely* won't.
 
 ## Switching, as the user sees it
 
@@ -58,7 +58,7 @@ timing the risk (0.13 to 0.20 ns to spare now). SPI and CAN on top *likely* won'
 ## Steps
 
 1. **Measure on the scope:** the time of a load (`tools/gateware.py reload`), dark screen included, and Gen Out's 3.5 V. If it is seconds, choose again between A and B.
-2. **I2C trigger in the one image.** If it fits and meets timing, stop here: no second image yet. (A test on hardware needs a second signal source.)
+2. **I2C trigger in the one image.** It fits and meets timing, so stop here: no second image yet. [The image with it](gateware-i2c.md#the-image) is built and packed; open: its test on hardware, with a real bus.
 3. **Owon's image copied to the data flash**, checked, golden untouched. Useful by itself: with ours installed, golden holds the scope's only one. Then started once from that copy.
 4. **Tell images apart:** a register with the image's kind, a store and an install that know two, `oscupdate.py`, the flasher and the release with two files.
 5. **Serial image**, built from the same sources by switches in the top, with its own proof of what it drives and its own bench run.

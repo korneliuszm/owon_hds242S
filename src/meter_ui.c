@@ -33,6 +33,7 @@
 
 #define DRAW_MS 50U           // at most 20 frames a second, as scope_ui.c
 #define CHECK_MS 10U          // look for changes this often
+#define COUNT_MS 500U         // N alone redraws the screen at most this often
 #define SAMPLE_MS 20U         // the reading joins the trend's open column this often (columns: meterfmt.h spans)
 #define TOAST_MS 1500U
 
@@ -42,6 +43,7 @@ static ui_meter_view_t view;
 static uint64_t shown;  // gfx_view_hash of the view last drawn
 static bool inited, force = true, debug, big = true;  // big: the view without the trend (default; CH1/2)
 static uint32_t last_draw, last_check;
+static uint32_t count, count_at;  // the N in the view, and since when
 static ui_menu_t menu;  // Settings (System key)
 static const ui_menu_ops_t menu_ops;
 
@@ -272,6 +274,17 @@ static void batt_fill(ui_meter_view_t *v) {
     copy(v->batt_volts + strlen(v->batt_volts), sizeof v->batt_volts - strlen(v->batt_volts), " V");
 }
 
+// N for the view, V's other fields filled: every frame from U15 raises it, so it moves twice a second and not while its
+// row has no room for it; at once from 0 or when it starts again
+static uint32_t shown_count(const ui_meter_view_t *v, uint32_t n, uint32_t now) {
+    if (n < count || (n && !count) ||
+        (n != count && now - count_at >= COUNT_MS && (ui_meter_shows_n(v, n) || ui_meter_shows_n(v, count)))) {
+        count = n;
+        count_at = now;
+    }
+    return count;
+}
+
 static void fill(ui_meter_view_t *v, uint32_t now) {
     struct meter_reading r;
     struct meter_session s;
@@ -355,7 +368,7 @@ static void fill(ui_meter_view_t *v, uint32_t now) {
     stat(v->min, sizeof v->min, s.min, &s);
     stat(v->max, sizeof v->max, s.max, &s);
     stat(v->avg, sizeof v->avg, meterfmt_session_avg(&s), &s);
-    v->n = s.n;
+    v->n = shown_count(v, s.n, now);
     v->bad = st.bad;
     v->debug = debug;
     if (debug) v->frames = st.frames;  // only then: it would redraw the screen on every frame

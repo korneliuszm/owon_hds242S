@@ -82,20 +82,20 @@ __attribute__((noreturn)) static void land(uint32_t sp, uint32_t entry) {
 
 static bool vectors_ok(uint32_t sp, uint32_t reset) {
     vectors[0] = sp, vectors[1] = reset;
-    bool ok = handoff_vectors_ok(APP_BASE, APP_BASE + 0x1000U);
-    CHECK(base_read == APP_BASE);
+    bool ok = handoff_vectors_ok(APP_BASE_512K, APP_BASE_512K + 0x1000U);
+    CHECK(base_read == APP_BASE_512K);
     return ok;
 }
 
 static void test_vectors(void) {
-    const uint32_t top = MAILBOX_ADDR, in = APP_BASE + 0x141U, end = APP_BASE + 0x1000U;
+    const uint32_t top = MAILBOX_ADDR, in = APP_BASE_512K + 0x141U, end = APP_BASE_512K + 0x1000U;
     CHECK(vectors_ok(top, in) && vectors_ok(0x20000008U, in));
     CHECK(!vectors_ok(0x20000000U, in) && !vectors_ok(0x1FFFFFF8U, in) && !vectors_ok(0, in));  // no room below it
     CHECK(!vectors_ok(top + 8U, in) && !vectors_ok(0x20010000U, in));                          // over the mailbox
     CHECK(!vectors_ok(top - 4U, in) && !vectors_ok(top - 1U, in));                              // not of 8 bytes
     CHECK(!vectors_ok(top, in - 1U));                                                           // not Thumb
-    CHECK(vectors_ok(top, APP_BASE | 1U) && vectors_ok(top, end - 1U));                         // the image's ends
-    CHECK(!vectors_ok(top, APP_BASE - 1U) && !vectors_ok(top, end | 1U) && !vectors_ok(top, 1U));
+    CHECK(vectors_ok(top, APP_BASE_512K | 1U) && vectors_ok(top, end - 1U));                         // the image's ends
+    CHECK(!vectors_ok(top, APP_BASE_512K - 1U) && !vectors_ok(top, end | 1U) && !vectors_ok(top, 1U));
     CHECK(!vectors_ok(0xFFFFFFFFU, 0xFFFFFFFFU) && !vectors_ok(top, 0xFFFFFFFFU) && !vectors_ok(0, 0));  // erased, zeros
 }
 
@@ -107,17 +107,17 @@ static bool jump(uint32_t hz, uint32_t cycles, uint32_t cyccnt, bool usb, uint32
     systick.CTRL = 7, scb.ICSR = 0, irqs_off = detached_quiet = false;
     memset(&nvic, 0, sizeof nvic);
     memset(mail, 0x55, sizeof mail);
-    vectors[0] = MAILBOX_ADDR, vectors[1] = APP_BASE + 0x141U;
+    vectors[0] = MAILBOX_ADDR, vectors[1] = APP_BASE_512K + 0x141U;
     got_sp = got_entry = base_read = 0;
     int how = setjmp(out);
-    if (!how) handoff_jump(APP_BASE, word);
+    if (!how) handoff_jump(APP_BASE_512K, word);
     return how == 1;
 }
 
 static void test_jump(void) {
     const uint32_t HZ = 1000000U, WAIT = HZ / 10U;
     CHECK(jump(HZ, 7, 0, true, MAILBOX_LOADER));
-    CHECK(got_sp == MAILBOX_ADDR && got_entry == APP_BASE + 0x141U && base_read == APP_BASE);
+    CHECK(got_sp == MAILBOX_ADDR && got_entry == APP_BASE_512K + 0x141U && base_read == APP_BASE_512K);
     CHECK(mail[0] == MAILBOX_LOADER && mail[1] == ~MAILBOX_LOADER);
     CHECK(irqs_off && detached_quiet && scb.ICSR == SCB_ICSR_PENDSTCLR_Msk);
     for (int i = 0; i < 8; i++) CHECK(nvic.ICER[i] == 0xFFFFFFFFU && nvic.ICPR[i] == 0xFFFFFFFFU);

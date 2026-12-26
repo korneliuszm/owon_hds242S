@@ -850,6 +850,7 @@ static void palette_screen(void) {
     gfx_text(8, 186, "-0.123 OL 45:E", &font_large, UI_ACCENT);
 }
 
+static uint8_t ref_load;  // full_scope's references
 // The fullest screens: the widest texts, and everything that can be on at once (the colour runs' worst cases)
 static void full_scope(const char *dir, const char *name, int nmeas, bool both, bool cursors, bool decode, const char *toast) {
     static const char *const names[] = {"Pk-pk", "Mean", "Period", "Min", "Freq", "Rise", "Duty", "Amp"};
@@ -885,6 +886,8 @@ static void full_scope(const char *dir, const char *name, int nmeas, bool both, 
         }
     }
     strcpy(view.toast, toast);
+    view.refs = ref_load;
+    for (int n = 0; ref_load && n < UI_SCOPE_REFS; n++) view.ref_gain[n] = 1.0f;
     scope_screen();
     save(dir, name);
 }
@@ -980,6 +983,21 @@ static void full_screens(const char *dir) {
     for (int n = 0; n < UI_SCOPE_REFS; n++) view.ref_gain[n] = 1.0f;
     scope_screen();
     save(dir, "full-everything-refs");
+    // Every load of strips with one reference and with two
+    static const struct { int n; bool both, cursors, decode; } loads[] = {
+        {4, true, true, false}, {8, false, true, false}, {6, false, true, false}, {3, true, true, false}, {2, true, true, false},
+        {4, false, true, true}, {2, false, true, true}, {2, true, true, true}, {8, false, false, true}, {4, true, false, true}, {4, true, false, false},
+    };
+    for (unsigned i = 0; i < 2 * sizeof loads / sizeof loads[0]; i++) {
+        char name[40];
+        snprintf(name, sizeof name, "full-refs-%u", i);
+        ref_load = i % 2 ? 0x05 : 0x01;
+        full_scope(dir, name, loads[i / 2].n, loads[i / 2].both, loads[i / 2].cursors, loads[i / 2].decode, "");
+    }
+    ref_load = 0;
+    full_scope(dir, "full-everything", 4, true, true, true, longest);
+    view.refs = 0x05;
+    for (int n = 0; n < UI_SCOPE_REFS; n++) view.ref_gain[n] = 1.0f;
 
     ui_menu_t m;  // a long menu page over the cursors and references
     ui_menu_open(&m, &ui_settings_menu, &ops);
@@ -1142,7 +1160,7 @@ int main(int argc, char **argv) {
     ui_scope_draw(&view, &m);
     save(argv[1], "menu-trigger-nth");
     // UART: its rows with a value in hex, that value's editor, and a burst on a character
-    ui_serial_offer(true);
+    ui_serial_offer(true, true);
     store[UI_TRIG_KIND & 0xFF] = 7;
     store[UI_SER_EVENT & 0xFF] = 2;
     store[UI_SER_VALUE & 0xFF] = 0x41;
@@ -1155,7 +1173,30 @@ int main(int argc, char **argv) {
     press(&m, (const int[]){KEY_RIGHT, KEY_LEFT}, 2);
     ui_scope_draw(&view, &m);
     save(argv[1], "menu-trigger-uart-value");
-    ui_serial_offer(false);
+    // I2C: an address and a byte, the first rows and the value's editor; then any address and the last rows
+    store[UI_TRIG_KIND & 0xFF] = 8;
+    store[UI_I2C_SDA & 0xFF] = 0;
+    store[UI_I2C_EVENT & 0xFF] = 4;
+    store[UI_I2C_ADDR & 0xFF] = 0x50;
+    store[UI_I2C_DIR & 0xFF] = 1;
+    store[UI_I2C_QUAL & 0xFF] = 1;
+    store[UI_I2C_DATA & 0xFF] = 0x3C;
+    store[UI_I2C_BYTE & 0xFF] = 2;
+    store[UI_I2C_ACK & 0xFF] = 0;
+    view.trig_kind = 8;
+    ui_trig_rows(true, 8);
+    ui_menu_open(&m, &ui_settings_menu, &ops);
+    press(&m, (const int[]){KEY_DOWN, KEY_DOWN, KEY_RIGHT, KEY_DOWN, KEY_DOWN, KEY_DOWN}, 6);
+    ui_scope_draw(&view, &m);
+    save(argv[1], "menu-trigger-i2c");
+    press(&m, (const int[]){KEY_RIGHT, KEY_LEFT}, 2);
+    ui_scope_draw(&view, &m);
+    save(argv[1], "menu-trigger-i2c-address");
+    press(&m, (const int[]){KEY_BACK, KEY_DOWN, KEY_DOWN, KEY_DOWN, KEY_DOWN, KEY_DOWN, KEY_DOWN, KEY_DOWN}, 8);
+    ui_scope_draw(&view, &m);
+    save(argv[1], "menu-trigger-i2c-level");
+    view.trig_kind = 0;
+    ui_serial_offer(false, false);
     // Trigger out's page, and the generator's cycle as the source
     ui_trigout_offer(true);
     ui_trig_rows(true, 0);
@@ -1722,14 +1763,14 @@ int main(int argc, char **argv) {
     strcpy(view.meas_value[0], "~250.0 Hz");  // the counter and the screen's period disagree: `~` before the frequency
     scope_screen();
     save(argv[1], "scope-freq-unsure");
-    view.meas_name[2] = "Ctr";  // the gate counter at 5 digits, and Duty (2026-12-01)
+    view.meas_name[2] = "Counter";  // the gate counter at 5 digits, and Duty (2026-12-01)
     strcpy(view.meas_value[2], "25.000 MHz");
     view.meas_name[3] = "Duty";
     strcpy(view.meas_value[3], "37.5 %");
     scope_screen();
     save(argv[1], "scope-counter-duty");
     {  // the widest values, a space before each unit (2026-12-02)
-        static const char *const mn[] = {"Freq", "Pk-pk", "Ctr", "Rise", "Mean", "Duty"};
+        static const char *const mn[] = {"Freq", "Pk-pk", "Counter", "Rise", "Mean", "Duty"};
         static const char *const mv6[] = {"~999.9 kHz", ">20.00 V", "25.000 MHz", "12.34 ns", "-1.234 mV", "37.5 %"};
         for (int i = 0; i < 6; i++) {
             view.meas_name[i] = mn[i];

@@ -34,6 +34,7 @@ enum {
     UI_METER_LOOP_INPUT, UI_METER_LOOP_XFER, UI_METER_LOOP_NAMUR, UI_METER_LOOP_DIGITS, UI_METER_LOOP_RESET,
     UI_METER_CLAMP, UI_METER_CLAMP_PRESET, UI_METER_CLAMP_FACTOR,  // Meter > Current clamp
     UI_SER_EVENT = 0xF0, UI_SER_QUAL, UI_SER_VALUE, UI_SER_BASE, UI_SER_BURST, UI_SER_IDLE,  // Trigger, Type UART
+    UI_I2C_SDA, UI_I2C_EVENT, UI_I2C_ADDR, UI_I2C_DIR, UI_I2C_QUAL, UI_I2C_DATA, UI_I2C_BYTE, UI_I2C_ACK,  // and I2C
 };
 
 // Acquire's rows for the gateware in use, once at boot: what it lacks isn't shown
@@ -42,10 +43,11 @@ void ui_acq_offer(bool hires, bool average, bool segments);
 void ui_disp_offer(bool ours);
 // Trigger out's page at the end of Trigger's rows and Gen among its sources (our gateware), once at boot
 void ui_trigout_offer(bool on);
-void ui_serial_offer(bool on);  // UART among Type's choices, the same way
+void ui_serial_offer(bool uart, bool i2c);  // UART and I2C (only with UART) among Type's choices, the same way
+#define UI_I2C_ADDR_ANY 0x80  // Address's value past the last one: any
 // Trigger's rows: stock's (Edge alone) unless KINDS (our gateware): then Type, the rows of KIND (scope.h's enum
 // scope_trig_kind), Noise reject and Holdoff. Returns the rows; changes nothing when called again with the same pair.
-#define UI_TRIG_KINDS 8
+#define UI_TRIG_KINDS 9
 unsigned ui_trig_rows(bool kinds, unsigned kind);
 extern const char *const ui_log_intervals[];  // Meter > Log interval: mlog.h's order
 extern const char *const ui_decode_names[];  // Off, UART, I2C, SPI, RS-232, RS-485, LIN, CAN, Modbus, 1-Wire, MDIO, IR, WS2812 (decode_scpi.h's order)

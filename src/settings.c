@@ -68,6 +68,7 @@ static enum scope_acq acq_applied;  // the mode applying it gave
 static struct ilv_cal other_trims;  // the trims found under the gateware that isn't running: kept, never applied
 static int16_t far2_stored;         // ext.level2, kept with trig_stored
 static struct settings_serial ser_stored;  // the UART trigger's block, for an image without it
+static struct settings_i2c i2c_stored;     // and I2C's
 static struct settings_trig trig_stored;  // the trigger block applied last: stock's gateware stores it back unchanged
 
 static const struct slog_flash *fl;  // the data flash's settings ring; NULL without the chip: nothing is kept
@@ -99,7 +100,7 @@ static bool fine_vdiv(const struct scope_channel *c) { return c->uv != vdiv_step
 // Our gateware's trigger kinds as the record keeps them: a default as 0
 static void collect_trig(struct settings_trig *b, const struct scope_trigger *t, const struct scope_channel *src) {
     memset(b, 0, sizeof *b);
-    b->kind = t->kind == SCOPE_TK_SERIAL ? SCOPE_TK_EDGE : (uint8_t)t->kind;  // UART: in its own block
+    b->kind = scope_kind_bus(t->kind) ? SCOPE_TK_EDGE : (uint8_t)t->kind;  // UART, I2C: in their own blocks
     b->when = (uint8_t)t->when;
     b->nth = t->nth == SCOPE_TRIG_NTH_DEFAULT ? 0U : t->nth;
     b->low_ns = t->low_ns == SCOPE_TRIG_LOW_NS ? 0U : t->low_ns;
@@ -133,9 +134,30 @@ static void apply_trig(const struct settings_trig *b, int16_t far2, const struct
     if (uv2 != t.level2_uv) scope_set_trigger2_uv(uv2);
     uint8_t more = settings_trig_more(b);
     scope_set_noise_reject(more & SETTINGS_T_NREJ);  // nothing written where it is the same
-    if (b->kind != t.kind && t.kind != SCOPE_TK_SERIAL) scope_set_trig_kind((enum scope_trig_kind)b->kind);
+    if (b->kind != t.kind && !scope_kind_bus(t.kind)) scope_set_trig_kind((enum scope_trig_kind)b->kind);
     if ((more & SETTINGS_T_EITHER) && t.edge == SCOPE_EDGE_RISE) scope_set_edge(SCOPE_EDGE_EITHER);
     if ((more & SETTINGS_T_LFREJ) && t.coupling == SCOPE_TC_AC) scope_set_coupling(SCOPE_TC_LFREJ);  // AC's level
+}
+
+// A level's volts in counts of its channel's range, which are what it is made of
+static int32_t count_uv(int ch) {
+    struct scope_channel c;
+    scope_channel(ch, &c);
+    return (int32_t)(scope_range_mv(c.range) * 40U);
+}
+
+// As UART's block below; with I2C also the level of the channel that isn't the trigger's source
+static void collect_i2c(struct settings_i2c *b, const struct scope_trigger *t) {
+    struct scope_i2c v;
+    int other = 3 - t->source;
+    if (scope_can_i2c() || t->kind == SCOPE_TK_I2C) {
+        scope_i2c(&v);
+        settings_set_i2c(&i2c_stored, &v, decode_sda(), t->kind == SCOPE_TK_I2C, t->coupling != SCOPE_TC_DC,
+                         scope_level_dc_uv(other) / count_uv(other));
+    } else if (settings_i2c(&i2c_stored, &v) && t->kind != SCOPE_TK_EDGE) {
+        settings_set_i2c(&i2c_stored, &v, i2c_stored.sda + 1, false, false, 0);
+    }
+    *b = i2c_stored;
 }
 
 static void collect(struct settings *s) {
@@ -159,8 +181,8 @@ static void collect(struct settings *s) {
     s->trig_source = t.source;
     s->trig_falling = t.edge == SCOPE_EDGE_FALL;  // Either: in the trigger's block
     s->trig_sweep = (uint8_t)t.sweep;
-    // LF reject: in the trigger's block. With UART DC, as its level: an image or a build without it takes it as Edge
-    s->trig_ac = t.coupling != SCOPE_TC_DC && t.kind != SCOPE_TK_SERIAL;
+    // LF reject: in the trigger's block. With UART and I2C DC, as their level: an image or a build without them takes it as Edge
+    s->trig_ac = t.coupling != SCOPE_TC_DC && !scope_kind_bus(t.kind);
     struct scope_channel src;  // the source's V/div at the tip (the probe is kept apart, `probe[]`)
     scope_channel(t.source, &src);
     s->trig_mv = settings_level_pack(t.level_uv, step_tip_mv(&src));
@@ -256,6 +278,7 @@ static void collect(struct settings *s) {
     } else if (settings_serial(&s->ser, &ser) && t.kind != SCOPE_TK_EDGE) {
         settings_set_serial(&s->ser, &ser, false, false);  // another kind picked meanwhile: UART given up
     }
+    collect_i2c(&s->i2c, &t);
 }
 
 // UART's settings, and it as the kind or not any more: before the level, which with it is DC's whatever the coupling
@@ -269,6 +292,38 @@ static void apply_serial(const struct settings_serial *b) {
     if (memcmp(&s, &now, sizeof s)) scope_set_serial(&s);
     scope_trigger(&t);
     if (on != (t.kind == SCOPE_TK_SERIAL)) scope_set_trig_kind(on ? SCOPE_TK_SERIAL : SCOPE_TK_EDGE);
+}
+
+static void apply_i2c(const struct settings_i2c *b, int source) {
+    struct scope_trigger t;
+    struct scope_i2c v;
+    bool on = settings_i2c(b, &v);
+    i2c_stored = *b;
+    decode_set_sda(b->sda == 1U ? 2 : 1);  // the decoder's own source, applied later, wins
+    if (!scope_can_i2c()) return;
+    scope_set_i2c(&v);  // nothing is written where it is the same, here and in the next
+    scope_set_i2c_sda(decode_sda());
+    if (on) scope_level_dc_restore(3 - source, b->other * count_uv(3 - source));
+    scope_trigger(&t);
+    if (on != (t.kind == SCOPE_TK_I2C)) scope_set_trig_kind(on ? SCOPE_TK_I2C : SCOPE_TK_EDGE);
+}
+
+static void text_i2c(struct tw *w, const struct scope_i2c *v, unsigned sda) {
+    static const char *const events[] = {"start", "stop", "restart", "address", "data", "no_ack"};
+    static const char *const dirs[] = {"either", "read", "write"}, *const acks[] = {"any", "ack", "no_ack"};
+    static const char *const quals[] = {"equal", "not_equal", "greater", "less"};
+    tw_kvu(w, "trigger_i2c_sda_channel", 1U + sda);
+    tw_kv(w, "trigger_i2c_event", events[v->event]);
+    tw_kvu(w, "trigger_i2c_address", v->addr);
+    tw_kvu(w, "trigger_i2c_address_mask", v->addr_mask);
+    tw_kv(w, "trigger_i2c_direction", dirs[v->dir]);
+    tw_kv(w, "trigger_i2c_compare", quals[v->qual]);
+    tw_kvu(w, "trigger_i2c_value", v->value);
+    tw_kvu(w, "trigger_i2c_value_mask", v->mask);
+    tw_kvu(w, "trigger_i2c_value2", v->value2);
+    tw_kvu(w, "trigger_i2c_value2_mask", v->mask2);
+    tw_kvu(w, "trigger_i2c_byte", v->nth);  // 0: any
+    tw_kv(w, "trigger_i2c_acknowledge", acks[v->ack]);
 }
 
 SLOW static void time_kv(struct tw *w, const char *key, struct gentime t) {  // "generator_high=0.250s"
@@ -323,8 +378,9 @@ void settings_text(struct tw *w) {
     static const char *const whens[] = {"greater", "less", "inside", "outside", "any"};
     struct settings_trig tb = s.trig;  // collect sealed it: in range
     struct scope_serial ser;
+    struct scope_i2c i2c;
     bool uart = settings_serial(&s.ser, &ser);
-    tw_kv(w, "trigger_type", uart ? "uart" : kinds[tb.kind < SCOPE_TK_SERIAL ? tb.kind : 0]);
+    tw_kv(w, "trigger_type", settings_i2c(&s.i2c, &i2c) ? "i2c" : uart ? "uart" : kinds[tb.kind < SCOPE_TK_SERIAL ? tb.kind : 0]);
     tw_kv(w, "trigger_when", whens[tb.when < SCOPE_WHENS ? tb.when : 0]);
     tw_kvu(w, "trigger_lower_ns", tb.low_ns ? tb.low_ns : SCOPE_TRIG_LOW_NS);
     tw_kvu(w, "trigger_upper_ns", tb.up_ns ? tb.up_ns : SCOPE_TRIG_UP_NS);
@@ -338,6 +394,7 @@ void settings_text(struct tw *w) {
     tw_kv(w, "trigger_uart_base", ser.ascii ? "ascii" : "hex");
     tw_kvu(w, "trigger_uart_burst", ser.burst);
     tw_kvu(w, "trigger_uart_idle_us", ser.idle_us);
+    text_i2c(w, &i2c, s.i2c.sda);
     tw_kv(w, "single_save", settings_more(&s) & SETTINGS_M_SINGLE_SAVE ? "on" : "off");
     tw_kv(w, "decode_view", settings_more(&s) & SETTINGS_M_DEC_TABLE ? "table" : "strip");
     tw_kv(w, "meter_log_interval", mlog_interval_name((settings_more(&s) & SETTINGS_M_LOGINT) >> SETTINGS_M_LOGINT_SHIFT));
@@ -405,6 +462,8 @@ void settings_text(struct tw *w) {
     tw_kv(w, "colours", settings_more(&s) & SETTINGS_M_CONTRAST ? "high_contrast" : "standard");
 }
 
+// Each setting through the setter its menu, key or SCPI command uses, only where it differs (an unchanged
+// boot writes nothing new to the FPGA): CH2 before its range and the trigger source, the source before its level.
 static void apply(const struct settings *s) {
     struct scope_info si;
     struct scope_channel c;
@@ -470,9 +529,12 @@ static void apply(const struct settings *s) {
     if (t.gen || s->trig_source != t.source) scope_set_source(s->trig_source);
     scope_trigger(&t);
     if (s->trig_falling != t.edge) scope_set_edge(s->trig_falling ? SCOPE_EDGE_FALL : SCOPE_EDGE_RISE);
-    bool ac = s->trig_ac || (s->ser.on == 1U && s->ser.ac == 1U && scope_can_serial());
+    bool ac = s->trig_ac || (s->ser.on == 1U && s->ser.ac == 1U && scope_can_serial()) ||
+              (s->i2c.on == 1U && s->i2c.ac == 1U && scope_can_i2c());
     if (ac != t.coupling) scope_set_coupling(ac ? SCOPE_TC_AC : SCOPE_TC_DC);  // before the level: one is kept per coupling
     apply_serial(&s->ser);
+    scope_trigger(&t);
+    apply_i2c(&s->i2c, t.source);
     scope_trigger(&t);
     scope_channel(t.source, &c);
     bool trig_ok = settings_trig_valid(&s->trig);  // under stock's gateware kept, not applied
@@ -595,6 +657,7 @@ static __attribute__((noinline)) enum app_mode load_settings(enum app_mode boot)
     collect(&defaults);  // the modules' boot state
     defaults.boot_mode = (uint8_t)boot;
     defaults.meter_func = METER_DCV;
+    defaults.timed.thin = 1;  // since 0.26.0 (owner); a record without it was made while Off was the default, and stays Off
     struct settings s;
     uint8_t raw[sizeof s];  // a newer build's longer record is cut here: slog_merge reads no further
     uint16_t len = 0;
@@ -621,6 +684,8 @@ static __attribute__((noinline)) enum app_mode load_settings(enum app_mode boot)
         stored = s;
         log_printf("settings: loaded (screen %s)", modes_name((enum app_mode)s.boot_mode));
     } else {
+        thin_stored = 1;
+        scope_set_thin(true);  // the one default that isn't its module's boot state; refused under stock's
         stored = defaults;  // nothing written until something changes
         log_printf("settings: defaults (no valid record of version %d)", VERSION);
     }

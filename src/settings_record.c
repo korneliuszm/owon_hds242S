@@ -35,7 +35,9 @@ _Static_assert(offsetof(struct settings, ser) == SETTINGS_V1L_LEN, "ser follows 
 _Static_assert(sizeof(struct settings_serial) == 24, "struct settings_serial has padding");
 _Static_assert(offsetof(struct settings, timed) == SETTINGS_V1M_LEN, "timed follows the 312-byte record");
 _Static_assert(sizeof(struct settings_timed) == 16, "struct settings_timed has padding");
-_Static_assert(sizeof(struct settings) == 328, "struct settings has padding");
+_Static_assert(offsetof(struct settings, i2c) == SETTINGS_V1N_LEN, "i2c follows the 328-byte record");
+_Static_assert(sizeof(struct settings_i2c) == 24, "struct settings_i2c has padding");
+_Static_assert(sizeof(struct settings) == 352, "struct settings has padding");
 _Static_assert(sizeof(struct settings) <= SLOG_MAX, "struct settings too big for a record");
 
 // The core block (the first 48 bytes): a bad one refuses the record. The later blocks check themselves.
@@ -279,6 +281,31 @@ void settings_set_timed(struct settings_timed *b, struct gentime high, struct ge
     b->check = timed_check(b);
 }
 
+#define I2C_CHECK 0x49U
+
+static uint8_t i2c_check(const struct settings_i2c *b) { return block_check(b, offsetof(struct settings_i2c, check), I2C_CHECK); }
+
+static bool i2c_block_valid(const void *block) {
+    struct settings_i2c b;
+    memcpy(&b, block, sizeof b);
+    return b.check == i2c_check(&b);
+}
+
+bool settings_i2c(const struct settings_i2c *b, struct scope_i2c *v) {
+    *v = (struct scope_i2c){.event = b->event < SCOPE_IE_COUNT ? b->event : 0U, .dir = b->dir < SCOPE_ID_COUNT ? b->dir : 0U,
+                            .ack = b->ack < SCOPE_IA_COUNT ? b->ack : 0U, .qual = b->qual < SCOPE_SQ_COUNT ? b->qual : 0U,
+                            .addr = b->addr & 0x7FU, .addr_mask = b->addr_mask & 0x7FU, .value = b->value, .mask = b->mask,
+                            .value2 = b->value2, .mask2 = b->mask2, .nth = b->nth <= SCOPE_I2C_BYTE_MAX ? b->nth : 0U};
+    return b->on == 1U;
+}
+
+void settings_set_i2c(struct settings_i2c *b, const struct scope_i2c *v, int sda, bool on, bool ac, int32_t other) {
+    *b = (struct settings_i2c){.on = on, .ac = on && ac, .event = v->event, .dir = v->dir, .ack = v->ack, .qual = v->qual,
+                               .addr = v->addr, .addr_mask = v->addr_mask, .value = v->value, .mask = v->mask, .value2 = v->value2,
+                               .mask2 = v->mask2, .nth = v->nth, .sda = sda == 2, .other = on ? other : 0};
+    b->check = i2c_check(b);
+}
+
 int settings_pos(const struct settings *s, int ch) {
     int n = (int8_t)(uint8_t)(s->ext.pos[ch == 2] + SCOPE_POS_DEFAULT(ch));
     return n >= -100 && n <= 100 ? n : SCOPE_POS_DEFAULT(ch);
@@ -423,7 +450,8 @@ const struct slog_block settings_blocks[] = {
     {SETTINGS_V1K_LEN, tref_valid},
     {SETTINGS_V1L_LEN, ext_block_valid},
     {SETTINGS_V1M_LEN, serial_block_valid},
-    {sizeof(struct settings), timed_block_valid},
+    {SETTINGS_V1N_LEN, timed_block_valid},
+    {sizeof(struct settings), i2c_block_valid},
 };
 const int settings_block_count = (int)(sizeof settings_blocks / sizeof settings_blocks[0]);
 

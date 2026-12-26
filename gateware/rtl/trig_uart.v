@@ -1,6 +1,10 @@
+`include "fh_regs.vh"
 // A UART receiver for serial triggers (TRG_MODE kind 7, docs/gateware-registers.md "Serial triggers"). It runs on between
 // captures, so a new one doesn't lose its place in the traffic; its pulse enters trigger.v as the generator's cycle does.
-module trig_uart (
+// With I2C it serves that bus too (setup bit 15, s then SDA): trig_i2c.v reads the lines, the rest is shared.
+module trig_uart #(
+    parameter [1:0] I2C = `FH_I2C   // 1: I2C too; 2: and a compare of the data byte before
+) (
     input               clk,
     input               rst,        // forget everything: a new setup
     input signed  [7:0] s,          // one sample a clock
@@ -12,6 +16,10 @@ module trig_uart (
     input        [31:0] bit_time,   // in 1/256 clock, at least 8 clocks
     input        [31:0] idle,       // the silence before a burst, in clocks from the last stop bit's middle
     input        [15:0] nth,        // the frame after that silence; 0: any
+`ifdef FH_I2C_LINES
+    input signed  [7:0] s2,         // I2C: SCL
+    input         [7:0] level2,     // and its level
+`endif
     output reg          hit
 );
     localparam START = 3'd1, STOP = 3'd2, DATA = 3'd3, PARITY = 3'd4, FRAMING = 3'd5;
@@ -19,7 +27,10 @@ module trig_uart (
     wire [2:0] what   = setup[10:8];
     wire [1:0] nbits  = setup[12:11];       // 5 and this many
     wire       par    = setup[13], odd = setup[14];
-    wire       unused = setup[15];
+    wire       i2c    = I2C != 2'd0 && setup[15];
+    // I2C: bit_time and idle hold bytes and masks (a mask's 0 bits don't matter), bits 14:13 the acknowledge wanted
+    wire [7:0] addr = bit_time[7:0], addr_mask = bit_time[15:8], mask = bit_time[23:16], prior = idle[7:0], prior_mask = idle[15:8];
+    localparam REPEATED = 3'd3, ADDRESS = 3'd4, BYTE = 3'd5;    // I2C's types, and 1, 2; 6 any byte
 
     // The line, 1 while idle
     wire signed [9:0] gap = hyst == 8'd0 ? 10'sd1 : $signed({2'b00, hyst});
@@ -61,6 +72,39 @@ module trig_uart (
     reg         right;                              // the frame that counts
     reg         match, start_hit, end_hit, end1;    // both kinds of hit 7 clocks after their bit's middle
 
+    wire        shift, d, ninth, first, nack, busy, go;
+    wire [1:0]  bus;                                // trig_i2c.v's what
+    wire        i_hit;
+    wire        compared = cond == 2'd0 ? eq : cond == 2'd1 ? !eq : cond == 2'd2 ? !eq && !less : less;
+    generate
+        if (I2C != 2'd0) begin : lines
+            reg am, am_c, pm, pm_c, fits;           // the address fits, the byte before does; all of it does
+            assign i_hit = go && fits;
+`ifdef FH_I2C_LINES                             // else TD warns of inputs without a load
+            trig_i2c i2c_i (.clk(clk), .rst(rst || !i2c), .sda(line), .s(s2), .inv(inv), .level(level2), .hyst(hyst),
+                            .shift(shift), .d(d), .ninth(ninth), .first(first), .nack(nack), .busy(busy), .what(bus), .go(go));
+`endif
+            initial {am, am_c, pm, pm_c, fits} = 5'b00110;
+            always @(posedge clk) begin
+                am_c <= ((sh ^ addr) & addr_mask) == 8'd0;
+                pm_c <= I2C != 2'd2 || prior_mask == 8'd0 || (!first && ((sh ^ prior) & prior_mask) == 8'd0);
+                if (ninth && first) am <= am_c;
+                if (go) pm <= pm_c;                 // after this byte's own hit
+                case (bus)
+                    2'd1:    fits <= what == START || (what == REPEATED && busy);
+                    2'd2:    fits <= what == STOP;
+                    default: fits <= what[2] && am && !(nack ? setup[13] : setup[14]) &&
+                                     (what == ADDRESS ? first : what != BYTE || (!first && compared && right && pm));
+                endcase
+            end
+        end else begin : no_lines
+            assign {i_hit, shift, d, ninth, first, nack, busy, bus, go} = 10'd0;
+            wire unused_bit = setup[15];    // alone: in the line below TD would warn of it
+            wire unused = &{1'b0, addr, addr_mask, mask, prior, prior_mask, REPEATED, ADDRESS, BYTE, nack,
+                            busy};
+        end
+    endgenerate
+
     initial begin
         {hit, x, top, bot, above, below, st, cnt, per, fr, tick, synced, good, high, k, sh, val} = 0;
         {ones, eq, less, wrong, began, began1, ended, ok, still, silent, counting, frame, right, start_hit, end_hit, end1} = 0;
@@ -69,7 +113,7 @@ module trig_uart (
     always @(*)
         case (what)
             STOP:    match = ok;
-            DATA:    match = ok && (cond == 2'd0 ? eq : cond == 2'd1 ? !eq : cond == 2'd2 ? !eq && !less : less);
+            DATA:    match = ok && compared;
             PARITY:  match = wrong;
             FRAMING: match = !ok;
             default: match = 1'b0;
@@ -129,22 +173,24 @@ module trig_uart (
             if (still != 32'd0) still <= still - 32'd1;
             silent <= still == 32'd1;
         end else if (st != BEGIN) still <= idle == 32'd0 ? 32'd1 : idle;
-        if (began && frame != 16'hFFFF) frame <= frame + 16'd1;
-        if (silent) {counting, frame} <= {1'b1, 16'd0};
+        if ((i2c ? ninth && !first : began) && frame != 16'hFFFF) frame <= frame + 16'd1;
+        if (i2c ? go && bus == 2'd1 : silent) {counting, frame} <= {1'b1, 16'd0};
+        if (shift) sh <= {sh[6:0], d};              // I2C's bits come the highest first
         right <= nth == 16'd0 || (counting && frame == nth);
 
         // What a frame held is settled bits before its end, and the frame's number with it
-        val    <= sh >> (3'd3 - {1'b0, nbits});
+        val    <= (sh >> (3'd3 - {1'b0, nbits})) & (i2c ? mask : 8'hFF);
         eq     <= val == want;
         less   <= val < want;
         wrong  <= par && ones != odd;
         began1 <= began;
-        hit    <= synced && right && (what == START ? start_hit : end_hit);
+        hit    <= i2c ? i_hit : synced && right && (what == START ? start_hit : end_hit);
         start_hit <= began1;
         end1    <= ended && match;
         end_hit <= end1;
         if (rst) begin
             {st, high, good, synced, counting, frame, hit, began, began1, start_hit, ended, end1, end_hit} <= 0;
         end
+        if (i2c) st <= WAIT;
     end
 endmodule

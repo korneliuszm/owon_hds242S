@@ -67,8 +67,8 @@ void log_printf(const char *fmt, ...) { (void)fmt; }
 // Our gateware's core: the scope's time is the model's; settings_poll gets the test's own `now`
 uint32_t board_millis(void) { return gw_millis(); }
 void fpga_write(uint8_t r, uint16_t v) { gw_write(r, v); }
-static bool no_serial;  // an image without the UART trigger
-uint16_t fpga_read(uint8_t r) { return r == 0x0F && no_serial ? gw_read(r) & 0x3FFU : gw_read(r); }
+static uint16_t features = 0xFFFF;  // as an image without some of them has it
+uint16_t fpga_read(uint8_t r) { return r == 0x0F ? gw_read(r) & features : gw_read(r); }
 #else
 // The board and stock's gateware as test_scope_hw's fake answers: ready flags set, no IDs
 uint32_t board_millis(void) { return now++; }  // a millisecond a call: stock's waits end
@@ -292,9 +292,9 @@ static void trims_kept_apart(const struct settings *was) {
 }
 
 // The blocks after the trims: set through their modules, stored, loaded; a 232-byte record of the build before gives the
-// defaults, which are stored as zeros
+// defaults, which are stored as zeros but for one
 static void later_blocks(struct settings s) {
-    static const struct settings zero;
+    static const struct settings zero = {.timed.thin = 1};  // but Thin trace, on since 0.26.0
     const size_t at = offsetof(struct settings, loop_low), n = sizeof s - at;
     loop_cfg = (struct meterloop){-400, 1250, 3, METERLOOP_F_NAMUR};
     shape_now = GEN_TRI, decode_set_radix(DECODE_ASCII);  // stored as the ramp for older builds, with the switch
@@ -502,7 +502,12 @@ static void thin_trace(struct settings s, bool ours) {
     CHECK(stored_rec().timed.thin == ours && scope_set_thin(false) == ours);
     settle();
     CHECK(stored_rec().timed.thin == 0);
+    settings_defaults();  // on by default since 0.26.0, and stored so under stock's gateware too
+    CHECK(scope_thin() == ours && stored_rec().timed.thin == 1);
+    scope_set_thin(false);
+    settle();
 }
+
 
 // Both traces' positions over a restart, and with them levels past 4 divisions from 0 V, to the count at a step and at a
 // fine V/div, while an older build's fields hold 4 divisions; without them the trace is centred
@@ -569,6 +574,7 @@ static void positions(bool ours) {
     struct tw w;
     tw_init(&w, text, 0, sizeof text);
     settings_text(&w);
+    printf("SETTINGS.TXT: %u bytes\n", (unsigned)w.pos);
     CHECK(w.pos < VFAT_SETTINGS_SIZE - 200U);  // SETTINGS.TXT holds it whole, longer values too
 }
 
@@ -701,7 +707,7 @@ static void uart_trigger(struct settings s) {
     CHECK(again.ch1_range == 6 && !settings_serial(&again.ser, &got));
     CHECK(slog_write(&ring_fl, SETTINGS_VERSION, &r, sizeof r));
     // The FPGA loaded with an image without it
-    no_serial = true;
+    features = 0x3FF;
     scope_init();
     settings_init(MODE_SCOPE);
     scope_trigger(&t);
@@ -715,7 +721,7 @@ static void uart_trigger(struct settings s) {
     settle();
     again = stored_rec();
     CHECK(again.trig.kind == SCOPE_TK_PULSE && !settings_serial(&again.ser, &got) && !memcmp(&got, &want, sizeof got));
-    no_serial = false;
+    features = 0xFFFF;
     scope_init();
     CHECK(scope_set_trig_kind(SCOPE_TK_EDGE) && scope_set_serial(&other));  // settings_init takes this as the defaults
     settings_init(MODE_SCOPE);
@@ -727,6 +733,98 @@ static void uart_trigger(struct settings s) {
     scope_serial(&got);
     CHECK(t.kind == SCOPE_TK_EDGE && !memcmp(&got, &other, sizeof got));
 }
+
+#ifdef GW_HARNESS
+// The I2C trigger, as the UART one: its own block, Edge in the trigger's, each line's level its own channel's
+static void i2c_trigger(struct settings s) {
+    static const struct scope_i2c none;
+    const struct scope_i2c want = {.event = SCOPE_IE_DATA, .dir = 1, .ack = 2, .qual = SCOPE_SQ_GREATER, .addr = 0x50, .addr_mask = 0x7F,
+                                   .value = 0x34, .mask = 0xF0, .value2 = 0x56, .mask2 = 0xFF, .nth = 300};
+    struct scope_i2c got;
+    struct scope_trigger t;
+    CHECK(slog_write(&ring_fl, SETTINGS_VERSION, &s, sizeof s));
+    settings_init(MODE_SCOPE);
+    CHECK(scope_can_i2c() && scope_set_display(2, true) && scope_set_trig_kind(SCOPE_TK_EDGE));
+    CHECK(scope_set_source(1) && scope_set_edge(SCOPE_EDGE_FALL) && scope_set_coupling(SCOPE_TC_LFREJ));
+    decode_set_sda(2);
+    scope_set_i2c_sda(2);
+    CHECK(scope_set_i2c(&want) && scope_set_trig_kind(SCOPE_TK_I2C));
+    scope_level_dc_restore(1, 11 * (int32_t)scope_range_mv(6) * 40);
+    scope_level_dc_restore(2, -23 * (int32_t)scope_range_mv(3) * 40);
+    int16_t scl = (int16_t)fpga_read(0x33), sda = (int16_t)fpga_read(0x31);
+    CHECK(fpga_read(0x30) == 0x74 && scl == 11 && sda == -23 - 50);  // CH2 is at -2 div
+    settle();
+    struct settings r = stored_rec(), again;
+    // What 0.25.0 reads: Edge, CH1's falling one, DC, at the level SCL has, and no UART trigger
+    CHECK(r.trig.kind == SCOPE_TK_EDGE && settings_trig_valid(&r.trig) && r.trig_source == 1 && r.trig_falling && !r.trig_ac);
+    struct scope_serial ser;
+    CHECK(!settings_serial(&r.ser, &ser) && !r.ser.on && settings_level_valid(r.trig_mv) && r.i2c.ac == 1 && r.i2c.other == -23);
+    CHECK(settings_i2c(&r.i2c, &got) && !memcmp(&got, &want, sizeof got) && r.i2c.sda == 1);
+    CHECK(!strcmp(text_value("trigger_type="), "i2c") && !strcmp(text_value("trigger_i2c_event="), "data") &&
+          !strcmp(text_value("trigger_i2c_byte="), "300") && !strcmp(text_value("trigger_i2c_sda_channel="), "2") &&
+          !strcmp(text_value("trigger_i2c_acknowledge="), "no_ack") && !strcmp(text_value("trigger_i2c_value_mask="), "240"));
+    // Applied over other settings: the registers as they were
+    uint32_t words[5];
+    for (uint8_t i = 0; i < 5; i++) words[i] = reg32((uint8_t)(0x37 + 2 * i));
+    scope_set_trig_kind(SCOPE_TK_EDGE), scope_set_i2c(&none), decode_set_sda(1), scope_set_i2c_sda(1), scope_set_coupling(SCOPE_TC_DC);
+    scope_level_dc_restore(1, 0), scope_level_dc_restore(2, 0);
+    CHECK(fpga_read(0x30) != 0x74);
+    settings_init(MODE_SCOPE);
+    scope_trigger(&t), scope_i2c(&got);
+    CHECK(t.kind == SCOPE_TK_I2C && !memcmp(&got, &want, sizeof got) && scope_i2c_sda() == 2 && decode_sda() == 2 &&
+          t.edge == SCOPE_EDGE_FALL);
+    CHECK(fpga_read(0x30) == 0x74 && (int16_t)fpga_read(0x33) == scl && (int16_t)fpga_read(0x31) == sda);
+    for (uint8_t i = 0; i < 5; i++) CHECK(words[i] == reg32((uint8_t)(0x37 + 2 * i)));
+    settle();
+    again = stored_rec();
+    CHECK(!memcmp(&again.i2c, &r.i2c, sizeof r.i2c) && !memcmp(&again.trig, &r.trig, sizeof r.trig) && again.trig_mv == r.trig_mv);
+    // The record as 0.25.0 leaves it, without the block: Edge, and everything before the block as it was
+    CHECK(slog_write(&ring_fl, SETTINGS_VERSION, &r, SETTINGS_V1M_LEN));
+    scope_set_i2c(&none), scope_set_trig_kind(SCOPE_TK_EDGE);  // as at power-on
+    settings_init(MODE_SCOPE);
+    scope_trigger(&t), scope_i2c(&got);
+    CHECK(t.kind == SCOPE_TK_EDGE && !memcmp(&got, &none, sizeof got));
+    settle();
+    CHECK(slog_write(&ring_fl, SETTINGS_VERSION, &r, sizeof r));
+    // One channel off while it is the type: kept, stored and back
+    settings_init(MODE_SCOPE);
+    CHECK(scope_set_display(2, false));
+    settle();
+    again = stored_rec();
+    CHECK(settings_i2c(&again.i2c, &got));
+    settings_init(MODE_SCOPE);
+    scope_trigger(&t);
+    CHECK(t.kind == SCOPE_TK_I2C && !scope_i2c_both() && (fpga_read(0x30) & 0x70) == 0 && scope_set_display(2, true) && fpga_read(0x30) == 0x74);
+    // An image with UART's alone: Edge meanwhile, the block kept while it is Edge, given up with another kind
+    CHECK(slog_write(&ring_fl, SETTINGS_VERSION, &r, sizeof r));
+    features = 0xDFFF;
+    scope_init();
+    settings_init(MODE_SCOPE);
+    scope_trigger(&t);
+    CHECK(!scope_can_i2c() && scope_can_serial() && t.kind == SCOPE_TK_EDGE && (fpga_read(0x30) & 0x70) == 0);
+    scope_set_range_ch(1, 5);
+    settle();
+    again = stored_rec();
+    CHECK(again.ch1_range == 5 && !memcmp(&again.i2c, &r.i2c, sizeof r.i2c));
+    CHECK(scope_set_trig_kind(SCOPE_TK_SERIAL));
+    settle();
+    again = stored_rec();
+    CHECK(settings_serial(&again.ser, &ser) && !settings_i2c(&again.i2c, &got) && !memcmp(&got, &want, sizeof got) && again.i2c.sda == 1);
+    features = 0xFFFF;
+    scope_init();
+    settings_init(MODE_SCOPE);
+    scope_trigger(&t);
+    CHECK(scope_can_i2c() && t.kind == SCOPE_TK_SERIAL);
+    // Restore defaults leaves it
+    CHECK(scope_set_display(2, true) && scope_set_i2c(&none) && scope_set_trig_kind(SCOPE_TK_EDGE));
+    decode_set_sda(1);
+    settings_init(MODE_SCOPE);  // the defaults are the state it finds
+    scope_set_i2c(&want), scope_set_trig_kind(SCOPE_TK_I2C);
+    settings_defaults();
+    scope_trigger(&t), scope_i2c(&got);
+    CHECK(t.kind == SCOPE_TK_EDGE && !memcmp(&got, &none, sizeof got) && decode_sda() == 1);
+}
+#endif
 
 // Under our gateware: a stored Runt applied into the trigger's registers and collected back byte for byte; then each
 // field changed through the setters and stored, and the defaults stored as zeros
@@ -822,6 +920,9 @@ int main(void) {
     positions(true);
     fine_vdiv(s, true);
     uart_trigger(s);
+#ifdef GW_HARNESS
+    i2c_trigger(s);
+#endif
     gw_close();
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;

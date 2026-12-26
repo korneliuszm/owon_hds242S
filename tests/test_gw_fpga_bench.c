@@ -143,13 +143,13 @@ static void phase(void) {
 }
 
 static void edges(void) {
-    CHECK(fpga_read(0x50) == 0x29);  // as the backend leaves it: CH1 alone, to both halves
+    CHECK(fpga_read(0x50) == 9);  // as the backend leaves it: CH1 not interleaved, to half A alone
     CHECK(set(":DEBug:ADC:EDGE 1,0") == 0);
-    CHECK(fpga_read(0x50) == 0x25 && strcmp(run(":DEBug:ADC:EDGE?", NULL), "1,0,1") == 0);
-    CHECK(set(":DEBug:ADC:EDGE 0,1") == 0 && fpga_read(0x50) == 0x29);
+    CHECK(fpga_read(0x50) == 5 && strcmp(run(":DEBug:ADC:EDGE?", NULL), "1,0,1") == 0);
+    CHECK(set(":DEBug:ADC:EDGE 0,1") == 0 && fpga_read(0x50) == 9);
     CHECK(set(":DEBug:ADC:EDGE 2,0") == SCPI_ERR_ILLEGAL_VALUE && set(":DEBug:ADC:EDGE 1") == SCPI_ERR_MISSING_PARAM);
     scope_priv_setup(3);
-    CHECK(fpga_bench_held() == FB_HELD_EDGES && fpga_read(0x50) == 0x29);
+    CHECK(fpga_bench_held() == FB_HELD_EDGES && fpga_read(0x50) == 9);
     // CH1 alone at 2 us/div interleaves: the backend writes the ADC clock again, and the hold ends
     unsigned before = given_back;
     scope_set_display(2, false);

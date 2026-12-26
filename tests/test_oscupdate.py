@@ -92,8 +92,8 @@ class SendAcked(unittest.TestCase):
             oscupdate.send_acked(Link(FakeLoader(500)).ask, img)  # announced shorter: the loader fails the job
 
     def test_line_fits_with_largest_offset(self):
-        img = image(oscupdate.APP_MAX)
-        self.assertLessEqual(len(oscupdate.data_line(img, oscupdate.APP_MAX - oscupdate.CHUNK)), 256)
+        img = image(oscupdate.APP_MAX_512K)
+        self.assertLessEqual(len(oscupdate.data_line(img, oscupdate.APP_MAX_512K - oscupdate.CHUNK)), 256)
 
 
 PUT = re.compile(r"^:LOAD:PUT(\??)(?: (\d+),([A-Za-z0-9+/]+),([0-9A-F]{8}))?$")
@@ -191,7 +191,7 @@ class SendWindowed(unittest.TestCase):
             self.assertNotIn("=", line)
             m = PUT.match(line)
             self.assertEqual(base64.b64decode(m[3] + "=" * (-len(m[3]) % 4)), img[:n])
-        biggest = oscupdate.put_line(image(oscupdate.APP_MAX), oscupdate.APP_MAX - self.LINE, self.LINE, True)
+        biggest = oscupdate.put_line(image(oscupdate.APP_MAX_512K), oscupdate.APP_MAX_512K - self.LINE, self.LINE, True)
         self.assertLessEqual(len(biggest), 256)
 
     def test_faults(self):
@@ -247,28 +247,41 @@ def linked(base: int, n: int = 5000) -> bytes:
     return bytes(img)
 
 
-# Independent expected layouts for the board selected by CTest (src/layout.h).
-if oscupdate.BOARD == "HDS242S_V12":
-    EXPECTED_APP = (0x0800D800, 0x62000)
-    EXPECTED_SLOTS = (0x0806F800, 0x08077800)
-else:
-    EXPECTED_APP = (0x0800D000, 0x5F800)
-    EXPECTED_SLOTS = (0x0806C800, 0x08074800)
-V3_REPLY = "%08X,%d,3," % EXPECTED_APP
+# Independent expected layouts (src/layout.h): what the loader of each board says
+REPLY_512K, REPLY_1M = "0800D000,391168,3,", "0800D800,389120,3,"
+V12 = oscupdate.BOARD == "HDS242S_V12"  # this fork's build: the 1 MB board, its slots at the end of bank 0
+if V12:
+    REPLY_1M = "0800D800,401408,3,"
+PR11_REPLY = "0800D800,401408,3"  # the first build for the 1 MB board (PR #11): its slots lie elsewhere
+
+
+def app_bin(n: int = 20000) -> bytes:
+    """A new app.bin: the 2 KB lead page, then N bytes of image linked at 0x0800D800 with its tag."""
+    img = bytearray(linked(0x0800D800, n))
+    img[0x100:0x108] = b"TASO" + (0x0800D800).to_bytes(4, "little")
+    lead = bytearray(b"\xff" * 2048)
+    lead[:8] = img[:8]
+    lead[0x10:0x1C] = b"PLSO" + (1).to_bytes(4, "little") + (0x0800D800).to_bytes(4, "little")
+    return bytes(lead + img)
 
 
 class Layouts(unittest.TestCase):
-    """One layout, V3 (loader V21 on): the loader must say so, and the image must be linked for it."""
+    """One layout, V3 (loader V21 on), at two places: the loader must say so, and the image must be linked for it."""
 
     def test_constants(self):
-        self.assertEqual((oscupdate.APP_BASE, oscupdate.APP_MAX), EXPECTED_APP)
-        self.assertEqual((oscupdate.SLOT_A_BASE, oscupdate.SLOT_B_BASE), EXPECTED_SLOTS)
+        self.assertEqual((oscupdate.LAYOUT_1M.base, oscupdate.LAYOUT_1M.max), (0x0800D800, 0x62000 if V12 else 0x5F000))
+        self.assertEqual((oscupdate.SLOT_A_BASE, oscupdate.SLOT_B_BASE),
+                         (0x0806F800, 0x08077800) if V12 else (0x0806C800, 0x08074800))
+        if not V12:
+            self.assertEqual((oscupdate.LAYOUT_512K.base, oscupdate.LAYOUT_512K.max), (0x0800D000, 0x5F800))
         self.assertFalse(hasattr(oscupdate, "V1_APP_BASE"))
 
     def test_parse_layout(self):
-        self.assertEqual(oscupdate.parse_layout(V3_REPLY + "0"), oscupdate.LAYOUT_V3)
-        self.assertEqual(oscupdate.parse_layout(V3_REPLY + "1\r\n"),
-                         oscupdate.Layout(3, *EXPECTED_APP, True))
+        if not V12:
+            self.assertEqual(oscupdate.parse_layout(REPLY_512K + "0"), oscupdate.LAYOUT_512K)
+            self.assertEqual(oscupdate.parse_layout(REPLY_512K + "1\r\n"),
+                             oscupdate.Layout(3, 0x0800D000, 391168, True))
+        self.assertEqual(oscupdate.parse_layout(REPLY_1M + "0"), oscupdate.LAYOUT_1M)
 
     def test_a_loader_that_does_not_say_is_refused(self):  # review H1: no guess of V1 from a failed reply
         asked = []
@@ -284,37 +297,175 @@ class Layouts(unittest.TestCase):
 
             def query(self, cmd):
                 self.n += 1
-                return "OpenScopemeter,HDS25S,1,loader V10" if self.n == 1 else V3_REPLY + "0"
+                return "OpenScopemeter,HDS25S,1,loader V10" if self.n == 1 else REPLY_512K + "0"
 
         with self.assertRaises(SystemExit) as e:
             oscupdate.loader_layout(Old())
         self.assertIn("first layout", str(e.exception))
         self.assertEqual(asked, [":LOADer:LAYout?"] * 2)
-        self.assertEqual(oscupdate.loader_layout(Late()), oscupdate.LAYOUT_V3)
+        self.assertEqual(oscupdate.loader_layout(Late()), oscupdate.Layout(3, 0x0800D000, 391168))  # what REPLY_512K says
 
     def test_image_must_match_the_loader(self):
-        self.assertIsNone(oscupdate.check_image(linked(oscupdate.APP_BASE), oscupdate.LAYOUT_V3))
-        why = oscupdate.check_image(linked(0x08025000), oscupdate.LAYOUT_V3)  # an old build of the first layout
-        self.assertIn(f"not a main image linked at {EXPECTED_APP[0]:#x}", why)
-        self.assertIn("not a main image", oscupdate.check_image(linked(0x08100000), oscupdate.LAYOUT_V3))
+        self.assertIsNone(oscupdate.check_image(linked(oscupdate.APP_BASE_512K), oscupdate.LAYOUT_512K))
+        why = oscupdate.check_image(linked(0x08025000), oscupdate.LAYOUT_512K)  # an old build of the first layout
+        self.assertIn("not a main image linked at 0x800d000", why)
+        self.assertIn("not a main image", oscupdate.check_image(linked(0x08100000), oscupdate.LAYOUT_512K))
         v1 = oscupdate.Layout(1, 0x08025000, 0x56800)
-        self.assertIn("knows only V3", oscupdate.check_image(linked(0x08025000), v1))
+        self.assertIn("this tool knows V3", oscupdate.check_image(linked(0x08025000), v1))
 
     def test_a_v2_loader_gets_nothing(self):  # 48 KB slots: the unit moves to V3 first, once, with M3 from its tag
-        v2 = oscupdate.Layout(2, oscupdate.APP_BASE, 0x57800)
-        for img in (linked(oscupdate.APP_BASE), linked(oscupdate.APP_BASE, 0x57800)):
+        v2 = oscupdate.Layout(2, oscupdate.APP_BASE_512K, 0x57800)
+        for img in (linked(oscupdate.APP_BASE_512K), linked(oscupdate.APP_BASE_512K, 0x57800)):
             self.assertIn("layout V2", oscupdate.check_image(img, v2))
             self.assertIn("tag layout-v2-migration", oscupdate.check_image(img, v2))
 
     def test_sizes(self):
-        self.assertIsNone(oscupdate.check_image(linked(oscupdate.APP_BASE, oscupdate.APP_MAX), oscupdate.LAYOUT_V3))
-        self.assertIn("takes 8 to", oscupdate.check_image(linked(oscupdate.APP_BASE, oscupdate.APP_MAX + 2),
-                                                          oscupdate.LAYOUT_V3))
-        self.assertIsNotNone(oscupdate.check_image(b"\x00" * 4, oscupdate.LAYOUT_V3))
+        self.assertIsNone(oscupdate.check_image(linked(oscupdate.APP_BASE_512K, oscupdate.APP_MAX_512K), oscupdate.LAYOUT_512K))
+        self.assertIn("takes 8 to", oscupdate.check_image(linked(oscupdate.APP_BASE_512K, oscupdate.APP_MAX_512K + 2),
+                                                          oscupdate.LAYOUT_512K))
+        self.assertIsNotNone(oscupdate.check_image(b"\x00" * 4, oscupdate.LAYOUT_512K))
 
     def test_a_loader_that_writes_nothing_is_refused(self):
-        dry = oscupdate.Layout(3, oscupdate.APP_BASE, oscupdate.APP_MAX, True)
-        self.assertIn("rehearsal", oscupdate.check_image(linked(oscupdate.APP_BASE), dry))
+        dry = oscupdate.Layout(3, oscupdate.APP_BASE_512K, oscupdate.APP_MAX_512K, True)
+        self.assertIn("rehearsal", oscupdate.check_image(linked(oscupdate.APP_BASE_512K), dry))
+
+
+class FakeScope:
+    """A scope in its loader as update.c answers over USB: LAYout?, BEGin, DATA, END?, RUN."""
+
+    def __init__(self, layout: str):
+        self.layout, self.base = layout, int(layout.split(",")[0], 16)
+        self.data, self.length, self.crc, self.begun, self.running = bytearray(), 0, 0, 0, False
+
+    def idn(self):
+        return "FreeHDS,HDS242S,SER," + ("0.25.0" if self.running else "loader V28 slot A")
+
+    def query(self, cmd):
+        return {":LOADer:LAYout?": self.layout, ":SYSTem:ERRor?": '0,"No error"', "*IDN?": self.idn()}.get(cmd, "IDLE")
+
+    def write(self, cmd):
+        head, _, arg = cmd.partition(" ")
+        if head == ":LOADer:BEGin":
+            n, crc = arg.split(",")
+            self.data, self.length, self.crc, self.begun = bytearray(), int(n), int(crc, 16), self.begun + 1
+        self.running |= head == ":LOADer:RUN"
+
+    def _send(self, cmd):
+        off, part = cmd.removeprefix(":LOADer:DATA ").split(",")
+        assert int(off) == len(self.data)
+        self.data += bytes.fromhex(part)
+
+    def query_raw(self, cmd, timeout_ms=0):
+        assert cmd == ":LOADer:END?"
+        reset, tag, link = (int.from_bytes(self.data[o:o + 4], "little") for o in (4, 0x100, 0x104))
+        ok = (len(self.data) == self.length and zlib.crc32(self.data) == self.crc
+              and self.base <= reset - 1 < self.base + self.length
+              and (link == self.base if tag == 0x4F534154 else self.base == 0x0800D000))
+        return b"OK\n" if ok else b"error\n"
+
+    def close(self):
+        pass
+
+
+class BothBoards(unittest.TestCase):
+    """One app.bin to either board, older files to the 512 KB one alone (docs/models.md)."""
+
+    def send(self, scope: FakeScope, img: bytes) -> str:
+        """update() of IMG over USB; what it was refused with, or "" and SCOPE runs it."""
+        fake = mock.Mock(time=oscupdate.time.time, sleep=lambda s: None, monotonic=oscupdate.time.monotonic)
+        with tempfile.NamedTemporaryFile() as f, mock.patch.object(oscupdate, "connect", lambda *a: scope), \
+                mock.patch.object(oscupdate, "time", fake), mock.patch("builtins.print"):
+            f.write(img)
+            f.flush()
+            try:
+                oscupdate.update(Path(f.name))
+            except SystemExit as e:
+                self.assertFalse(scope.running)
+                return str(e)
+        self.assertTrue(scope.running)
+        return ""
+
+    def test_new_file(self):
+        img = app_bin()
+        small, big = FakeScope(REPLY_512K + "0"), FakeScope(REPLY_1M + "0")
+        if not V12:
+            self.assertEqual(self.send(small, img), "")
+            self.assertEqual(bytes(small.data), img)  # whole, as released tools send it
+        self.assertEqual(self.send(big, img), "")
+        self.assertEqual(bytes(big.data), img[2048:])
+        self.assertEqual(big.crc, zlib.crc32(img[2048:]))  # the commit record covers what is there
+
+    @unittest.skipIf(V12, "a 512 KB board's loader: not this build's")
+    def test_down_and_up_again(self):
+        scope = FakeScope(REPLY_512K + "0")
+        for img in (app_bin(), linked(0x0800D000, 30001), app_bin()):  # to a 0.24 file and back
+            scope.running = False
+            self.assertEqual(self.send(scope, img), "")
+            self.assertEqual(bytes(scope.data), img)
+
+    def test_what_the_1mb_board_refuses(self):
+        old = linked(0x0800D000, 30001)
+        broken = bytearray(app_bin())
+        broken[0x10] ^= 1
+        untagged = bytearray(app_bin())
+        untagged[2048 + 0x100] ^= 1
+        for img in (old, old[2048:], app_bin()[2048:], bytes(broken), bytes(untagged), linked(0x0800D800, 30001)):
+            scope = FakeScope(REPLY_1M + "0")
+            self.assertIn("1 MB MCU", self.send(scope, img))
+            self.assertEqual(scope.begun, 0)
+
+    @unittest.skipIf(V12, "a 512 KB board's loader: not this build's")
+    def test_what_the_512k_boards_refuse(self):
+        stage0 = bytearray(linked(0x0800D000, 2040))
+        stage0[0x7F0:0x7F8] = b"0SSO" + (4).to_bytes(4, "little")  # stage0-1mb.bin: linked where the main image goes
+        for img, why in ((app_bin()[2048:], "without its first 2048 bytes"), (bytes(stage0), "Take app.bin")):
+            scope = FakeScope(REPLY_512K + "0")
+            self.assertIn(why, self.send(scope, img))
+            self.assertEqual(scope.begun, 0)
+
+    @unittest.skipIf(V12, "PR #11's layout is this build's own")
+    def test_the_first_1mb_build_is_refused(self):
+        for img in (app_bin(), linked(0x0800D800)):
+            scope = FakeScope(PR11_REPLY)
+            self.assertIn("install-1mb.bin", self.send(scope, img))
+            self.assertEqual(scope.begun, 0)
+
+    def test_sizes(self):
+        both = ((oscupdate.LAYOUT_512K, 0x5F800), (oscupdate.LAYOUT_1M, 0x5F800))  # the same most for the file
+        for layout, n in ((oscupdate.LAYOUT_1M, 0x62000 + 2048),) if V12 else both:
+            self.assertIsNone(oscupdate.check_image(app_bin(n - 2048), layout))
+            self.assertIn("takes 8 to", oscupdate.check_image(app_bin(n - 2046), layout))
+
+    def test_ble_strips_too(self):
+        img = app_bin(9000)
+        for reply, want in ((REPLY_512K, img), (REPLY_1M, img[2048:]))[1 if V12 else 0:]:
+            loader, said = FakeWindowLoader(len(want)), {}
+
+            class Ble(FakeScope):
+                def query(self, cmd):
+                    if cmd == ":LOADer:WINdow?":
+                        return "8192,171"
+                    if cmd.startswith(":LOADer:BEGin "):
+                        said["begin"] = cmd.split(" ")[1].split(";")[0]
+                        return '0,"No error"'
+                    return super().query(cmd)
+
+                def burst(self, lines):
+                    for line in lines:
+                        said["reply"] = loader.handle(line)
+
+                def reply(self, ms):
+                    return said["reply"].encode()
+
+                def query_raw(self, cmd, timeout_ms=0):
+                    return b"OK\n"
+
+            scope = Ble(reply + "0")
+            with mock.patch.object(oscupdate.hds25s, "HDS25S", lambda **k: scope), mock.patch("builtins.print"), \
+                    mock.patch.object(oscupdate.time, "sleep", lambda s: None):
+                oscupdate.update_ble(img, "x")
+            self.assertEqual(bytes(loader.data), want)
+            self.assertEqual(said["begin"], f"{len(want)},{zlib.crc32(want):08X}")
 
 
 class WindowLimit(unittest.TestCase):

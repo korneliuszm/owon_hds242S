@@ -1,0 +1,32 @@
+; SPDX-License-Identifier: GPL-3.0-or-later
+; A word a step, from command.h's word[]: two bits for the pins, then the step's clocks less 3. Out of words it stalls and
+; the pins stay as the last step left them, both lines high.
+
+.program bus_push_pull
+.wrap_target
+    out pins, 2
+    out x, 30
+hold:
+    jmp x-- hold
+.wrap
+
+; The pins' levels are 0: a 1 pulls the line low, a 0 leaves it to the pull-ups
+.program bus_open_drain
+.wrap_target
+    out pindirs, 2
+    out x, 30
+hold:
+    jmp x-- hold
+.wrap
+
+; The WS2812 at 8 MHz: high 375 ns for a 0, 750 ns for a 1
+.program led
+.side_set 1
+.wrap_target
+again:
+    out x, 1        side 0 [2]
+    jmp !x low      side 1 [2]
+    jmp again       side 1 [2]
+low:
+    nop             side 0 [2]
+.wrap

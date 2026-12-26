@@ -4,6 +4,7 @@
 #include "scope_hw.h"
 
 #include "board.h"
+#include "boardmap.h"
 #include "cal.h"
 #include "ctrfilter.h"
 #include "deepread.h"
@@ -616,11 +617,11 @@ static bool wait_flag(uint8_t reg, uint32_t *waited, void (*waiting)(void)) {
     return ok;
 }
 
-// 4E after 39 = 1. V12's FPGA raises it only after 11 = 1, written once the paused acquisition lets it take, which
-// one write at a fixed delay missed at some timebases: 11 = 1 every ms until 4E came in 7 of 7 tries, after 1-14 ms
-// (500 us/div 7-9 ms; a program in RAM, 2026-12-20, hds242s/docs/port-v12-differences.md).
+// 4E after 39 = 1. The 1 MB board's FPGA image raises it only after 11 = 1, written once the paused acquisition lets it
+// take: one write at a fixed delay missed at some timebases, 11 = 1 every ms brought 4E in 7 of 7 tries, after 1-14 ms
+// (500 us/div 7-9 ms; 2026-12-20). On slow timebases it takes about a record's length, so an attenuator pulse ends here too.
 static bool wait_mode(uint32_t *waited, void (*waiting)(void)) {
-#ifdef BOARD_HDS242S_V12
+    if (!boardmap()->is_1m) return wait_flag(0x4E, waited, waiting);
     uint32_t t0 = board_millis(), poked = t0 - 1U;
     bool ok;
     while (!(ok = fpga_read(0x4E) == 1) && board_millis() - t0 < DEEP_TIMEOUT_MS) {
@@ -634,9 +635,6 @@ static bool wait_mode(uint32_t *waited, void (*waiting)(void)) {
     }
     *waited = board_millis() - t0;
     return ok;
-#else
-    return wait_flag(0x4E, waited, waiting);
-#endif
 }
 
 // Stock's whole-record read (08023F00, window 0804160C, blocks 0803EFCC), our code; past the trace, as the screen

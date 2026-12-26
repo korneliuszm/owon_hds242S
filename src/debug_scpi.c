@@ -5,6 +5,7 @@
 
 #include "battery.h"
 #include "board.h"
+#include "boardmap.h"
 #include "dataflash.h"
 #include "deepread.h"
 #include "dflash_etest.h"
@@ -143,7 +144,7 @@ static bool sc_trigger(unsigned block) {
     return true;
 }
 
-static void sc_pixels(uint16_t *px, unsigned n) {
+FAST static void sc_pixels(uint16_t *px, unsigned n) {
     for (unsigned i = 0; i < n; i++) px[i] = fpga_read(0xA3);
 }
 
@@ -205,7 +206,7 @@ _Static_assert(SCRBMP_BYTES >= 10000U && SCRBMP_BYTES < 100000U, "the block's le
 
 // --- :DEBug:FPGA <reg>,<value> and :DEBug:FPGA? <reg> --------------------------------------------------------
 // Reads any register. Writes refuse those that can hurt the unit or upset our own state:
-// input relays/attenuator (2A, 7F, AE), U15's power (AA), generator output (90, B8), panel driver (FC),
+// input relays/attenuator (2A, 7F, AE), U15's power (AA), generator output (90, B8), panel driver (FC; FD on the 1 MB board),
 // the screenshot's read-back (A0-A5); the backlight (AD) only up to stock's 1000.
 
 static bool write_allowed(uint32_t reg, uint32_t v) {
@@ -218,9 +219,7 @@ static bool write_allowed(uint32_t reg, uint32_t v) {
 #endif
     switch (reg) {
         case 0x2A: case 0x7F: case 0xAE: case 0xAA: case 0x90: case 0xB8: case 0xFC: return false;
-#ifdef BOARD_HDS242S_V12
-        case 0xFD: case 0xFE: return false;  // V12's panel bridge (FPGA_PANEL) and its 32-bit writes' high half
-#endif
+        case 0xFD: case 0xFE: return !boardmap()->is_1m;  // there the panel driver and its 32-bit writes' high half
         case 0xAD: return v <= 1000U;
         default: return reg < 0xA0U || reg > 0xA5U;
     }

@@ -276,9 +276,9 @@ int main(void) {
     uint32_t size;
     CHECK(read_file("INFO.TXT", file, &size) && size == 1024 && memcmp(file, "device=test\nn=12345\n", 20) == 0);
     CHECK(file[1022] == ' ' && file[1023] == '\n');
-    CHECK(read_file("SETTINGS.TXT", file, &size) && size == 2048 && memcmp(file, "timebase=1.0ms\nx=-7\n", 20) == 0);
+    CHECK(read_file("SETTINGS.TXT", file, &size) && size == VFAT_SETTINGS_SIZE && memcmp(file, "timebase=1.0ms\nx=-7\n", 20) == 0);
     file[size] = 0;
-    CHECK(strstr((char *)file, "\ncolours=high_contrast\n") && file[2046] == ' ' && file[2047] == '\n');  // the last line is whole
+    CHECK(strstr((char *)file, "\ncolours=high_contrast\n") && file[size - 2] == ' ' && file[size - 1] == '\n');  // the last line is whole
     CHECK(read_file("CAL.BIN", file, &size) && size == 12288 && memcmp(file, cal, sizeof cal) == 0);
     CHECK(read_file("LOG.TXT", file, &size) && size == 2048 && strstr((char *)file, "first line") && strstr((char *)file, "second line"));
     CHECK(file[2047] == '\n' && file[2046] == ' ');

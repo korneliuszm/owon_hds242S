@@ -2,6 +2,7 @@
 
 #include <string.h>
 
+#include "boardmap.h"
 #include "crc32.h"
 #include "flash.h"
 #include "layout.h"
@@ -19,11 +20,29 @@ static uint32_t lines, lines_seen, line_ms;  // update lines taken; update_poll'
 static bool dry;
 static uint32_t dry_crc;  // CRC-32 of the bytes "written" so far
 static uint8_t dry_head[8];  // the image's vector words
+static struct app_tag dry_tag;  // and what it has at APP_TAG_OFF
 
 _Static_assert(UPDATE_WINDOW % FLASH_PAGE == 0, "the window holds whole pages");
 _Static_assert(UPDATE_DATA_MAX <= UPDATE_PUT_MAX, "chunk holds either form");
 
 bool update_receiving(void) { return state == RECEIVING; }
+
+// The image's vectors and its tag (lead.c) fit the place it lies in. Images up to 0.24 carry no tag: right on a 512 KB
+// board, as is app.bin with its lead page (no tag at that place either); a 1 MB board takes only what is linked for it
+static bool vectors_ok(uint32_t len) { return update_vectors_ok(boardmap()->app_base, boardmap()->app_base + len); }
+static bool linked_here(const void *tag) {
+    struct app_tag t;
+    memcpy(&t, tag, sizeof t);
+    return t.magic == APP_TAG_MAGIC ? t.link == boardmap()->app_base : !boardmap()->is_1m;
+}
+static bool tag_ok(void) { return linked_here(update_flash(boardmap()->app_base + APP_TAG_OFF)); }
+
+// The rehearsal's copy of what a real update reads back from the image's first page, N bytes of it in win
+static void dry_first(size_t n) {
+    memcpy(dry_head, win, n < sizeof dry_head ? n : sizeof dry_head);
+    memset(&dry_tag, 0xFF, sizeof dry_tag);
+    if (n >= APP_TAG_OFF + sizeof dry_tag) memcpy(&dry_tag, win + APP_TAG_OFF, sizeof dry_tag);
+}
 
 static int fail(const char *why);
 
@@ -50,9 +69,10 @@ bool update_image_ok(const char **why) {
     struct commit c;
     memcpy(&c, update_flash(COMMIT_PAGE), sizeof c);
     if (c.magic != COMMIT_MAGIC || c.check != ~(c.magic ^ c.length ^ c.crc)) *why = "no committed image";
-    else if (c.length < 8U || c.length > APP_MAX) *why = "bad image length";
-    else if (!update_vectors_ok(APP_BASE, APP_BASE + c.length)) *why = "bad vector table";
-    else if (crc32(0, update_flash(APP_BASE), c.length) != c.crc) *why = "image CRC mismatch";
+    else if (c.length < 8U || c.length > boardmap()->app_max) *why = "bad image length";
+    else if (!vectors_ok(c.length)) *why = "bad vector table";
+    else if (!tag_ok()) *why = "an image for another board";
+    else if (crc32(0, update_flash(boardmap()->app_base), c.length) != c.crc) *why = "image CRC mismatch";
     else return true;
     return false;
 }
@@ -113,14 +133,14 @@ static bool sync(void) {
     uint32_t whole = (received - base) / FLASH_PAGE * FLASH_PAGE;
     for (uint32_t i = 0; i < whole; i += FLASH_PAGE) {
         if (dry) {
-            if (base + i == 0) memcpy(dry_head, win, sizeof dry_head);
+            if (base + i == 0) dry_first(FLASH_PAGE);
             dry_crc = crc32(dry_crc, win + i, FLASH_PAGE);
             continue;
         }
         update_feed();
-        bool ok = flash_erase_page(APP_BASE + base + i);
+        bool ok = flash_erase_page(boardmap()->app_base + base + i);
         update_feed();
-        if (!ok || !flash_program(APP_BASE + base + i, win + i, FLASH_PAGE)) return false;
+        if (!ok || !flash_program(boardmap()->app_base + base + i, win + i, FLASH_PAGE)) return false;
     }
     memmove(win, win + whole, received - base - whole);
     base += whole;
@@ -132,15 +152,15 @@ static bool flush_tail(void) {
     uint32_t n = received - base;  // below FLASH_PAGE after sync()
     if (n == 0) return true;
     if (dry) {
-        if (base == 0) memcpy(dry_head, win, n < sizeof dry_head ? n : sizeof dry_head);
+        if (base == 0) dry_first(n);
         dry_crc = crc32(dry_crc, win, n);
         return true;
     }
     if (n % 2U) win[n++] = 0xFF;
     update_feed();
-    bool ok = flash_erase_page(APP_BASE + base);
+    bool ok = flash_erase_page(boardmap()->app_base + base);
     update_feed();
-    return ok && flash_program(APP_BASE + base, win, n);
+    return ok && flash_program(boardmap()->app_base + base, win, n);
 }
 
 // :LOADer:BEGin <length>,<crc32 hex>: the commit goes first, so a cut-short update leaves the loader in charge
@@ -151,7 +171,7 @@ static int s_begin(const scpi_req_t *req) {
     uint32_t c;
     if (!scpi_param_next(&p, tok, sizeof tok) || !scpi_param_long(tok, &n)) return SCPI_ERR_MISSING_PARAM;
     if (!scpi_param_next(&p, tok, sizeof tok) || !parse_hex(tok, &c)) return SCPI_ERR_MISSING_PARAM;
-    if (n < 8 || (unsigned long)n > APP_MAX) return SCPI_ERR_ILLEGAL_VALUE;
+    if (n < 8 || (unsigned long)n > boardmap()->app_max) return SCPI_ERR_ILLEGAL_VALUE;
     update_feed();
     if (!dry && !flash_erase_page(COMMIT_PAGE)) return fail("commit page erase failed");
     dry_crc = 0;
@@ -270,10 +290,11 @@ static int end_dry(scpi_out_t *out) {
     uint32_t sp = (uint32_t)(dry_head[0] | dry_head[1] << 8 | dry_head[2] << 16 | (uint32_t)dry_head[3] << 24);
     uint32_t reset = (uint32_t)(dry_head[4] | dry_head[5] << 8 | dry_head[6] << 16 | (uint32_t)dry_head[7] << 24);
     if (dry_crc != crc) return fail("CRC mismatch (rehearsal)");
-    if (!(sp > RAM_BASE && sp <= MAILBOX_ADDR && sp % 8U == 0 && (reset & 1U) && reset - 1U >= APP_BASE &&
-          reset - 1U < APP_BASE + length)) {
+    if (!(sp > RAM_BASE && sp <= MAILBOX_ADDR && sp % 8U == 0 && (reset & 1U) && reset - 1U >= boardmap()->app_base &&
+          reset - 1U < boardmap()->app_base + length)) {
         return fail("not an image linked at APP_BASE");
     }
+    if (!linked_here(&dry_tag)) return fail("an image for another board");
     state = DONE;
     reason = "rehearsal done, nothing written";
     scpi_out_str(out, "OK");
@@ -288,8 +309,9 @@ static int q_end(const scpi_req_t *req, scpi_out_t *out) {
     if (!sync() || !flush_tail()) return fail("page write failed");
     if (dry) return end_dry(out);
     update_feed();
-    if (crc32(0, update_flash(APP_BASE), length) != crc) return fail("CRC mismatch after writing");
-    if (!update_vectors_ok(APP_BASE, APP_BASE + length)) return fail("not an image linked at APP_BASE");
+    if (crc32(0, update_flash(boardmap()->app_base), length) != crc) return fail("CRC mismatch after writing");
+    if (!vectors_ok(length)) return fail("not an image linked at APP_BASE");
+    if (!tag_ok()) return fail("an image for another board");
     struct commit c = {COMMIT_MAGIC, length, crc, ~(COMMIT_MAGIC ^ length ^ crc)};
     if (!flash_program(COMMIT_PAGE, &c, sizeof c)) return fail("commit write failed");
     const char *why;
@@ -315,11 +337,11 @@ static int s_run(const scpi_req_t *req) {
 static int q_layout(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
     char hex[9];
-    for (int i = 0; i < 8; i++) hex[i] = "0123456789ABCDEF"[(APP_BASE >> (28 - 4 * i)) & 15U];
+    for (int i = 0; i < 8; i++) hex[i] = "0123456789ABCDEF"[(boardmap()->app_base >> (28 - 4 * i)) & 15U];
     hex[8] = 0;
     scpi_out_str(out, hex);
     scpi_out_str(out, ",");
-    scpi_out_int(out, (long)APP_MAX);
+    scpi_out_int(out, (long)boardmap()->app_max);
     scpi_out_str(out, ",");
     scpi_out_int(out, LAYOUT_NUMBER);
     scpi_out_str(out, dry ? ",1" : ",0");

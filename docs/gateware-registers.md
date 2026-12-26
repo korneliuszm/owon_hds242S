@@ -31,13 +31,13 @@ value in each ("each"), or one value split across them, low word first; "20 ms" 
 | `0C` | UNLOCK | read, write | 0 | Writing `5A01` unlocks what drives hardware, any other value locks it; the low byte is VERSION's. Reads 1 when unlocked |
 | `0D` | OPEN | read, write (locked) | 0 | Opens the outputs group by group, after UNLOCK: bit 1 the ADC (shut, its clocks stop and its phase stays where it is), bit 2 the front end's lines, bit 3 the attenuators, bit 4 the generator (shutting it turns its output off and holds 0 V: GEN_ON 0, GEN_OFF 1, GEN_OFFSET GEN_ZERO's code). Locking closes all. The other groups of the plan come with their blocks |
 | `0E` | RESET_KEY | write | | `FA17` puts our reset on for 0.5 ms, as a lost PLL lock does: READY 0, then every register at its start value (but METER and the two a row below names), and locked. The FPGA loads nothing again. Any other value does nothing. Taken only while unlocked. For testing the firmware's recovery (`:DEBug:GATEware:FAULt RESet`). Reads 0 |
-| `0F` | FEATURES | read | `0FFF` | What this image has beyond the first ones of VERSION `0001`, which read 0 here. Bit 0: GEN_ZERO (`57`), held while the generator's group is shut. Bit 1: RESET_KEY (`0E`). Bit 2: captures that follow by themselves (ACQ_MODE bit 7, ACQ_RECORDS, ACQ_PLACE, TRACE_CTRL bit 7). Bit 3: FMAX and FMIN among the measurements. Bit 4: TRACE_PERSIST (`DC`). Bit 5: segments (ACQ_MODE bit 8, `23`-`2B`, RD_POS bit 15, TRACE_CTRL bit 8). Bit 6: two levels of brightness in a LIVE picture ([below](#two-levels-of-brightness)); no register goes with it. Bit 7: averaging (ACQ_MODE bit 9, `28`, `29`). Bit 8: [trigger out](#trigger-out-and-the-generator-as-source) (`3C`-`3E`, TRG_MODE bit 3, engine 5). Bit 9: TRACE_INTERP (`DD`). Bit 10: [serial triggers](#serial-triggers), UART (`3F`, trigger kind 7). Bit 11: TRACE_INTERP's thin pen (`DD` bit 1). The firmware logs what it misses |
+| `0F` | FEATURES | read | `6FFF` | What this image has beyond the first ones of VERSION `0001`, which read 0 here. Bit 0: GEN_ZERO (`57`), held while the generator's group is shut. Bit 1: RESET_KEY (`0E`). Bit 2: captures that follow by themselves (ACQ_MODE bit 7, ACQ_RECORDS, ACQ_PLACE, TRACE_CTRL bit 7). Bit 3: FMAX and FMIN among the measurements. Bit 4: TRACE_PERSIST (`DC`). Bit 5: segments (ACQ_MODE bit 8, `23`-`2B`, RD_POS bit 15, TRACE_CTRL bit 8). Bit 6: two levels of brightness in a LIVE picture ([below](#two-levels-of-brightness)); no register goes with it. Bit 7: averaging (ACQ_MODE bit 9, `28`, `29`). Bit 8: [trigger out](#trigger-out-and-the-generator-as-source) (`3C`-`3E`, TRG_MODE bit 3, engine 5). Bit 9: TRACE_INTERP (`DD`). Bit 10: [serial triggers](#serial-triggers), UART (`3F`, trigger kind 7). Bit 11: TRACE_INTERP's thin pen (`DD` bit 1). Bit 12 is taken: the HDS2202S's image. Bit 13: [I2C](#serial-triggers-i2c) for the serial triggers. Bit 14: high resolution's second filter, CIC2 (ACQ_SHIFT bits 9:8). The firmware logs what it misses |
 | `10` | ACQ_CMD | write | | Bit 0 starts a capture with the settings as they stand, also while one runs; bit 1 stops one; bit 2 triggers now, or as soon as the pre-trigger words are in |
 | `11` | ACQ_MODE | read, write | 0 | Bits 1:0: 0 two channels, 1 one channel, 2 one channel interleaved (250 MS/s at DIV 1). Bit 2: peak detect. Bit 3: the channel for 1 (0 is A). Bit 4: auto, so WAIT counts. Bit 5: high resolution. Bit 6: roll. Bit 7: REPEAT, each complete record starts the next capture ("Captures that repeat" below). Bit 8: [segments](#segments). Bit 9: [averaging](#averaging) |
 | `12`, `13` | ACQ_DIV | read, write | 1 | One sample every so many clocks of 8 ns, 24 bits |
 | `14`, `15` | ACQ_PRE, ACQ_POST | read, write | 0, `8000` | Words before the trigger's, and from it on (1 or more). Together at most 32,768 |
 | `16`, `17` | ACQ_WAIT | read, write | 20 ms | In auto: clocks from armed to a trigger of its own, 32 bits |
-| `18` | ACQ_SHIFT | read, write | 0 | High resolution: the window's sum is rounded and shifted right by this many bits (0 to 31), then clipped to 16 bits |
+| `18` | ACQ_SHIFT | read, write | 0 | High resolution: the window's value is rounded and shifted right by bits 5:0 (0 to 63), then clipped to 16 bits. Bits 9:8, the filter: 0 the plain sum, all that firmware up to 0.25.0 uses; 1 CIC2 ([gateware-cic.md](gateware-cic.md)), for windows of 3 to 1,048,575 samples a channel and not interleaved; 2 and 3 are refused, as is a window CIC2 can't take. The other bits read 0 |
 | `19` | ACQ_RECORDS | read | 0 | Counts the records completed, wrapping; roll's never complete. It moves as ACQ_PLACE takes that record's value |
 | `1A` | ACQ_STATUS | read | | Bits 2:0: 0 idle, 1 starting (or waiting for a trace pass, below), 2 filling, 3 armed, 4 after the trigger (the delay included), 5 done. Bit 3: the record is ready. Bit 4: by a real trigger. Bit 5: the settings were refused, nothing started |
 | `1B` | ACQ_FRAC | read | 0 | Where the signal passed the level: bits 7:0 how far before the trigger's sample, in 1/256 of the time between two samples (8 ns, interleaved 4). Bit 8: interleaved, that sample is lane B's, 4 ns after A's |
@@ -65,7 +65,7 @@ value in each ("each"), or one value split across them, low word first; "20 ms" 
 | `3C` | TRIG_OUT | read, write (locked) | 0 | [Trigger out](#trigger-out-and-the-generator-as-source): the compensation terminal, bits 1:0: 0 or 3 1 kHz, 1 the trigger's pulse, 2 the generator's cycle, both at the terminal (E4 gives them inverted, below). Bit 2: both inverted, the pulse on Gen Out too. Bit 3: the cycle by the phase, for the source too. Written only while unlocked; a lock or a reset puts 0 back |
 | `3D` | TRIG_OUT_WIDTH | read, write (locked) | 125 | The pulse, in clocks; 0 counts as 1. Put back as `3C` |
 | `3E` | TRG_GEN_DELAY | read, write | 0 | Bits 5:0: the generator's cycle reaches the trigger so many clocks later |
-| `3F` | TRG_SERIAL | read, write | 0 | [Serial triggers](#serial-triggers), kind 7: bits 7:0 the value, 10:8 the type, 12:11 the data bits less 5, bit 13 a parity bit, bit 14 it is odd, bit 15 the protocol: 0 UART, 1 refused |
+| `3F` | TRG_SERIAL | read, write | 0 | [Serial triggers](#serial-triggers), kind 7: bits 7:0 the value, 10:8 the type, 12:11 the data bits less 5, bit 13 a parity bit, bit 14 it is odd, bit 15 the protocol: 0 UART, 1 refused ([I2C](#serial-triggers-i2c) with FEATURES bit 13) |
 | `50` | ADC_CLOCK | read, write (group 1) | 0 | Bit 0: the ADC's clocks on, while OPEN bit 1 is set. Bit 1: half B's half a period late, for interleaving; taken only while the clocks are off (a write may change it and turn them on). Bits 2, 3: half A, B taken on our falling edge, 4 ns later, instead of the rising one. Bits 5:4: the routing balls, 01 J4 high (CH2 to both halves), 10 G3 high (CH1 to both), 11 taken as 00; low from configuration on, while group 1 is shut and without the PLL's lock. Bit 6: half A's sample taken a clock later, should half B's come 4 ns before it when interleaved. Shutting group 1 clears all but bit 1. Images before stage 5's have no bits 4 to 6: they read 0 |
 | `51` | ADC_DATA | read, write | 0 | Bit 0: the ADC gives offset binary, not two's complement. Bit 1: the test pattern instead of the ADC: a 16-bit clock count, A its low byte, B its high one |
 | `52` | ADC_LIVE | read | | The sample of the moment: B in bits 15:8, A in 7:0 |
@@ -388,7 +388,32 @@ stay there**, where another bit pair always looks like a stop and a start bit: l
 simulated), mixed text, hex digits and binary data don't. The line itself can't tell the two apart; a gap of a frame puts it right. Only the first stop bit is
 looked at (the decoder checks both). A sender may be 3 % fast at 8 clocks a bit.
 
-**The trigger's place** is a whole sample (FRAC 0), 7 clocks (56 ns) after the bit's middle for every type: the receiver's own delay.
+**The trigger's place** is a whole sample (FRAC 0), 7 clocks (56 ns) after the bit's middle for every type: the receiver's own delay. The firmware takes it off.
+
+### Serial triggers: I2C
+
+FEATURES bit 13 ([gateware-i2c.md](gateware-i2c.md)); no released image has it yet; run on an HDS242S on 2026-12-25. TRG_MODE kind 7 with TRG_SERIAL bit 15 set. The two channels are SDA and SCL, 1 while idle.
+
+| TRG_SERIAL's type | Triggers at |
+|---|---|
+| 1 START | SDA's fall, repeated STARTs too |
+| 2 STOP | SDA's rise |
+| 3 repeated START | SDA's fall, with no STOP since the last START |
+| 4 address | SCL's rise at the acknowledge of the first byte after a START, when it fits |
+| 5 data | the same of any later byte, when its address fitted, the byte before it does, and its value is, by TRG_COND, 0 equal to bits 7:0, 1 not equal, 2 greater, 3 less |
+| 6 any byte | the same of either, when the address fits |
+
+- **TRG_SERIAL:** bits 7:0 the value (0 where its mask is 0), 10:8 the type, 12:11 must be 3, bit 13 only acknowledged bytes (4 to 6), bit 14 only ones that are not, bit 15 set.
+- **TRG_T2:** bits 7:0 the address byte as sent (address x 2, + 1 to read), 15:8 its mask, 23:16 the value's mask. A mask's 0 bits don't matter: address mask `FE` is read or write, `00` any.
+- **TRG_T1:** bits 7:0 the data byte before the one compared, 15:8 its mask; 0: any, or none.
+- **TRG_COUNT:** for data, the Nth byte after the address; 0 any.
+- **TRG_MODE:** bit 2 SDA's channel, SCL is the other. Bit 0: both lines upside down. **TRG_LEVEL** is SDA's level, **TRG_LEVEL2** SCL's, TRG_HYST both's.
+- TRG_HOLD as for the other kinds.
+
+**Refused:** type 0 or 7, bits 12:11 not 3, interleaved samples, AC coupling, the generator as the source.
+
+A line's change counts once it has lasted 6 clocks (48 ns). A START or STOP counts when SCL is still high 7 clocks after it. The receiver runs on between captures; a start with another T2, acknowledge,
+channel or polarity begins it afresh, and then only STARTs and STOPs count until the first START. **The trigger's place** is a whole sample, 18 after the first one past the threshold, for every type; the firmware takes them off.
 
 ### Segments
 
@@ -536,13 +561,29 @@ Measured on the HDS242S at stage 4 (2026-12-19), both halves clocked together, t
 | A (CH1) | 33, 36 | 1, 4, 5 |
 | B (CH2) | 63, 0, 1, 3 | 32, 33, 35, 36 |
 
+- Another unit's own margin at these: `tools/host/adctiming.py` ([gateware-bench.md](gateware-bench.md#a-units-adc-timing)). On the HDS242S, warm (0.25.0,
+  image 3F13C152, 2026-12-25; the phases with wrong samples, two runs each time; a cold run is open):
+
+  | Half | 9 and 15 minutes on | About 30 minutes on | Smallest clean stretch before / after phase 3 |
+  |---|---|---|---|
+  | A, two channels (CH1) | 33-37 | 32-37 | 3,625 / 3,500 ps |
+  | B, two channels (CH2) | 32-37 | 31-36 | 3,625 / 3,375 ps |
+  | A, interleaved | 33-37 | 32-37, 32-36 | 3,625 / 3,500 ps |
+  | B, interleaved | 31-36 | 31-36, 30-35 | 3,750 / 3,250 ps |
+
+  Interleaved, the data of both halves changes at the same phases, as expected below. Between the two pairs the change came about one phase (125 ps) earlier, *possibly* with
+  heat; the phases at its ends have few wrong samples (1-49), so a run may miss one. The later pair judged each level by its own noise: an error of more than 4 codes would have shown in every half.
 - Half B's data changes 32 phases, half a period, after A's: the MXT2088 has such a mode, and samples both halves at the same moment in it.
 - So the firmware takes A on the rising and B on the falling edge, at phase 3 (`FH_ADC_PHASE`, `FH_ADC_EDGES` in `src/scope_priv.h`): about 30
   phases from any change on either side, and both bytes of a word are from one moment.
 - Interleaved, half B's clock runs half a period late, so its data should change with A's again: both rising. Whether B's sample then comes
   4 ns after A's in the same word, or 4 ns before (a word late), is **open** until stage 5
   (`gw_bench.py adc order`); if before, the firmware sets ADC_CLOCK's bit 6.
-- With CH1 alone the firmware raises G3 at every timebase, as stock's `27` = 1 does, so both halves sample CH1.
+- The firmware raises G3, so that both halves sample CH1, only while it interleaves. Stock (`27` = 1) and ours to 0.24.0 did with CH1 alone at every
+  timebase. Measured on the HDS242S (2026-12-24, 1 V/div, 125 MS/s, DC in 4 mV steps from -44 to 12 mV): with the level just below code 0 every sixth
+  sample read 1 to 1.5 codes low, in 53 of 120 records with CH1 on both halves, 18 with CH1 on half A alone, 15 with CH2 on; at a mean of -0.35 codes the
+  noise was 0.7 codes against 0.51-0.56. *Likely* all the data lines switching between codes 0 and -1 couple into the input. A 4 Vpp sine reads the
+  same either way; the level moves by 0.2-0.3 codes.
 
 ## Rules for new registers
 

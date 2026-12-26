@@ -37,6 +37,7 @@ ROOT = HERE.parent
 sys.path[:0] = [str(HERE / "re"), str(HERE / "host")]
 import fpgaio  # noqa: E402
 import memdepth  # noqa: E402
+from adcbench import circular_run, held, set_phase  # noqa: E402
 
 OUT = ROOT / "out" / "bench"
 BALLS = ROOT / "gateware/constraints/balls.csv"
@@ -1277,22 +1278,6 @@ def glitches(x: list[int], guard: int = 8) -> list[int] | None:
     return [i for i, lvl in enumerate(level) if lvl is None and not masked[i]]
 
 
-def circular_run(clean: list[bool]) -> tuple[int, int]:
-    """(start, length) of the longest run of True on the circle of phases; (0, 0) for none."""
-    n = len(clean)
-    if all(clean):
-        return 0, n
-    best, start = (0, 0), None
-    for i in range(2 * n):
-        if clean[i % n]:
-            start = i if start is None else start
-            if i - start + 1 > best[1] and i - start + 1 <= n:
-                best = (start % n, i - start + 1)
-        else:
-            start = None
-    return best
-
-
 def choose(table: dict, chans: list[int]) -> tuple[tuple[int, int], int, int] | None:
     """The edges (A, B) and the clean window (start, length) common to the channels in use; the widest wins."""
     best = None
@@ -1423,22 +1408,6 @@ def adc_codes(s, a, b, rec, sleep) -> int:
         v = worst(v, say(verdict, f"CH{ch}: " + ("codes, order and steps as they should be" if verdict == SAME
                                                  else "see above")))
     return v
-
-
-def held(s, what: str, want: list[int]) -> bool:
-    """The hold still stands: the scope hasn't taken it back."""
-    got = [int(x) for x in s.query(f":DEBug:ADC:{what}?").split(",")]
-    return got[:len(want)] == want and got[-1] == 1
-
-
-def set_phase(s, p: int, sleep) -> bool:
-    s.write(f":DEBug:ADC:PHAS {p}")
-    for _ in range(20):
-        got = [int(x) for x in s.query(":DEBug:ADC:PHAS?").split(",")]
-        if got == [p, 0, 1]:
-            return True
-        sleep(0.01)
-    return False
 
 
 def centre(s, a, b, ch: int, sleep) -> bool:

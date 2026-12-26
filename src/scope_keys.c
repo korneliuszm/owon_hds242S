@@ -365,6 +365,10 @@ static bool level_midpoint(void) {
     char f;
     scope_trigger(&tr);
     if (tr.gen) return false;
+    if (tr.kind == SCOPE_TK_I2C && scope_i2c_both()) {  // both lines'
+        bool one = scope_level_mid(1), two = scope_level_mid(2);
+        return one || two;
+    }
     if (tr.ac) {
         scope_set_trigger_mv(0);
         return true;

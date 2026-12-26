@@ -4,8 +4,8 @@
     python3 tools/re/backup.py [--out DIR]       # default out/backup/<the MCU's unique ID>/
     python3 tools/re/backup.py --check DIR       # the files against their list
 
-Reads everything twice and compares: the MCU's flash (512 KB; 1 MB with FREEHDS_BOARD=HDS242S_V12), its option bytes, the data flash (8 MB) and the FPGA's
-configuration flash (2 MB), then writes SHA256SUMS. Reads only; a file already there is never replaced. Takes about
+Reads everything twice and compares: the MCU's flash (512 KB, or 1 MB: as its MCU says), its option
+bytes, the data flash (8 MB) and the FPGA's configuration flash (2 MB), then writes SHA256SUMS. Reads only; a file already there is never replaced. Takes about
 15 minutes at 500 kHz. The scope must be on; it starts again after each SPI flash. Afterwards: docs/gateware.md "When
 the hardware arrives".
 """
@@ -22,13 +22,14 @@ import mcuflash  # noqa: E402
 import spiflash  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
-FLASH, FLASH_LEN = 0x08000000, mcuflash.FLASH_SIZE  # FREEHDS_BOARD=HDS242S_V12: 1 MB
-RAM_END = 0x20018000 if mcuflash.BOARD == "HDS242S_V12" else 0x20010000
+FLASH = 0x08000000
+BOARDS = {b.flash_top - FLASH: b for b in mcuflash.BOARDS}  # by the length of their flash
+RAM_END = {mcuflash.B512K: 0x20010000, mcuflash.B1M: 0x20018000}  # stock's stack may reach it
 OPTIONS, OPTIONS_LEN = 0x1FFFF800, 16
 UNIQUE = 0x1FFFF7E8
 FPGA_START = bytes.fromhex("cc55aa33f000000600014c35")
-FILES = {"gd32f303-flash-a.bin": FLASH_LEN, "gd32f303-optbytes.bin": OPTIONS_LEN, "dataflash.bin": 0x800000,
-         "fpgaflash.bin": 0x200000}
+FILES = {"gd32f303-flash-a.bin": tuple(BOARDS), "gd32f303-optbytes.bin": (OPTIONS_LEN,), "dataflash.bin": (0x800000,),
+         "fpgaflash.bin": (0x200000,)}
 SUMS = "SHA256SUMS"
 
 
@@ -49,21 +50,24 @@ def openocd(args, script: str) -> str:
 
 def faults(files: dict[str, bytes]) -> list[str]:
     """What is wrong with the contents: an empty list for a backup worth keeping."""
-    out = [f"{n}: {len(files[n])} bytes instead of {size}" for n, size in FILES.items() if len(files[n]) != size]
+    out = [f"{n}: {len(files[n])} bytes instead of {' or '.join(map(str, sizes))}" for n, sizes in FILES.items()
+           if len(files[n]) not in sizes]
     if out:
         return out
     flash, fpga = files["gd32f303-flash-a.bin"], files["fpgaflash.bin"]
-    for base, what in ((0, "bootloader"), (mcuflash.STAGE0_BASE - FLASH, "app")):
+    board = BOARDS[len(flash)]
+    for base, what in ((0, "bootloader"), (board.stage0_base - FLASH, "app")):
         sp, reset = struct.unpack_from("<2I", flash, base)
-        if not 0x20000000 < sp <= RAM_END or not FLASH + base <= reset < FLASH + FLASH_LEN:
+        if not 0x20000000 < sp <= RAM_END[board] or not FLASH + base <= reset < board.flash_top:
             out.append(f"gd32f303-flash-a.bin: no vector table at the {what}'s place")
-    record = flash[mcuflash.REC_MODEL - FLASH:][:16].split(b"\0")[0]
+    record = flash[board.rec_model - FLASH:][:16].split(b"\0")[0]
     if not re.match(mcuflash.MODEL_RE.encode(), record):
         out.append(f"gd32f303-flash-a.bin: the record names {record!r}, not a model FreeHDS runs on (docs/models.md)")
     if not fpga.lstrip(b"\xff").startswith(FPGA_START):
         out.append("fpgaflash.bin: does not start with an EG4X20 image")
-    if fpga[0xD0000:0x190000].strip(b"\xff"):
-        out.append("fpgaflash.bin: 0xD0000-0x18FFFF is not blank, so there is no room for the golden image")
+    golden = fpga[0xD0000:0x190000].lstrip(b"\xff")  # blank, or the golden image once ours has been installed
+    if golden and not golden.startswith(FPGA_START):
+        out.append("fpgaflash.bin: 0xD0000-0x18FFFF holds something else than an EG4X20 image, so there is no room for the golden one")
     if not files["dataflash.bin"].strip(b"\xff"):
         out.append("dataflash.bin: blank")
     return out
@@ -83,7 +87,7 @@ def backup(args) -> int:
     print("MCU flash and option bytes, twice ...", flush=True)
     script = mcuflash.connect(args.speed) + f'reading {{\nhalt\necho "UID [read_memory {UNIQUE:#x} 32 3]"\n'
     for k in "ab":
-        script += (f"feed\ndump_image {{{tmp}/flash-{k}}} {FLASH:#x} {FLASH_LEN:#x}\n"
+        script += (f"feed\ndump_image {{{tmp}/flash-{k}}} {FLASH:#x} [expr {{$board_end - {FLASH:#x}}}]\n"  # as right_chip found
                    f"dump_image {{{tmp}/opt-{k}}} {OPTIONS:#x} {OPTIONS_LEN:#x}\n")
     uid = re.search(r"UID ((?:0x[0-9a-f]+ ?){3})", openocd(args, script + "}\nlet_go\nshutdown\n"))
     if not uid:

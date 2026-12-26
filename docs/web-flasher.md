@@ -92,7 +92,8 @@ spare slot*. The same path finds a scope already in the loader (a cut-short upda
   fetched and checked when the dialog opens, and the button runs `planUpdate` (`src/fw/release.ts`): `*IDN?`'s version
   against the release's, and whether the FPGA runs the release image's BUILD (as above). Only what differs is sent,
   the firmware first; a bench build (`0.21.0+bench-e6`) is not the release's firmware, and a scope in its loader gets
-  everything. Nothing differs: "Up to date", nothing sent. **Use my own files instead**: pick `app.bin`, the FPGA image,
+  everything. Nothing differs: "Up to date", nothing sent. The newer HDS242S with a 1 MB MCU takes the same `app.bin`: `update.ts` knows it by `:LOADer:LAYout?`,
+  leaves out the file's lead page and refuses a file without one ([models.md](models.md#the-1-mb-boards)); the install by probe refuses that board. **Use my own files instead**: pick `app.bin`, the FPGA image,
   or both (told apart by content: the image starts `OSGW`), shown with size, CRC-32 and SHA-256, all sent. Then
   progress with what it counts, log; the install's outcome at the end. Its state lives in its own store
   (`useFwUpdate`), which the landing page opens.

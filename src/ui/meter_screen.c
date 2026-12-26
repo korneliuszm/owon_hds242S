@@ -192,31 +192,50 @@ static int reading(const ui_meter_view_t *v, int bottom) {
 // Min, average and max: labels muted, both in the medium font. Y: the row's top; it is stats_h() tall.
 static int stats_h(const ui_meter_view_t *v) { return (v->big ? 2 : 1) * font_medium.height; }
 
-// Then the readings' count (N) when the row has room for it: placed at their widths, spread over the row
-static void stats(const ui_meter_view_t *v, int y) {
-    static const char *const labels[4] = {"MIN", "AVG", "MAX", "N"};
+static const char *const stat_labels[4] = {"MIN", "AVG", "MAX", "N"};
+typedef struct {
     char n[12];
-    const char *const values[4] = {v->min, v->avg, v->max, ui_fmt_fixed(n, (int32_t)(v->n > 999999 ? 999999 : v->n), 0)};
+    const char *values[4];
+    const gfx_font_t *f;
+    int w[4], k, gap;  // K of them shown
+} stats_t;
+
+// Then the readings' count (N) when the row has room for it: placed at their widths, spread over the row
+static void stats_fit(const ui_meter_view_t *v, uint32_t n, stats_t *s) {
+    s->values[0] = v->min, s->values[1] = v->avg, s->values[2] = v->max;
+    s->values[3] = ui_fmt_fixed(s->n, (int32_t)(n > 999999 ? 999999 : n), 0);
     int room = GFX_W - 2 * MARGIN;  // the big view's unit sits at the row's right end
     if (v->big && v->have && v->unit[0]) room -= gfx_text_width(v->unit, &font_plex_unit) + 8;
     const gfx_font_t *f = &font_medium;
-    int w[4], sum = 0, k = 4;
+    int sum = 0, k = 4;
     for (int pass = 0; pass < 2; pass++, f = &font_small) {  // the small font when three don't fit at 14 px
         sum = 0, k = 4;
         for (int i = 0; i < 4; i++) {
-            w[i] = gfx_text_width(labels[i], f) + 5 + gfx_text_width(values[i], f);
-            sum += w[i];
+            s->w[i] = gfx_text_width(stat_labels[i], f) + 5 + gfx_text_width(s->values[i], f);
+            sum += s->w[i];
         }
-        if (sum + 3 * 12 > room) sum -= w[--k];  // no room for N: left out
+        if (sum + 3 * 12 > room) sum -= s->w[--k];  // no room for N: left out
         if (sum + 2 * 12 <= room) break;
     }
-    int ty = y + stats_h(v) - f->height;
-    int gap = k > 1 ? (room - sum) / (k - 1) : 0, x = MARGIN;
-    if (gap > 40) gap = 40;  // short values stay together at the left
-    for (int i = 0; i < k; i++) {
-        int vx = gfx_text(x, ty, labels[i], f, UI_MUTED) + 5;  // label and value in one font
-        gfx_text(vx, ty, values[i], f, v->n ? UI_TEXT : UI_MUTED);
-        x += w[i] + gap;
+    s->f = f, s->k = k;
+    s->gap = k > 1 ? (room - sum) / (k - 1) : 0;
+    if (s->gap > 40) s->gap = 40;  // short values stay together at the left
+}
+
+bool ui_meter_shows_n(const ui_meter_view_t *v, uint32_t n) {
+    stats_t s;
+    stats_fit(v, n, &s);
+    return s.k == 4;
+}
+
+static void stats(const ui_meter_view_t *v, int y) {
+    stats_t s;
+    stats_fit(v, v->n, &s);
+    int ty = y + stats_h(v) - s.f->height, x = MARGIN;
+    for (int i = 0; i < s.k; i++) {
+        int vx = gfx_text(x, ty, stat_labels[i], s.f, UI_MUTED) + 5;  // label and value in one font
+        gfx_text(vx, ty, s.values[i], s.f, v->n ? UI_TEXT : UI_MUTED);
+        x += s.w[i] + s.gap;
     }
 }
 
