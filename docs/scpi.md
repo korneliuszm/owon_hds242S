@@ -30,7 +30,7 @@ The scope's settings, trigger, record and measurements are OpenOSC's ([below](#o
 | `:TRIGger:COUPling DC\|AC\|LFReject`, `?` | Trigger coupling, as the menu; reply `DC`, `AC`, `LFR`. `LFReject` (Keysight's word) takes what is slower than about 39 kHz out of the trigger: our gateware only, `-241` under stock's ([gateware-firmware.md](gateware-firmware.md#trigger-coupling)) |
 | `:TRIGger:HOLDoff <time>`, `?` | Trigger > Holdoff (our gateware only; after Rigol's naming, OpenOSC has none: see the note below the table): a trigger counts only that long after the last that counted, 0 (off) to 1 s, in the trigger's samples (8 ns, interleaved 4, rounded up); reply in seconds, 10 significant digits. Past the range `-222`; other than 0 under stock's gateware `-241` |
 | `:TRIGger:NEDGe:EDGE <n>`, `?` | Trigger > Count (our gateware only; after Rigol's naming, see the note below the table): the Nth edge's N, 1-65535 (default 2); outside `-222`, under stock `-241` |
-| `:ACQuire:TYPE NORMal\|PEAK\|HRESolution\|AVERage`, `?` | Acquire > Mode: sample, peak detect or (our gateware only) high resolution or averaging (Rigol's and Keysight's names: OpenOSC has none; reply `NORM`, `PEAK`, `HRES` or `AVER`; the last two `-241` under a gateware without them; `src/menu_scpi.c`, as are the rows below) |
+| `:ACQuire:TYPE NORMal\|PEAK\|HRESolution\|AVERage`, `?` | Acquire > Mode: sample, peak detect or (our gateware only) high resolution or averaging (Rigol's and Keysight's names: OpenOSC has none; high resolution is a CIC2 filter where the FPGA image has it, else the mean: [gateware-cic.md](gateware-cic.md#the-firmwares-part); reply `NORM`, `PEAK`, `HRES` or `AVER`; the last two `-241` under a gateware without them; `src/menu_scpi.c`, as are the rows below) |
 | `:ACQuire:COUNt <n>`, `?` | Acquire > Averages, Keysight's name: 2, 4, 8, 16 or 32 captures (8 at first), in any mode; another number `-222`, a gateware without averaging `-241`. After `SING` with `AVER` the scope stops with that many in |
 | `:TRIGger:OUTPut OFF\|COMP\|GEN`, `?` | Trigger > Trigger out (our gateware with it only, else `-241`, but `OFF?`; our own names, as a 4000X has no choice of connector): the compensation terminal or Gen Out. `GEN` while the generator's output is on, or with `TRIG:EDGE:SOUR WGEN`: `-221`; without a generator or its calibration `-241`. It switches nothing on: `OUTP ON` then starts the pulse, up in 2 to 3.5 s and down in 0.7 s (`OUTP?` and `?` answer what was asked at once; until it is down `LEVel` and `POLarity` are refused, `-221`), and `SOUR:*` is kept for later |
 | `:TRIGger:OUTPut:SIGNal TRIGgers\|WAVEgen`, `?` | What the terminal carries: a pulse a trigger, or the generator's cycle (`TRIG`, `WAVE`; Keysight's words) |
@@ -190,7 +190,7 @@ all serial ports**.
 | `TFOR`, `TRIG:FORC` | Force trigger: one frame now without a trigger (FPGA reg `30`); a waiting Single capture completes and stops. Refused `-221` while stopped |
 | `TRIG:STAT?` | `STOP`, `AUTO`, `TD` (triggered), `WAIT` |
 | `TRIG:SWE`, `TRIG:EDGE:SOUR\|SLOP\|LEV`, `TRIG:POS` | `AUTO\|NORM\|SING`, `CHAN1\|CHAN2\|WGEN` (the generator's cycle, Keysight's word: `-241` without it, `-221` with a type other than `EDGE` and `NTH` or with `TRIG:OUTP GEN`), `POS\|NEG\|EITHer` (reply `POS`, `NEG`, `EITH`), volts at the tip, percent (50 - h/3). Either edge is ours in Keysight's word (OpenOSC has none): our gateware's `EDGE` and `RUNT` types only, `-241` under stock's, `-221` with another type, whose choice makes it `POS`. A sweep sent while stopped leaves the stored record and acts at `RUN`, as OpenOSC's does (until 2026-12-20 it started the scope); running it acts at once. `SING` arms at any time |
-| `TRIG:MODE EDGE\|PULSe\|RUNT\|SLOPe\|WINDow\|TIMeout\|NEDGe\|SBUS1`, `?` | the trigger type, reply `EDGE`, `PULS`, `RUNT`, `SLOP`, `WIND`, `TIM`, `NEDG`, `SBUS1`. `SBUS1` (Keysight's word) is the [UART trigger](#uart-trigger), `-241` with an FPGA image without it. OpenOSC's four; window, timeout and Nth edge are ours (after Rigol's naming, OpenOSC has none: [unverified](#scope)). All but `EDGE` need our gateware (under stock `-241`, as is `VID` always); any other word `-224`. `RUNT` is taken whatever `TRIG:WHEN` holds: our runt has no width condition and ignores it (only `TRIG:WHEN` other than `ANY` while `RUNT` is set is `-221`, below) |
+| `TRIG:MODE EDGE\|PULSe\|RUNT\|SLOPe\|WINDow\|TIMeout\|NEDGe\|UART\|I2C`, `?` | the trigger type, reply `EDGE`, `PULS`, `RUNT`, `SLOP`, `WIND`, `TIM`, `NEDG`, `UART`, `I2C`. The last two are the [UART trigger](#uart-trigger) and the [I2C trigger](#i2c-trigger): `-241` with an FPGA image without it. OpenOSC's four; window, timeout and Nth edge (after Rigol's naming, OpenOSC has none: [unverified](#scope)), UART and I2C are ours. All but `EDGE` need our gateware (under stock `-241`, as is `VID` always); any other word `-224`. `RUNT` is taken whatever `TRIG:WHEN` holds: our runt has no width condition and ignores it (only `TRIG:WHEN` other than `ANY` while `RUNT` is set is `-221`, below) |
 | `TRIG:POL POS\|NEG\|EITHer`, `?` | OpenOSC's polarity of the qualified types: the same setting as `TRIG:EDGE:SLOP`, `EITHer` with `RUNT` only (a pulse's or runt's polarity, the window's enter or exit, the slope's way, the level a timeout waits in) |
 | `TRIG:WHEN GREater\|LESS\|INSide\|OUTSide\|ANY`, `?` | OpenOSC's time condition of a pulse width or slope, strict: longer than the lower time, shorter than the upper, between, outside, any; reply `GRE`, `LESS`, `INS`, `OUTS`, `ANY`. Our gateware only (`-241` under stock). Inside and Outside take the limits in either order, as OpenOSC. With `RUNT` set, any but `ANY` is `-221`: the runt has no width condition (provisional, 2026-12-19: chosen for the owner, to confirm), and the setting is ignored for it |
 | `TRIG:TIME:LOW\|UPP <time>`, `?` | OpenOSC's lower and upper times, 1 ns to 1 s (else `-222`), default 1 us and 10 us, taken in the trigger's samples (8 ns, interleaved 4); reply in seconds, 10 significant digits (every ns up to 1 s). The lower is also the timeout's time and the Nth edge's idle time. In Auto the scope's own trigger waits that time more (and the holdoff), so a real one can come first. Our gateware only |
@@ -330,24 +330,60 @@ that we have not built `-241`.
 
 ### UART trigger
 
-`TRIG:MODE SBUS1` triggers on a serial line's bytes: our gateware from the image with FEATURES bit 10 on, else every setting here is `-241`
-(`src/sertrig.c`; since 2026-12-23, run on an HDS242S). OpenOSC has no such trigger, so the names are Keysight's (4000X, `:SBUS<n>:UART:TRIGger:*`), for
-one line. `SBUS1` is the only bus (another number `-224`).
+`TRIG:MODE UART` triggers on a serial line's bytes: our gateware from the image with FEATURES bit 10 on, else every setting here is `-241`
+(`src/sertrig.c`; since 2026-12-23, run on an HDS242S). OpenOSC has no such trigger. The names go with the
+decoder's `DEC:UART`; what follows `UART:` is Keysight's (4000X), for one line. 0.24.0 and 0.25.0 had other names ([changelog](../CHANGELOG.md)).
 
 | Command | Reply / effect |
 |---|---|
-| `:SBUS1:UART:TRIGger:TYPE RSTArt\|RSTOp\|RDATa\|PARityerror\|FRAMing`, `?` | The event: a start bit, a stop bit, a byte (default), a wrong parity bit, a stop bit that is low (`FRAMing` is ours). Reply `RSTA`, `RSTO`, `RDAT`, `PAR`, `FRAM`. Keysight's `T...` types, for a second line, and `RD0`, `RD1`, `RDX`, for a ninth bit, are `-224` |
-| `:SBUS1:UART:TRIGger:QUALifier EQUal\|NOTequal\|GREaterthan\|LESSthan`, `?` | With `RDATa`: how the byte compares with `DATA` (default `EQU`). Reply `EQU`, `NOT`, `GRE`, `LESS` |
-| `:SBUS1:UART:TRIGger:DATA <value>`, `?` | The value, 0-255 (default 0): decimal, `#H0D`, `#B1101`, or in quotes a character (`"A"`) or its name (`"CR"`; `NUL` to `US`, `SP`, `DEL`). Reply decimal. Past 255 `-222`, a name it doesn't know `-224` |
-| `:SBUS1:UART:TRIGger:BURSt OFF\|<n>`, `?` | The event counts only in the Nth frame after a silence of `IDLE`, 1-4096 (default `OFF`: any frame) |
-| `:SBUS1:UART:TRIGger:IDLE <time>`, `?` | That silence, 1 us to 10 s in whole us (default 1 ms), reply in seconds |
-| `:SBUS1:UART:TRIGger:BASE ASCii\|HEX`, `?` | How the menu shows the value (default `HEX`, reply `ASC` or `HEX`) |
-| `:SBUS1:UART:TRIGger:STATus?` | Ours: whether it can trigger, and the baud rate it uses. `OK,115200`; `NOBAUD,0` with `DEC:UART:BAUD AUTO` until a decode has found the rate; `TOOFAST,<baud>` above 15.6 Mbaud; `NOPARITY,<baud>` for `PARityerror` with `DEC:UART:PAR NONE`, which never triggers. With `NOBAUD` and `TOOFAST` the start bit's edge triggers in its place. With `AUTO` in `TRIG:SWE NORM` a rate that is no longer the line's stays until a record comes: `TRIG:FORC`, or `DEC:UART:BAUD AUTO` again |
+| `:TRIGger:UART:TYPE RSTArt\|RSTOp\|RDATa\|PARityerror\|FRAMing`, `?` | The event: a start bit, a stop bit, a byte (default), a wrong parity bit, a stop bit that is low (`FRAMing` is ours). Reply `RSTA`, `RSTO`, `RDAT`, `PAR`, `FRAM`. Keysight's `T...` types, for a second line, and `RD0`, `RD1`, `RDX`, for a ninth bit, are `-224` |
+| `:TRIGger:UART:QUALifier EQUal\|NOTequal\|GREaterthan\|LESSthan`, `?` | With `RDATa`: how the byte compares with `DATA` (default `EQU`). Reply `EQU`, `NOT`, `GRE`, `LESS` |
+| `:TRIGger:UART:DATA <value>`, `?` | The value, 0-255 (default 0): decimal, `#H0D`, `#B1101`, or in quotes a character (`"A"`) or its name (`"CR"`; `NUL` to `US`, `SP`, `DEL`). Reply decimal. Past 255 `-222`, a name it doesn't know `-224` |
+| `:TRIGger:UART:BURSt OFF\|<n>`, `?` | The event counts only in the Nth frame after a silence of `IDLE`, 1-4096 (default `OFF`: any frame) |
+| `:TRIGger:UART:IDLE <time>`, `?` | That silence, 1 us to 10 s in whole us (default 1 ms), reply in seconds |
+| `:TRIGger:UART:BASE ASCii\|HEX`, `?` | How the menu shows the value (default `HEX`, reply `ASC` or `HEX`) |
+| `:TRIGger:UART:STATus?` | Ours: whether it can trigger, and the baud rate it uses. `OK,115200`; `NOBAUD,0` with `DEC:UART:BAUD AUTO` until a decode has found the rate; `TOOFAST,<baud>` above 15.6 Mbaud; `NOPARITY,<baud>` for `PARityerror` with `DEC:UART:PAR NONE`, which never triggers. With `NOBAUD` and `TOOFAST` the start bit's edge triggers in its place. With `AUTO` in `TRIG:SWE NORM` a rate that is no longer the line's stays until a record comes: `TRIG:FORC`, or `DEC:UART:BAUD AUTO` again |
 
 The line's format has no commands here: baud rate, data bits, parity and polarity are the decoder's (`DEC:UART:*`), also while decoding is off or on
 another protocol. With `DEC:PROT RS232` the line idles low whatever `DEC:UART:POL` says; `RS485` and `MODBUS` use `DEC:RS485:POL` (on CH1 - CH2,
 a trigger on CH2 takes the inverse); `LIN` is 8N1. The channel and the level are the trigger's own (`TRIG:EDGE:SOUR`, not `WGEN`: `-221`, and `TRIG:EDGE:LEV`).
 `TRIG:COUP` is kept but not used: the trigger is DC, with a level of its own beside the AC one. `TRIG:HOLD` and `TRIG:EDGE:NREJ` work as with the other types.
+
+### I2C trigger
+
+`TRIG:MODE I2C` triggers on an I2C bus: our gateware from the image with FEATURES bit 13 on, else every setting here is
+`-241` (`src/sertrig.c`; checked on an HDS242S). OpenOSC has no such trigger. What follows `I2C:` is Keysight's (4000X)
+where it has a name; the rest are ours. SDA is on the decoder's channel, SCL on the other.
+
+| Command | Reply / effect |
+|---|---|
+| `:TRIGger:I2C:TYPE STARt\|STOP\|RESTart\|ADDRess\|DATA\|NACKnowledge`, `?` | The event: a START (default; repeated ones too), a STOP, a repeated START, an address, a data byte (`DATA` is ours), any byte, address or data, that nobody acknowledged. Reply `STAR`, `STOP`, `REST`, `ADDR`, `DATA`, `NACK`. Keysight's others are `-224`, see below |
+| `:TRIGger:I2C:PATTern:ADDRess <value>`, `?` | The 7-bit address, 0-127, or `-1` any (default). For `ADDRess`, `DATA` and `NACKnowledge` |
+| `:TRIGger:I2C:DIRection READ\|WRITe\|EITHer`, `?` | Ours: the address's read or write bit (default `EITH`), for the same three. Reply `READ`, `WRIT`, `EITH` |
+| `:TRIGger:I2C:PATTern:DATA <value>`, `?` | With `DATA`: the byte's value, 0-255, or `-1` any (default) |
+| `:TRIGger:I2C:PATTern:DATa2 <value>`, `?` | With `DATA`: the byte right after it, or `-1` none (default). The trigger is then at this second byte |
+| `:TRIGger:I2C:QUALifier EQUal\|NOTequal\|GREaterthan\|LESSthan`, `?` | How the byte compares with its value (default `EQU`). With `DATa2` set it is `DATa2`'s, and `DATA` has to be equal. Reply `EQU`, `NOT`, `GRE`, `LESS` |
+| `:TRIGger:I2C:PATTern:ADDRess\|DATA\|DATa2:MASK <mask>`, `?` | Ours: the bits compared, 0-127 or 0-255, reply decimal. A value sets all of them, `-1` none; send the mask after its value |
+| `:TRIGger:I2C:BYTE ANY\|<n>`, `?` | Ours, with `DATA`: only the Nth byte after the address, 1-4096 (default `ANY`); with `DATa2` set, `DATA`'s place |
+| `:TRIGger:I2C:ACKNowledge ANY\|ACK\|NACK`, `?` | Ours, with `ADDRess` and `DATA`: only acknowledged ones, or only ones that are not (default `ANY`) |
+| `:TRIGger:I2C:STATus?` | Ours: whether it can trigger, and SDA's channel. `OK,CHAN1`; `ONECHAN,CHAN1` with a channel off: then the falling edge of the other one, by its own trigger level, triggers in its place |
+
+**Values** are decimal, `#H50`, `#B1010000`, `0x50` or in quotes `"0x50"` (Keysight's form); its `0xFFFFFFFF` is `-1`. The reply is decimal, `-1` for any.
+Past the range `-222`. **The trigger is at** SDA's edge of a START or STOP, and at SCL's rising edge of the acknowledge bit of an address or a byte.
+
+Keysight's other types, and what gives them here:
+
+| Keysight | Here |
+|---|---|
+| `ANACk`, `DNACk` | `ADDRess` or `DATA` with `ACKNowledge NACK` |
+| `READ7`, `WRITe7` | `DATA` with `BYTE 1`, `DIRection READ` or `WRITe` |
+| `R7Data2`, `W7Data2` | the same with `PATTern:DATa2` |
+| `READEprom` | `DATA` with `DIRection READ` |
+| `WRITe10` | none: `ADDRess` finds a 10-bit address's first byte only (`#H78` to `#H7B`, `WRITe`) |
+
+SDA's channel is the decoder's `DEC:I2C:SDA`, also while decoding is off or on another protocol. `TRIG:MODE I2C` with a channel off is `-221`. As it
+chooses I2C, each line with a signal gets its trigger level in the middle of its swing. After that the levels are `TRIG:EDGE:LEV`'s of the
+channel `TRIG:EDGE:SOUR` names, which has no other meaning for this trigger. `TRIG:COUP` is kept but not used; `TRIG:HOLD` and `TRIG:EDGE:NREJ` work as with the other types.
 
 ## Decode log
 
@@ -419,7 +455,7 @@ the gain of ADC half B in 1/1024 and a `D0` trim is refused (2026-12-19).
 | `SYST:CAL:GAIN`, `:GAIN:PROCeed`, `:GAIN:SAVE`, `:INTerleave` | `-241`: no gain calibration (we never write calibration) and no ZT703S interleave offset |
 | `:SYSTem:TRIM:MESSage?` | Why the last run stopped (`CH2 500mV: signal on the input; (12 counts peak-peak); Disconnect it and retry`, `CH1 10mV: no signal; Connect Gen Out to CH1`) or what it did (`Zero offsets stored; largest reading left 0.21 counts`); lines joined with `; ` |
 | `:SYSTem:TRIM:CLEar` | The zero and `5A` trims to zero (stock's registers); `B3` and `D0` trims are left; `-200` while a step runs |
-| `:SYSTem:TRIM:UNIT?` | This unit's trim tag, six hex digits (FNV-1a of its calibration record at `0x0807D800`): trims carry it; trims tagged with another unit are not applied at boot and `:DEBug:ILV` and the steps refuse them. Untagged trims (set before the tag existed) are accepted and tagged |
+| `:SYSTem:TRIM:UNIT?` | This unit's trim tag, six hex digits (FNV-1a of its calibration record at `0x0807D800`, on a 1 MB MCU `0x080FD000`): trims carry it; trims tagged with another unit are not applied at boot and `:DEBug:ILV` and the steps refuse them. Untagged trims (set before the tag existed) are accepted and tagged |
 | `:SYSTem:TRIM:RESults?` | Ten entries joined with `;`, 10 mV first, each `<zero CH1>,<zero CH2>,<5A>,<offset CH1>,<offset CH2>,<noise CH1>,<noise CH2>,<image before>,<image after>,<flags>`: the stored zero trims (position DAC units) and `5A` trims, the offsets they remove (tenths of a millivolt at the BNC, from the DAC's size in the unit's record), then from the runs since power-on the peak-peak noise of each quiet input in counts (0: not measured), the image at `5A` 0 and at the trim in tenths of a dB below the tone (`32767`: not measured) and flags 1 zero measured, 2 image measured, 4 `5A` copied from a neighbour, 8 at its limit |
 
 A step ends with the scope's settings, the generator and the trims as they were (a refusal, `SYST:CAL:ABOR`, a screen change or

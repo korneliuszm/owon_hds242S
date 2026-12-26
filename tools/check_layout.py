@@ -45,28 +45,35 @@ def assignments(path: Path) -> dict:
     return ns
 
 
+def compare(fname: str, theirs: dict, layout: dict, least: int) -> int:
+    """How many of THEIRS differ from layout.h; a name without a board's suffix may be its 512 KB one (gd32.ts, which
+    installs on that board alone)."""
+    pairs = [(k, k if k in layout else k + "_512K") for k in sorted(theirs)]
+    pairs = [(k, n) for k, n in pairs if n in layout]
+    bad = 0
+    if len(pairs) < least:
+        print(f"{fname}: shares {len(pairs)} layout constants (expected {least})")
+        bad += 1
+    for k, n in pairs:
+        if theirs[k] != layout[n]:
+            print(f"{fname}: {k} = {theirs[k]:#x}, layout.h's {n} is {layout[n]:#x}")
+            bad += 1
+    if not bad:
+        print(f"{fname}: {len(pairs)} constants agree")
+    return bad
+
+
 def main() -> int:
     bad = 0
     layout = {k: v for k, v in L.parse().items() if k.isupper()}
     for name in ("app", "loader", "stage0"):
         text = (ROOT / "ld" / f"{name}.ld.in").read_text()
         code = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
-        if '#include "layout.h"' not in code or re.search(r"0x0[0-9A-Fa-f]{7}\b", code):
+        if not re.search(r'#include "(layout|stage0/stage0_board)\.h"', code) or re.search(r"0x0[0-9A-Fa-f]{7}\b", code):
             print(f"ld/{name}.ld.in: must take its addresses from layout.h")
             bad += 1
-    copies = [("tools/re/mcuflash.py", ROOT / "tools" / "re" / "mcuflash.py"),
-              ("tools/oscupdate.py", ROOT / "tools" / "oscupdate.py")]
-    for fname, path in copies:
-        theirs = assignments(path)
-        shared = sorted(set(theirs) & set(layout))
-        if not shared:
-            print(f"{fname}: shares no layout constant (expected some)")
-            bad += 1
-        for k in shared:
-            if theirs[k] != layout[k]:
-                print(f"{fname}: {k} = {theirs[k]:#x}, layout.h says {layout[k]:#x}")
-                bad += 1
-        print(f"{fname}: {len(shared)} constants agree" if shared else "")
+    for fname, least in (("tools/re/mcuflash.py", 26), ("tools/oscupdate.py", 14)):
+        bad += compare(fname, assignments(ROOT / fname), layout, least)
     # The updaters refuse a loader of another layout by its number: both must name the one layout.h gives
     for fname, names in (("tools/oscupdate.py", assignments(ROOT / "tools" / "oscupdate.py")),
                          ("flasher/src/fw/update.ts", dict(re.findall(r"^export const (LAYOUT_NUMBER) = (\d+);",
@@ -75,21 +82,13 @@ def main() -> int:
             print(f"{fname}: LAYOUT_NUMBER {names.get('LAYOUT_NUMBER')}, layout.h says {layout['LAYOUT_NUMBER']}")
             bad += 1
     # The browser flasher's USB updater and SWD installer (TypeScript): `export const NAME = <number>;`
-    for ts, least in (("flasher/src/fw/update.ts", 5), ("flasher/src/swd/gd32.ts", 20)):
+    for ts, least in (("flasher/src/fw/update.ts", 15), ("flasher/src/swd/gd32.ts", 20)):
         if os.environ.get("FREEHDS_BOARD", "HDS25S") != "HDS25S":  # the flasher serves the HDS25S layout only; on
             print(f"{ts}: not ported to this board (it refuses the unit: no model at its record address)")
             continue  # another board its record read finds no model, so it refuses the unit
         theirs = {m[1]: int(m[2], 0) for m in re.finditer(r"^export const ([A-Z0-9_]+) = (0x[0-9a-fA-F]+|\d+);",
                                                           (ROOT / ts).read_text(), re.M)}
-        shared = sorted(set(theirs) & set(layout))
-        if len(shared) < least:
-            print(f"{ts}: shares {len(shared)} layout constants (expected {least})")
-            bad += 1
-        for k in shared:
-            if theirs[k] != layout[k]:
-                print(f"{ts}: {k} = {theirs[k]:#x}, layout.h says {layout[k]:#x}")
-                bad += 1
-        print(f"{ts}: {len(shared)} constants agree")
+        bad += compare(ts, theirs, layout, least)
     # The boards the two SWD installers accept: one rule
     res = [re.search(r'^(?:export const )?MODEL_RE = "([^"]+)"', (ROOT / f).read_text(), re.M)
            for f in ("tools/re/mcuflash.py", "flasher/src/swd/gd32.ts")]

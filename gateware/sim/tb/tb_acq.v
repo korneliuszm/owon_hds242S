@@ -10,7 +10,7 @@ module tb_acq;
     reg               wr, rd_end, rd_busy;
     reg        [7:0]  wa, ra;
     reg        [15:0] wd;
-    reg        [15:0] s;
+    reg        [15:0] s = 0;
     wire              we, r_ok, r_wrap;
     wire       [AW-1:0] waddr, first, raddr;
     wire       [8:0]  r_unit;
@@ -95,9 +95,13 @@ module tb_acq;
         if (playing) n = n + 1;
     end
     // A count in the shown record's points: the samples a high-resolution sum takes, below 256
-    integer    u_want, u_bad = 0, u_small = 0;
+    // to the filter's order
+    integer    u_want, u_n, u_bad = 0, u_small = 0;
     always @(negedge clk) if (r_new && !rst) begin
-        u_want = settings[1] * ((settings[0] & 3) == 1 ? 1 : 2);
+        u_n = settings[1] * ((settings[0] & 3) == 1 ? 1 : 2);
+        u_want = u_n;
+        if (u_n < 256 && settings[17][9:8] > 0) u_want = u_want * u_n;
+        if (u_n < 256 && settings[17][9:8] > 1) u_want = u_want * u_n;
         if (!settings[0][5] || u_want > 256) u_want = 256;
         if (r_unit !== u_want[8:0]) u_bad = u_bad + 1;
         if (u_want < 256) u_small = u_small + 1;
@@ -241,6 +245,7 @@ module tb_acq;
             get(`R_ACQ_COUNT0, k);
             get(`R_ACQ_COUNT1, i);
             $fwrite(fo, " %h %h %0d", i[15:0], k[15:0], r_wrap);
+            read(`R_ACQ_PLACE);
             if (settings[0][6]) $fwrite(fo, " %h %h %h %h %h", mid[0], mid[1][15:0], mid[2][15:0], mid[3][15:0],
                                        mid[4][15:0]);
             ra = `R_ACQ_STATUS;

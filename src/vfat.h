@@ -35,9 +35,9 @@ enum {
 };
 
 #define VFAT_INFO_SIZE 1024U
-#define VFAT_SETTINGS_SIZE 2048U  // about 1,040 bytes of text (settings_text), with room for more keys
+#define VFAT_SETTINGS_SIZE 4096U
 #define VFAT_LOG_SIZE 2048U
-#define VFAT_CAL_SIZE 12288U  // CALBIN_BASE-FLASH_TOP (layout.h)
+#define VFAT_CAL_SIZE 12288U  // CALBIN_SIZE (layout.h): Owon's pages at the end of flash
 
 // The files of one mount. The four fixed ones always exist; meter log i when mseq[i] is not 0 and it has a size
 // (METER<mseq mod 1000>.CSV); shot i when seq[i] is not 0 (SHOT<seq mod 10000>.PNG, maybe empty), and its

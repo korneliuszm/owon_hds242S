@@ -1,11 +1,12 @@
 """The flash layout and the on-flash formats, read from src/layout.h (the single source of truth) for the tools.
 
-    import oslayout as L;  L.APP_BASE, L.slot_header(version, image), L.vectors_ok(img, base) ...
+    import oslayout as L;  L.COMMIT_PAGE, L.BOARD_1M.app_base, L.slot_header(version, image), L.vectors_ok(img, base) ...
 """
 import os
 import re
 import struct
 import zlib
+from dataclasses import dataclass
 from pathlib import Path
 
 LAYOUT_H = Path(__file__).resolve().parent.parent / "src" / "layout.h"
@@ -72,6 +73,20 @@ LOADER_VERSION = _L["LOADER_VERSION_DEFAULT"]
 SLOT_BASES = (_L["SLOT_A_BASE"], _L["SLOT_B_BASE"])
 
 
+@dataclass(frozen=True)
+class Board:
+    """What differs between the two boards (src/boardmap.c's table, for the tools)."""
+    name: str
+    stage0_base: int
+    stage0_version: int
+    app_base: int
+    app_max: int
+
+
+BOARD_512K, BOARD_1M = (Board(f"{n} KB" if s == "512K" else f"{n} MB", *(_L[f"{k}_{s}"] for k in (
+    "STAGE0_BASE", "STAGE0_VERSION", "APP_BASE", "APP_MAX"))) for s, n in (("512K", 512), ("1M", 1)))
+
+
 def vectors_ok(img: bytes, base: int, length: int | None = None) -> bool:
     length = len(img) if length is None else length
     sp, reset = struct.unpack_from("<II", img)
@@ -119,6 +134,18 @@ def stage0_tag(page: bytes) -> int:
         return 1
     magic, version = struct.unpack_from("<II", page, off)
     return version if magic == _L["STAGE0_TAG_MAGIC"] else 1
+
+
+def lead_ok(app: bytes) -> bool:
+    """APP is an app.bin for both boards: its lead page has our tag, the image after it its own, both start the same
+    way, and the page does not pass for a 1 MB board's stage 0 (boardmap.c)."""
+    size, link = _L["LEAD_SIZE"], _L["APP_LINK_BASE"]
+    if len(app) < size + _L["APP_TAG_OFF"] + 8:
+        return False
+    return (struct.unpack_from("<3I", app, _L["LEAD_TAG_OFF"]) == (_L["LEAD_TAG_MAGIC"], _L["LEAD_VERSION"], link)
+            and struct.unpack_from("<2I", app, size + _L["APP_TAG_OFF"]) == (_L["APP_TAG_MAGIC"], link)
+            and app[:8] == app[size:size + 8] and vectors_ok(app[size:], link)
+            and struct.unpack_from("<I", app, _L["STAGE0_TAG_OFF"])[0] != _L["STAGE0_TAG_MAGIC"])
 
 
 def commit_record(app: bytes) -> bytes:

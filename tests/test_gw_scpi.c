@@ -26,6 +26,7 @@
 #include "scope_hw.h"
 #include "scope_priv.h"
 #include "scpi.h"
+#include "sertrig.h"
 #include "trigout.h"
 #include "usb.h"
 #include "wav_calc.h"
@@ -65,6 +66,7 @@ void log_printf(const char *fmt, ...) {
 // The rest of the main image as zoyi_scpi.c sees it: the scope screen, no key, the record buffer free
 bool res_acq_may_hold(void) { return true; }
 uint16_t keys_code(void) { return KEYS_IDLE; }
+void sertrig_poll(void) {}
 void uart_link_poll(void) { gw_run_us(10); }  // the lease's wait polls it: the model's time passes there
 enum app_mode modes_current(void) { return MODE_SCOPE; }
 bool modes_set(enum app_mode m, uint32_t now) {

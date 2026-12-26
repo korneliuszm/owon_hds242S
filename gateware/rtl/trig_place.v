@@ -1,10 +1,10 @@
-// Where the trigger sits past the start of its word, in 1/256 trace point: (256 sub + 256 lane - back) / clocks a point,
+// Where the trigger sits past the start of its word, in 1/256 trace point: (128 sub2 + 256 lane - back) / clocks a point,
 // towards 0 as the firmware's own trig_of. A serial division, 14 clocks after go; the place before holds until then.
 module trig_place (
     input                    clk,
     input                    rst,
     input                    go,        // a record is complete, the rest in step with it
-    input             [24:0] sub,       // clocks into the word's window
+    input             [25:0] sub2,      // half clocks into the word's window
     input                    lane,      // interleaved: half B's sample, half a clock on
     input              [7:0] back,
     input             [24:0] per,       // clocks a point, DIV or twice it
@@ -24,7 +24,7 @@ module trig_place (
     always @(posedge clk) begin
         {s1, s2} <= {go, s1};
         if (go) begin
-            num <= $signed({1'b0, sub, 8'd0}) + $signed({25'd0, lane, 8'd0}) - $signed({26'd0, back});
+            num <= $signed({1'b0, sub2, 7'd0}) + $signed({25'd0, lane, 8'd0}) - $signed({26'd0, back});
             d   <= per;
         end
         if (s1) begin

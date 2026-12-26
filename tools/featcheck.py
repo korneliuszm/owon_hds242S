@@ -3,19 +3,20 @@
 trigger kinds, holdoff, high resolution, peak detect, roll, the reference traces, the captures a second with what the
 screen and its extremes show of them, a picture after Stop, persistence, zooming a stopped record, Amplitude, the edge
 trigger's either slope, noise reject and coupling, WAV:VIEW? as a panel asks for it, a rare pulse dim beside the last
-capture, averaging, segments, the generator's cycle as the trigger's source and the UART trigger.
+capture, averaging, segments, the generator's cycle as the trigger's source, the UART trigger and the I2C trigger.
 
     featcheck.py [--only NAME ...] [--hold SECONDS] [--probe 1|10]
 
     NAME: record pulse runt window slope timeout nth holdoff hires peak roll ref
-          live extremes keep persist zoom amplitude trigger view dim average segments wgen serial
+          live extremes keep persist zoom amplitude trigger view dim average segments wgen serial i2c
 
 --hold leaves each group's last signal and settings on the screen that long, for a look: live ends on a running square
 with rare pulses.
 
 One connection for all: a 1X probe from Gen Out to CH1 (at 10X with --probe 10, which
 serial's 10 Mbaud needs; wgen's delay is judged at 1X only). Hands-off, about seven minutes, over USB (the generator's tables
-can't be loaded over BLE). Every trigger is on CH1 at mid-signal, with the whole signal on the screen. Each trigger kind
+can't be loaded over BLE). i2c's events need Gen Out on CH2 too (a T piece, a second probe like the first; with
+--only i2c, as record wants CH2 open), else only a START and what must not trigger. Every trigger is on CH1 at mid-signal, with the whole signal on the screen. Each trigger kind
 has cases it must trigger on, where several records must show what the kind promises at t = 0, and cases it must not.
 The settings, the host's generator table and the references shown are put back, the output is off at the end.
 
@@ -137,7 +138,6 @@ def pulses(shortest):
 
 
 UART_TEXT = b"UART-ok!"  # eight different bytes, o the highest and ! the lowest
-UART_LATE = 56e-9  # the UART trigger's place after its bit's middle (docs/gateware-registers.md "Serial triggers")
 
 
 def uart(gap=200, parity=False, bad=None, low=False):
@@ -151,9 +151,20 @@ def uart(gap=200, parity=False, bad=None, low=False):
     return 4095 - c if low else c
 
 
+I2C_Q, I2C_BYTES = 0.625e-6, 4  # a quarter of a bit (400 kHz); the address byte 00 and three data bytes, all zeros
+
+
+def i2c():
+    """A bus from one output: SDA's level is above SCL's, so of the lines' states low, middle and high are both low, SCL alone
+    high, both high. That does STARTs, STOPs and zeros, which nobody has to acknowledge: it is one. 2 points a quarter."""
+    q = [2] * 16 + [1, 0] + [0, 1, 1, 0] * 9 * I2C_BYTES + [0, 1] + [2] * 30
+    return np.repeat(np.array(q), 2) * 4095 // 2
+
+
 # FEATURES (0F) bits, and registers no command reads (docs/gateware-registers.md)
-F_SEGMENTS, F_BRIGHT, F_AVERAGE, F_TRGOUT, F_SERIAL = 32, 64, 128, 256, 1024
-AVG_COUNT, TRG_GEN_DELAY = 41, 62
+F_SEGMENTS, F_BRIGHT, F_AVERAGE, F_TRGOUT, F_SERIAL, F_I2C, F_CIC2 = 32, 64, 128, 256, 1024, 8192, 16384
+SCRATCH, ACQ_SHIFT, AVG_COUNT, TRG_GEN_DELAY = 9, 24, 41, 62
+HRES_MEAN = 0x4D4E  # in SCRATCH: high resolution stays the mean (scope_hw_fh.c)
 
 
 # --- reading records ---
@@ -440,12 +451,12 @@ def nth_at_0(n, idle):
 
 
 def frame_at_0(bit, want, bad="", parity=False, start=False, low=False, off=None):
-    """The frame whose stop bit (START: start bit) has its middle UART_LATE before t = 0, read from the record: its byte
-    is in WANT, and BAD ("parity", "stop") is what is wrong with it. OFF collects how far from there the middle is."""
+    """The frame whose stop bit (START: start bit) has its middle at t = 0, read from the record: its byte is in
+    WANT, and BAD ("parity", "stop") is what is wrong with it. OFF collects how far from there the middle is."""
     n = 9 + parity  # the stop bit's place after the start bit's
 
     def judge(t, v):
-        mid = -UART_LATE
+        mid = 0.0
         first = mid if start else mid - n * bit
         level = np.interp(first + np.arange(n + 1) * bit, t, -v if low else v) > 0
         near = np.concatenate(level_edges(t, v, 0))
@@ -462,6 +473,26 @@ def frame_at_0(bit, want, bad="", parity=False, start=False, low=False, off=None
         if level[0] or value not in want or wrong != bad:
             return f"on {value:02X}{f' with a wrong {wrong} bit' if wrong else ''}{', no start bit' if level[0] else ''}"
         return ""
+
+    return judge
+
+
+def bus_at_0(what, byte=0):
+    """i2c()'s START, STOP, or ACK: SCL's rise at byte BYTE's ninth clock (1: the address), at t = 0, by CH1's record."""
+
+    def judge(t, v):
+        (up, down), (clocks, _) = level_edges(t, v, HI), level_edges(t, v, LO)
+        near = {"START": down, "STOP": up, "ACK": clocks}[what]
+        if not len(near):
+            return "no such edge in the record"
+        off = near[np.argmin(np.abs(near))]
+        if abs(off) > 0.1 * I2C_Q + 2 * (t[1] - t[0]):
+            return f"{1e9 * off:+.0f} ns off the edge"
+        if what != "ACK":
+            return ""
+        starts = down[down < 0]
+        n = int(np.sum((clocks > starts[-1]) & (clocks < off + I2C_Q / 2))) if len(starts) else 0
+        return "" if n == 9 * byte else f"at clock {n} after the START, not {9 * byte}"
 
     return judge
 
@@ -692,6 +723,61 @@ def hires(r):
         "high resolution, 8000 values of 3 samples at 10 us/div",
         len(v) == pre["points"] == 8000 and abs(srate / (125e6 / 3) - 1) < 1e-4,
         f"{len(v)} values at {srate / 1e6:.4g} MS/s",
+    )
+    filters(r)
+
+
+def passes(cycles, n, order):
+    """How much of a tone of CYCLES a value the filter over N samples a value lets through: 1 the mean, 2 CIC2."""
+    return abs(np.sin(np.pi * cycles) / (n * np.sin(np.pi * cycles / n))) ** order
+
+
+def filters(r):
+    """CIC2 against the mean, which HRES_MEAN brings back: tones too fast for the record, and an edge's place."""
+    if not r.has(F_CIC2, "high resolution's filter against false signals"):
+        return
+    n, value = 250, 2e-6  # a value at 1 ms/div: samples and seconds
+    kinds = (("NORM", 0, "sample mode"), ("HRES", HRES_MEAN, "the mean"), ("HRES", 0, "CIC2"))
+    amp, edge = {}, {}
+    try:
+        r.set(f"CHAN1:SCAL {VDIV:g}", "SOUR:FUNC SIN", "SOUR:VOLT 3", "TIM:SCAL 1e-3")  # the range first: 3 V is far past the one before
+        for order, (kind, word, name) in enumerate(kinds):
+            r.set("ACQ:TYPE NORM", f":DEBug:FPGA {SCRATCH},{word}", f"ACQ:TYPE {kind}")  # read at a change of setup
+            r.set("SOUR:FUNC SIN")
+            for cycles in (0.77, 1.23):
+                freq = cycles / value
+                r.set(f"SOUR:FREQ {freq:.0f}")
+                r.sleep(0.4)
+                _, t, v = r.record()
+                # in whole counts: the bytes are 16/15 of them, rounded, which leaves a small tone's 6 % short
+                amp[order, cycles] = sine(t, np.round(v / VDIV * 25), freq, block=1000)[0]
+            r.set("SOUR:FUNC PULS", "SOUR:FREQ 5300", "SOUR:PULS:DCYC 50")
+            r.sleep(0.4)
+            at = []
+            for _ in range(4):
+                _, t, v = r.record()
+                rise = level_edges(t, v, 0)[0]
+                at.append(rise[np.argmin(np.abs(rise))] if len(rise) else np.inf)
+            edge[order] = np.array(at) / value
+            used = int(r.s.query(f":DEBug:FPGA? {ACQ_SHIFT}")) >> 8 & 3
+            if order and used != order - 1:
+                return r.check(f"high resolution as {name}", False, f"the image is set to filter {used}")
+    finally:
+        r.set(f":DEBug:FPGA {SCRATCH},0", "ACQ:TYPE NORM")
+    for cycles in (0.77, 1.23):
+        got = [amp[k, cycles] / amp[0, cycles] for k in (1, 2)]
+        want = [passes(cycles, n, k) for k in (1, 2)]
+        db = [f"{-20 * np.log10(max(g, 1e-4)):.1f} dB ({-20 * np.log10(w):.1f})" for g, w in zip(got, want)]
+        r.check(
+            f"high resolution, a false signal of {cycles / value / 1e3:.0f} kHz at 500 kS/s",
+            all(abs(g - w) < 0.1 * w + 0.002 for g, w in zip(got, want)),
+            f"{db[1]} weaker, by the mean {db[0]}",
+        )
+    r.check(
+        "high resolution, an edge where sample mode has it",
+        np.max(np.abs(edge[2])) < 0.15 and np.max(np.abs(edge[0])) < 1.1,
+        f"{np.mean(edge[2]) * value / US:+.2f} us from the trigger, by the mean {np.mean(edge[1]) * value / US:+.2f}, "
+        f"in sample mode {np.min(edge[0]) * value / US:+.2f} to {np.max(edge[0]) * value / US:+.2f}",
     )
 
 
@@ -1178,7 +1264,8 @@ def average(r):
         # A record holds whole counts: their rounding, 1/12, is in both figures and isn't averaged. A Single is a plain
         # mean of 2; of 32 it takes noise down 5.4 times (docs/gateware-design.md "Averaging"). 25 % either way: what
         # repeats with the sampling doesn't go, and the records are few
-        quiet = n0 < 0.45
+        quiet, loud = n0 < 0.45, n0 > 1.5  # an HDS242S: 0.47; 3 to 10 with a bad probe connection, which triggers on the wrong slope
+        unsure = ": too little noise to tell" if quiet else ": too much noise to tell, check the probe's connection and ground" if loud else ""
         for n, root in ((2, math.sqrt(2)), (32, 5.4)):
             r.set(f"ACQ:COUN {n}", "ACQ:TYPE AVER")
             ended = r.single()
@@ -1189,13 +1276,13 @@ def average(r):
             got, want = noise(counted(v, vdiv)), math.sqrt(max(n0**2 - 1 / 12, 0) / root**2 + 1 / 12)
             r.check(
                 f"  noise down by the root of {n}",
-                not quiet and 0.75 * want <= got <= 1.25 * want,
+                not unsure and 0.75 * want <= got <= 1.25 * want,
                 f"{got:.2f} counts RMS of {n0:.2f}, {want:.2f} reckoned with the rounding"
-                + (": too little noise to tell" if quiet else ""),
-                bad=ASK if quiet else STOP,
+                + unsure,
+                bad=ASK if unsure else STOP,
             )
             amp = sine(t, v, 1e4, block=len(v))[0]
-            r.check("  the sine as high", abs(amp / a0 - 1) < 0.03, f"{2e3 * amp:.1f} of {2e3 * a0:.1f} mVpp")
+            r.check("  the sine as high", abs(amp / a0 - 1) < 0.03, f"{2e3 * amp:.1f} of {2e3 * a0:.1f} mVpp", bad=ASK if loud else STOP)
 
         r.set("ACQ:TYPE NORM", f"CHAN1:SCAL {VDIV:g}", f"SOUR:VOLT {AMP:g}", "SOUR:FUNC PULS", "SOUR:PULS:DCYC 50")
         r.set("SOUR:FREQ 100000", "TIM:SCAL 1e-6", "TRIG:SWE NORM", "RUN")
@@ -1380,7 +1467,7 @@ def wgen(r):
 def serial(r):
     if not r.has(F_SERIAL, "the UART trigger"):
         return
-    trig = "SBUS1:UART:TRIG"
+    trig = "TRIG:UART"
     keys = [f"{trig}:{k}" for k in ("TYPE", "QUAL", "DATA", "BURS", "IDLE")]
     keys += ["DEC:PROT", *(f"DEC:UART:{k}" for k in ("BAUD", "BITS", "PAR", "STOP", "POL", "SOUR"))]
     was = [(k, r.s.query(f"{k}?")) for k in keys]
@@ -1393,7 +1480,7 @@ def serial(r):
     try:
         r.set("DEC:PROT UART", "DEC:UART:SOUR CHAN1", "DEC:UART:BITS 8", "DEC:UART:PAR NONE", "DEC:UART:STOP 1")
         r.set("DEC:UART:POL NORM", "DEC:UART:BAUD 1000000", f"{trig}:BURS OFF", f"{trig}:IDLE 5e-5", f"{trig}:TYPE RDAT")
-        r.set(f"{trig}:QUAL EQU", f"{trig}:DATA 82", "TRIG:MODE SBUS1")
+        r.set(f"{trig}:QUAL EQU", f"{trig}:DATA 82", "TRIG:MODE UART")
         send()
         # the byte, its comparisons and the bits
         for qual, value, hits in (("EQU", "R", "R"), ("EQU", "Z", ""), ("GRE", "n", "o"), ("LESS", '"', "!"), ("NOT", "U", "ART-ok!")):
@@ -1442,7 +1529,7 @@ def serial(r):
             send(1 / baud)
             r.must(f"UART at {baud} baud", frame_at_0(1 / baud, {ord("A")}, off=off), reads=6)
             if off:
-                print(f"       the place: {1e9 * np.median(off):+.1f} ns from the {1e9 * UART_LATE:.0f} after the bit's middle")
+                print(f"       the place: {1e9 * np.median(off):+.1f} ns from the bit's middle")
         # the decoder's own rate, chosen anew; then another, which only a forced record can show in Normal:
         # one that falls in the pause holds too few bytes (3 of 12 on an HDS242S, 2026-12-23), so up to six
         r.set("TIM:SCAL 2e-5")
@@ -1467,12 +1554,76 @@ def serial(r):
     r.check("UART, the settings given back", not left, ", ".join(left) or "all")
 
 
+def i2c_trigger(r):
+    if not r.has(F_I2C, "the I2C trigger"):
+        return
+    trig, two = "TRIG:I2C", ("PROB", "SCAL", "OFFS", "COUP", "BWL")
+    keys = ["DEC:I2C:SDA", *(f"{trig}:{k}" for k in ("TYPE", "DIR", "QUAL", "BYTE", "ACKN"))]
+    keys += [f"{trig}:PATT:{k}{m}" for m in ("", ":MASK") for k in ("ADDR", "DATA", "DAT2")]  # a value sets its mask
+    was = [(k, r.s.query(f"{k}?")) for k in keys]
+    r.set("CHAN2:DISP ON", "TRIG:EDGE:SOUR CHAN2")
+    was2 = [(f"CHAN2:{k}", r.s.query(f"CHAN2:{k}?")) for k in two] + [("TRIG:EDGE:LEV", r.s.query("TRIG:EDGE:LEV?"))]
+    off = [f"{trig}:TYPE STAR", f"{trig}:PATT:ADDR -1", f"{trig}:PATT:DATA -1", f"{trig}:PATT:DAT2 -1", f"{trig}:QUAL EQU"]
+    off += [f"{trig}:DIR EITH", f"{trig}:BYTE ANY", f"{trig}:ACKN ANY"]
+    data = f"{trig}:TYPE DATA"
+    try:
+        r.set("CHAN2:DISP OFF", *off, "DEC:I2C:SDA CHAN1")
+        st = r.s.query(f"{trig}:STAT?")
+        r.set("TRIG:MODE I2C")
+        e = r.error()
+        r.check("I2C, refused with a channel off", st == "ONECHAN,CHAN1" and e.startswith("-221"), f"{st}; {e or 'no error'}")
+        r.set("CHAN2:DISP ON", f"CHAN2:PROB {r.probe}", "CHAN2:COUP DC", "CHAN2:BWL OFF", f"CHAN2:SCAL {VDIV:g}", "CHAN2:OFFS 0")
+        r.upload(i2c(), 2 * len(i2c()) * I2C_Q / 4)
+        r.sleep(0.6)  # shown, so the levels it sets by itself are of this signal
+        _, _, v = r.record(2)
+        both = np.ptp(v) > 0.8 * AMP
+        r.set("TRIG:MODE I2C", "TRIG:EDGE:SOUR CHAN1")
+        mid = [float(r.s.query("TRIG:EDGE:LEV?"))]
+        r.set(f"TRIG:EDGE:LEV {HI:g}", "TRIG:EDGE:SOUR CHAN2")
+        mid.append(float(r.s.query("TRIG:EDGE:LEV?")))
+        r.set(f"TRIG:EDGE:LEV {LO:g}")
+        st = r.s.query(f"{trig}:STAT?")
+        r.check("I2C, two channels", st == "OK,CHAN1", st)
+        if both:
+            r.check("  each level in its line's middle", max(map(abs, mid)) < 0.1, f"{mid[0]:+.2f} V, {mid[1]:+.2f} V")
+            for what, kind in (("START", "STAR"), ("STOP", "STOP")):
+                r.set(f"{trig}:TYPE {kind}")
+                r.must(f"I2C, {what}", bus_at_0(what))
+            r.set(f"{trig}:TYPE ADDR")
+            r.must("I2C, any address", bus_at_0("ACK", 1))
+            r.set(f"{trig}:PATT:ADDR 0", f"{trig}:DIR WRIT", f"{trig}:ACKN ACK")
+            r.must("I2C, address 00 to write, acknowledged", bus_at_0("ACK", 1))
+            r.set(data, f"{trig}:PATT:DATA 0")
+            for n in range(1, I2C_BYTES):
+                r.set(f"{trig}:BYTE {n}")
+                r.must(f"I2C, data byte {n} of {I2C_BYTES - 1}", bus_at_0("ACK", n + 1))
+            r.set(f"{trig}:PATT:DAT2 0", f"{trig}:BYTE 2")
+            r.must("I2C, a byte and the next", bus_at_0("ACK", 4))
+        else:
+            print("     I2C's events need Gen Out on CH2 too, by a T piece: only a START tried")
+            # CH2 open is 0 V: a level below makes SCL high, where SDA's fall is a START, one above makes it low
+            r.must("I2C, a START with SCL high", bus_at_0("START"))
+            r.set(f"TRIG:EDGE:LEV {HI:g}")
+        # what isn't on this bus, and with SCL low nothing is
+        never = (("a repeated START", f"{trig}:TYPE REST"), ("address 50", f"{trig}:TYPE ADDR", f"{trig}:PATT:ADDR 80"))
+        never += (("a read", f"{trig}:TYPE ADDR", f"{trig}:DIR READ"), ("no acknowledge", f"{trig}:TYPE NACK"))
+        never += (("byte 4 of 3", data, f"{trig}:BYTE 4"), ("a byte over 00", data, f"{trig}:PATT:DATA 0", f"{trig}:QUAL GRE"))
+        for name, *cmds in never if both else (("a START with SCL low", off[0]), ("an address without SCL", f"{trig}:TYPE ADDR")):
+            r.set(*off, *cmds)
+            r.must_not(f"I2C, {name}")
+    finally:
+        r.set("TRIG:MODE EDGE", "TRIG:EDGE:SOUR CHAN2", *(f"{k} {v}" for k, v in was2), "TRIG:EDGE:SOUR CHAN1", "CHAN2:DISP OFF")
+        r.set(*(f"{k} {v}" for k, v in was))
+    left = [k for k, v in was if r.s.query(f"{k}?") != v]
+    r.check("I2C, the settings given back", not left, ", ".join(left) or "all")
+
+
 CHECKS = {
     f.__name__: f
     for f in (record, pulse, runt, window, slope, timeout, nth, holdoff, hires, peak, roll, ref)
     + (live, extremes, keep, persist, zoom, amplitude, trigger, view)
     + (dim, average, segments, wgen, serial)
-}
+} | {"i2c": i2c_trigger}
 
 
 def run(s, names, sleep=time.sleep, clock=time.monotonic, hold=0.0, probe=1) -> int:

@@ -86,6 +86,7 @@ static struct settings boot_defaults(void) {
     s.gen_amp_mv = 1000;
     s.dec_source = 1;
     s.trend_span = METER_SPAN_DEFAULT;
+    s.timed.thin = 1;  // Thin trace, on since 0.26.0
     return s;
 }
 
@@ -173,11 +174,12 @@ int main(void) {
     const struct settings w = user_record();
     struct settings r;
     CHECK(ilv_valid(&defaults.ilv) && ilv_valid(&w.ilv));
-    CHECK(settings_block_count == 14 && settings_blocks[0].end == 48 && settings_blocks[1].end == 112 &&
+    CHECK(settings_block_count == 15 && settings_blocks[0].end == 48 && settings_blocks[1].end == 112 &&
           settings_blocks[2].end == 120 && settings_blocks[3].end == 128 && settings_blocks[4].end == 136 &&
           settings_blocks[5].end == 144 && settings_blocks[6].end == 168 && settings_blocks[7].end == 232 &&
           settings_blocks[8].end == 248 && settings_blocks[9].end == 252 &&
-          settings_blocks[10].end == 256 && settings_blocks[11].end == 288 && settings_blocks[12].end == 312 && settings_blocks[13].end == sizeof(struct settings));
+          settings_blocks[10].end == 256 && settings_blocks[11].end == 288 && settings_blocks[12].end == 312 &&
+          settings_blocks[13].end == 328 && settings_blocks[14].end == sizeof(struct settings));
 
     // This build's own record: every block
     CHECK(store(&fl, &w, sizeof w));
@@ -373,7 +375,8 @@ int main(void) {
     CHECK(store(&fl, &tp, sizeof tp) && load(&fl, &r, &defaults) == ALL && r.tref == 1);
 
     // The block past 256 (2026-12-21), with its check over every byte of it
-    CHECK(offsetof(struct settings, ext) == 256 && offsetof(struct settings, ser) == 288 && offsetof(struct settings, timed) == 312 && sizeof(struct settings) == 328 && sizeof(struct settings) <= SLOG_MAX);
+    CHECK(offsetof(struct settings, ext) == 256 && offsetof(struct settings, ser) == 288 && offsetof(struct settings, timed) == 312 &&
+          offsetof(struct settings, i2c) == 328 && sizeof(struct settings) == 352 && sizeof(struct settings) <= SLOG_MAX);
     struct settings e = w;
     e.tref = 1, e.interp = 1, e.vernier = 1;
     CHECK(settings_ext_valid(&e.ext) && settings_clamp_factor(&e) == METERCLAMP_DEFAULT);  // zeros
@@ -407,13 +410,39 @@ int main(void) {
         CHECK(store(&fl, &u, sizeof u) && load(&fl, &r, &defaults) == ALL && settings_serial(&r.ser, &sb) && !memcmp(&ser, &sb, sizeof ser));
         CHECK(load_v0_21(&fl, &r, &defaults) == 11 && memcmp(&r, &e, SETTINGS_V1K_LEN) == 0);
     }
-    CHECK(store(&fl, &u, SETTINGS_V1L_LEN) && load(&fl, &r, &defaults) == ALL - 2 && !settings_serial(&r.ser, &sb) && !memcmp(&r.ext, &e.ext, sizeof e.ext));
+    CHECK(store(&fl, &u, SETTINGS_V1L_LEN) && load(&fl, &r, &defaults) == ALL - 3 && !settings_serial(&r.ser, &sb) && !memcmp(&r.ext, &e.ext, sizeof e.ext));
     for (unsigned i = 0; i < 8 * sizeof u.ser; i++) {
         struct settings bad = u;
         ((uint8_t *)&bad.ser)[i / 8] ^= (uint8_t)(1U << i % 8);
         CHECK(store(&fl, &bad, sizeof bad) && load(&fl, &r, &defaults) == ALL - 1);
         CHECK(memcmp(&r, &u, SETTINGS_V1L_LEN) == 0 && !settings_serial(&r.ser, &sb) && sb.burst == 0);
     }
+    CHECK(store(&fl, &u, SETTINGS_V1M_LEN) && load(&fl, &r, &defaults) == ALL - 2 && !memcmp(&r, &u, SETTINGS_V1M_LEN));  // 0.25.0's
+    // The I2C trigger's the same way
+    struct scope_i2c ic, ib;
+    static const struct scope_i2c no_i2c;
+    CHECK(!settings_i2c(&w.i2c, &ic) && !memcmp(&ic, &no_i2c, sizeof ic));
+    struct settings v = u;
+    settings_set_i2c(&v.i2c, &ic, 1, false, true, 77);
+    CHECK(memcmp(&v.i2c, &w.i2c, sizeof v.i2c) == 0);
+    for (uint8_t ev = 0; ev < SCOPE_IE_COUNT; ev++) {
+        ic = (struct scope_i2c){ev, ev % SCOPE_ID_COUNT, ev % SCOPE_IA_COUNT, ev % SCOPE_SQ_COUNT, (uint8_t)(127 - ev), 0x7F, (uint8_t)(255 - ev),
+                                0xF0, ev, 0xFF, (uint16_t)(SCOPE_I2C_BYTE_MAX - ev)};
+        settings_set_i2c(&v.i2c, &ic, 1 + (ev & 1), true, ev & 1, ev * -30000);
+        CHECK(v.i2c.sda == (ev & 1) && v.i2c.ac == (ev & 1) && v.i2c.other == ev * -30000);
+        CHECK(store(&fl, &v, sizeof v) && load(&fl, &r, &defaults) == ALL && !memcmp(&r, &v, sizeof r) && settings_i2c(&r.i2c, &ib) &&
+              !memcmp(&ic, &ib, sizeof ic));
+        CHECK(load_v0_21(&fl, &r, &defaults) == 11 && memcmp(&r, &e, SETTINGS_V1K_LEN) == 0);
+    }
+    for (unsigned i = 0; i < 8 * sizeof v.i2c; i++) {
+        struct settings bad = v;
+        ((uint8_t *)&bad.i2c)[i / 8] ^= (uint8_t)(1U << i % 8);
+        CHECK(store(&fl, &bad, sizeof bad) && load(&fl, &r, &defaults) == ALL - 1);
+        CHECK(memcmp(&r, &v, SETTINGS_V1M_LEN) == 0 && !settings_i2c(&r.i2c, &ib) && !memcmp(&ib, &no_i2c, sizeof ib));
+    }
+    struct settings_i2c odd_i2c = {.on = 2, .event = SCOPE_IE_COUNT, .dir = SCOPE_ID_COUNT, .ack = SCOPE_IA_COUNT, .qual = SCOPE_SQ_COUNT,
+                               .addr = 0x85, .addr_mask = 0xFF, .nth = SCOPE_I2C_BYTE_MAX + 1};
+    CHECK(!settings_i2c(&odd_i2c, &ib) && !memcmp(&ib, &(struct scope_i2c){.addr = 5, .addr_mask = 0x7F}, sizeof ib));
     struct settings_serial unknown = {.idle_us = SCOPE_SER_IDLE_US_MAX + 1, .burst = SCOPE_SER_BURST_MAX + 1, .on = 2,
                                   .event = SCOPE_SE_COUNT + 1, .qual = SCOPE_SQ_COUNT, .value = 7, .ascii = 2};
     CHECK(!settings_serial(&unknown, &sb) && sb.event == SCOPE_SE_DATA && sb.qual == 0 && sb.value == 7 && !sb.ascii &&
@@ -422,11 +451,12 @@ int main(void) {
     struct gentime hi, lo;
     CHECK(!settings_timed(&w.timed, &hi, &lo) && gentime_ns(hi) == 1000000 && gentime_ns(lo) == 9000000);
     settings_set_timed(&u.timed, hi, lo, false);
+    u.timed.thin = w.timed.thin;  // settings.c puts it back after the times
     CHECK(memcmp(&u.timed, &w.timed, sizeof u.timed) == 0);
     settings_set_timed(&u.timed, (struct gentime){GENTIME_MILLI_MAX, GENTIME_S}, (struct gentime){1000, GENTIME_US}, true);
     CHECK(store(&fl, &u, sizeof u) && load(&fl, &r, &defaults) == ALL && settings_timed(&r.timed, &hi, &lo));
     CHECK(hi.milli == GENTIME_MILLI_MAX && hi.unit == GENTIME_S && lo.milli == 1000 && lo.unit == GENTIME_US);
-    CHECK(store(&fl, &u, SETTINGS_V1M_LEN) && load(&fl, &r, &defaults) == ALL - 1 && !settings_timed(&r.timed, &hi, &lo) && !memcmp(&r.ser, &u.ser, sizeof u.ser));
+    CHECK(store(&fl, &u, SETTINGS_V1M_LEN) && load(&fl, &r, &defaults) == ALL - 2 && !settings_timed(&r.timed, &hi, &lo) && !memcmp(&r.ser, &u.ser, sizeof u.ser));
     for (unsigned i = 0; i < 8 * (offsetof(struct settings_timed, check) + 1); i++) {
         struct settings bad = u;
         ((uint8_t *)&bad.timed)[i / 8] ^= (uint8_t)(1U << i % 8);
@@ -435,7 +465,7 @@ int main(void) {
     }
     // Thin trace in its first spare byte (2026-12-24): off in the builds before, any content keeps the block, and Show as
     // Dec at 251, where upstream keeps it, stays Dec
-    CHECK(offsetof(struct settings_timed, thin) == 10 && defaults.timed.thin == 0);
+    CHECK(offsetof(struct settings_timed, thin) == 10 && defaults.timed.thin == 1);
     u.timed.thin = 0x77, u.spare_e = 1;
     CHECK(store(&fl, &u, sizeof u) && load(&fl, &r, &defaults) == ALL && r.timed.thin == 0x77 && r.spare_e == 1);
     CHECK(settings_timed(&r.timed, &hi, &lo) && hi.milli == GENTIME_MILLI_MAX);

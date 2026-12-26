@@ -81,6 +81,18 @@ struct settings_timed {
 #define SETTINGS_TIMED_HIGH ((struct gentime){1000, GENTIME_MS})  // 1 ms in every 10
 #define SETTINGS_TIMED_LOW ((struct gentime){9000, GENTIME_MS})
 
+// The I2C trigger, in a block of its own the same way: struct scope_i2c's values, whose zeros are its defaults
+struct settings_i2c {
+    uint8_t on, ac;            // as settings_serial's
+    uint8_t event, dir, ack, qual, addr, addr_mask, value, mask, value2, mask2;
+    uint16_t nth;
+    uint8_t sda;               // 0 CH1, 1 CH2
+    uint8_t spare;             // zero
+    int32_t other;             // while `on`: the level of the channel that isn't trig_source, DC, counts of its range
+    uint8_t spare2[3];
+    uint8_t check;
+};
+
 // Laid out without padding, so two copies compare with memcmp
 struct settings {
     double gen_freq_hz;
@@ -105,7 +117,7 @@ struct settings {
     uint8_t input[2];        // CH1, CH2: enum scope_input; the spare bytes' place, 0 (DC) in older records
     uint8_t flags;           // SETTINGS_F_*: 0 in older records (no limit, grid shown, no beep)
     uint8_t disp;            // SETTINGS_D_*: 0 in older records (screen span; persistence off)
-    uint8_t meas_more;       // panel items from row 9 on (Ctr, Duty), apart from meas_on so 0.6 keeps the record
+    uint8_t meas_more;       // panel items from row 9 on (Counter, Duty), apart from meas_on so 0.6 keeps the record
     // Offset 128 (2026-12-04, with SLOG_MAX 256): the meter's voltage warning; zeros are the defaults
     uint8_t hv_off;          // 1: the warning off
     uint8_t hv_dc, hv_ac;    // thresholds in volts, 10-250; 0: the default (METER_HV_DC, METER_HV_AC)
@@ -145,6 +157,7 @@ struct settings {
     struct settings_ext ext;  // offset 256 (2026-12-21); 0.20.0 to 0.21.1 leave it out and load all before it
     struct settings_serial ser;  // offset 288 (2026-12-23)
     struct settings_timed timed;  // offset 312 (2026-12-24)
+    struct settings_i2c i2c;     // offset 328 (2026-12-26; upstream 0.26.0 keeps it at 312)
 };
 #define SETTINGS_MEAS_CORE 9U  // panel rows meas_on keeps: 0.6 refuses a record with more
 #define SETTINGS_METER_FUNC_TEMP 13U  // the removed thermocouple function: a record with it starts in DC V
@@ -173,6 +186,7 @@ struct settings {
 #define SETTINGS_V1K_LEN 256U // the record before `ext`: 0.20.0's to 0.21.1's
 #define SETTINGS_V1L_LEN 288U // the record before `ser`
 #define SETTINGS_V1M_LEN 312U // the record before `timed`
+#define SETTINGS_V1N_LEN 328U // the record before `i2c` (ours; upstream's 0.26.0 has i2c at 312)
 #define SETTINGS_LOOP_HIGH 1000  // loop_high is kept less this, meterloop.h's default
 
 // Our gateware's trims as scope.c takes them: none (false) if the block fails its check
@@ -190,6 +204,9 @@ bool settings_serial(const struct settings_serial *b, struct scope_serial *v);  
 void settings_set_serial(struct settings_serial *b, const struct scope_serial *v, bool on, bool ac);  // sealed
 bool settings_timed(const struct settings_timed *b, struct gentime *high, struct gentime *low);  // true: it is the shape
 void settings_set_timed(struct settings_timed *b, struct gentime high, struct gentime low, bool on);  // sealed
+struct scope_i2c;
+bool settings_i2c(const struct settings_i2c *b, struct scope_i2c *v);  // the same for I2C
+void settings_set_i2c(struct settings_i2c *b, const struct scope_i2c *v, int sda, bool on, bool ac, int32_t other);
 // Dim after's choice (powermgr.h). 0.20.0 to 0.21.1 refuse a whole record whose core `dim` is past 3 (5 min), so that
 // stands for the longer ones, and dim_more counts only while it does: a choice an older build made wins
 #define SETTINGS_DIMS_CORE 4U

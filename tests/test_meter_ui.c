@@ -41,7 +41,8 @@ void log_printf(const char *fmt, ...) { (void)fmt; }
 void modes_send_palette(uint16_t cd) { (void)cd; }
 static enum app_mode mode = MODE_METER;
 enum app_mode modes_current(void) { return mode; }
-void frame_send(frame_paint_t p) { p(); }
+static int draws;
+void frame_send(frame_paint_t p) { p(), draws++; }
 bool logs_app_meter_log(void) { return false; }
 bool logs_app_set_meter_log(bool on, uint32_t t) { return (void)on, (void)t, true; }
 unsigned logs_app_interval(void) { return 0; }
@@ -445,6 +446,97 @@ static void battery(void) {
     }
 }
 
+// --- redraws -----------------------------------------------------------------------------------------------------
+// Frames of COUNT thousandths of a volt every 50 ms, as U15 sends them, for MS; returns the screens drawn
+static int stream(int count_, uint32_t ms) {
+    draws = 0;
+    for (uint32_t t = 0; t < ms; t += 50) {
+        newest.value = count_ / 1000.0;
+        meterfmt_fixed(newest.text, sizeof newest.text, newest.value, 3);
+        seq++;
+        meterfmt_session_feed(&ses, &newest);
+        pass(50);
+    }
+    return draws;
+}
+
+static void redraws(void) {
+    current_selects = 0;  // battery() before stepped the current functions by key
+    meter_ui_set_hv_volts(false, 60);
+    meter_ui_lend(NULL);  // the trend view, whose row has room for N, without the trend's own redraws
+    meter_ui_show_trend(true);
+    meter_clear_stats();
+    volts(1234);
+    pass(3000);  // no toast left
+    CHECK(ui_meter_shows_n(&view, 999999));
+    stream(1234, 1000);
+    int n = stream(1234, 10000);  // 200 frames of one reading: N alone, twice a second
+    CHECK(n >= 18 && n <= 20);
+    CHECK(ses.n - view.n <= 11);
+    draws = 0;
+    pass(3000);  // no frames: nothing after N's last
+    CHECK(draws <= 1 && view.n == ses.n);
+
+    // The statistics cleared, and the first reading after: at once
+    stream(1234, 200);
+    draws = 0;
+    meter_clear_stats();
+    pass(60);
+    CHECK(draws == 1 && view.n == 0 && !strcmp(view.min, "----"));
+    CHECK(stream(1234, 50) == 1 && view.n == 1 && !strcmp(view.min, "1.234"));
+    stream(1234, 1000);
+    draws = 0;
+    meter_clear_stats();
+    meterfmt_session_feed(&ses, &newest);  // 0 never seen: the smaller count is enough
+    pass(60);
+    CHECK(draws == 1 && view.n == 1);
+
+    // The big view at 12.345 V has no room for N: no redraw at all, and N back at once with the room
+    meter_ui_show_trend(false);
+    meter_clear_stats();
+    stream(12345, 1000);
+    CHECK(!ui_meter_shows_n(&view, 1));
+    CHECK(stream(12345, 10000) == 0 && view.n != ses.n);
+    draws = 0;
+    meter_ui_show_trend(true);
+    pass(60);
+    CHECK(draws == 1 && ui_meter_shows_n(&view, view.n) && view.n == ses.n);
+    meter_ui_show_trend(false);
+    meter_clear_stats();
+    stream(1234, 4900);  // two digits have room, three don't: N goes with one redraw
+    CHECK(view.n < 100 && ui_meter_shows_n(&view, view.n));
+    stream(1234, 1000);
+    CHECK(!ui_meter_shows_n(&view, view.n) && stream(1234, 10000) == 0);
+
+    // What the screen says otherwise is drawn with the frame that changes it
+    stream(1234, 1000);
+    for (int i = 0; i < 10; i++) CHECK(stream(1235 + i, 50) == 1 && !strcmp(view.reading, ses.text) && !strcmp(view.max, ses.text));
+    CHECK(stream(70000, 100) >= 1 && view.hv);  // two frames past the limit
+    stream(1234, 1000);
+    CHECK(!view.hv);
+    set_alarm(METERALARM_ABOVE, 0, 5000, 0);
+    stream(1234, 1000);
+    CHECK(view.alarm == METERALARM_WATCH);
+    CHECK(stream(5100, 50) == 1 && view.alarm == METERALARM_HIGH);
+    set_alarm(METERALARM_OFF, 0, 5000, 0);
+    stream(5100, 1000);
+    draws = 0;
+    meter_hold(true);
+    pass(60);
+    CHECK(draws >= 1 && view.hold);
+    meter_hold(false);
+    meter_ui_lend(&trend_store);
+    meter_ui_set_trend_span(METER_SPAN_10S);
+    meter_ui_show_trend(true);
+    stream(1234, 1000);
+    draws = 0;
+    uint32_t at = view.trend_seq;
+    stream(1234, 1000);
+    CHECK(view.trend_seq != at && draws >= (int)(view.trend_seq - at < 18 ? view.trend_seq - at : 18));
+    meter_ui_show_trend(false);
+    CHECK(current_selects == 0);
+}
+
 int main(int argc, char **argv) {
     folder = argc > 1 ? argv[1] : NULL;
     gfx_init(frame);
@@ -462,6 +554,7 @@ int main(int argc, char **argv) {
     clamp();
     alarm();
     battery();
+    redraws();
     printf("meter_ui: %d checks, %d failures\n", checks, fails);
     return fails ? 1 : 0;
 }

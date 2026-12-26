@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "boardmap.h"
 #include "crc32.h"
 #include "flash.h"
 #include "layout.h"
@@ -19,10 +20,15 @@ static int fails;
         }                                                     \
     } while (0)
 
-// --- fake flash: the loader's range, APP_BASE up to the end of the commit page ------------------------------
+// --- fake flash: from our first page to the end of the commit page; the loader's range starts at the board's APP_BASE ---
+
+#define APP_BASE (boardmap()->app_base)
+#define LEN_MAX (boardmap()->app_max)
 
 #define FAKE_END (COMMIT_PAGE + FLASH_PAGE)
-static uint8_t mem[FAKE_END - APP_BASE];
+static uint8_t flash[FAKE_END - OURS_BASE];
+#define mem (flash + (APP_BASE - OURS_BASE))  // the main image
+#define MEM_SIZE (FAKE_END - APP_BASE)
 static int erases, bad_writes;
 static void (*erase_hook)(void);  // runs at each erase, where the real CPU stalls up to 800 ms
 
@@ -94,12 +100,32 @@ static const char *data_line(const uint8_t *img, uint32_t off, size_t n, bool ac
     return line;
 }
 
+static void put_tag(uint8_t *img, uint32_t link) {
+    struct app_tag t = {APP_TAG_MAGIC, link};
+    memcpy(img + APP_TAG_OFF, &t, sizeof t);
+}
+
 static uint8_t *make_image(size_t n) {
     uint8_t *img = malloc(n);
     for (size_t i = 0; i < n; i++) img[i] = (uint8_t)(i * 7U + (i >> 8));
     uint32_t sp = 0x2000F000U, reset = APP_BASE + 0x101U;
     memcpy(img, &sp, 4);
     memcpy(img + 4, &reset, 4);
+    if (boardmap()->is_1m && n >= APP_TAG_OFF + 8U) put_tag(img, APP_BASE);  // there a tag is required; here as up to 0.24
+    return img;
+}
+
+// app.bin as built: the lead page, then PAYLOAD bytes linked at APP_LINK_BASE with their tag (lead.c)
+static uint8_t *make_app_bin(size_t payload) {
+    uint8_t *img = malloc(LEAD_SIZE + payload), *p = img + LEAD_SIZE;
+    memset(img, 0xFF, LEAD_SIZE);
+    for (size_t i = 0; i < payload; i++) p[i] = (uint8_t)(i * 5U + (i >> 9));
+    uint32_t vectors[2] = {0x2000F000U, APP_LINK_BASE + 0x201U};
+    struct lead_tag t = {LEAD_TAG_MAGIC, LEAD_VERSION, APP_LINK_BASE};
+    memcpy(img, vectors, 8);
+    memcpy(img + LEAD_TAG_OFF, &t, sizeof t);
+    memcpy(p, vectors, 8);
+    put_tag(p, APP_LINK_BASE);
     return img;
 }
 
@@ -267,7 +293,7 @@ static const char *put_line(const uint8_t *img, uint32_t off, size_t n, bool ack
 
 static void test_b64(void) {
     uint8_t *img = make_image(400);
-    for (size_t n = 258; n <= 260; n++) {  // the last line holds 0, 1 or 2 bytes past a multiple of 3
+    for (size_t n = 264; n <= 266; n++) {  // lengths 0, 1 and 2 past a multiple of 3; 264 just holds the image's tag
         char want[8];
         begin(img, n);
         CHECK(replies(put_line(img, 0, UPDATE_PUT_MAX, true), "171"));
@@ -299,7 +325,7 @@ static void test_b64(void) {
 static void test_put_no_erase(void) {
     size_t n = 20000;
     uint8_t *img = make_image(n);
-    memset(mem, 0xFF, sizeof mem);
+    memset(mem, 0xFF, MEM_SIZE);
     begin(img, n);
     int e0 = erases;
     uint32_t off = 0;
@@ -440,7 +466,7 @@ static void test_window(void) {
     for (size_t c = 0; c < sizeof cases / sizeof cases[0]; c++) {
         size_t n = cases[c].n;
         uint8_t *img = make_image(n);
-        memset(mem, 0xFF, sizeof mem);
+        memset(mem, 0xFF, MEM_SIZE);
         erases = 0;
         bytes_at_erase = 0;
         begin(img, n);
@@ -475,27 +501,33 @@ static void send_image(const uint8_t *img, size_t n) {  // the acknowledged one-
 }
 
 #ifdef BOARD_HDS242S_V12
-#define LAYOUT_REPLY "0800D800,401408,3,"  // the V12 board: the image after stage 0 at 0x0800D000, up to slot A
+#define LAYOUT_1M "0800D800,401408"  // up to the V12's slot A
 #else
-#define LAYOUT_REPLY "0800D000,391168,3,"  // V3: the image at 0x0800D000, up to slot A
+#define LAYOUT_1M "0800D800,389120"
 #endif
+// V3: the image after the board's stage 0, up to slot A
+static const char *layout_reply(int dry) {
+    static char s[40];
+    snprintf(s, sizeof s, "%s,3,%d", boardmap()->is_1m ? LAYOUT_1M : "0800D000,391168", dry);
+    return s;
+}
 
 static void test_layout_and_rehearsal(void) {
-    CHECK(replies(":LOADer:LAYout?", LAYOUT_REPLY "0"));
-    static uint8_t before[sizeof mem];
+    CHECK(replies(":LOADer:LAYout?", layout_reply(0)));
+    static uint8_t before[sizeof flash];
     size_t n = 60001;
     uint8_t *img = make_image(n);
     update_set_dry_run(true);
-    CHECK(update_dry_run() && replies(":LOADer:LAYout?", LAYOUT_REPLY "1"));
+    CHECK(update_dry_run() && replies(":LOADer:LAYout?", layout_reply(1)));
     // a good image: counted and checked as real, nothing erased or programmed, the commit page as it was
-    memset(mem, 0xFF, sizeof mem);
-    memcpy(before, mem, sizeof mem);
+    memset(mem, 0xFF, MEM_SIZE);
+    memcpy(before, mem, MEM_SIZE);
     int e0 = erases;
     begin(img, n);
     send_image(img, n);
     CHECK(replies(":LOADer:END?", "OK"));
     CHECK(replies(":LOADer:STATus?", "DONE,60001,60001,\"rehearsal done, nothing written\""));
-    CHECK(memcmp(before, mem, sizeof mem) == 0 && erases == e0 && bad_writes == 0);
+    CHECK(memcmp(before, mem, MEM_SIZE) == 0 && erases == e0 && bad_writes == 0);
     CHECK(run(":LOADer:RUN") == NULL && !update_run_requested());  // nothing to start
     CHECK(replies(":LOADer:STATus?", "FAILED,60001,60001,\"rehearsal: nothing to start\""));
     while (scpi_error_pop()) {
@@ -513,7 +545,7 @@ static void test_layout_and_rehearsal(void) {
         snprintf(want, sizeof want, "%lu", (unsigned long)off);
         CHECK(strcmp(reply, want) == 0);
     }
-    CHECK(replies(":LOADer:END?", "OK") && memcmp(before, mem, sizeof mem) == 0);
+    CHECK(replies(":LOADer:END?", "OK") && memcmp(before, mem, MEM_SIZE) == 0);
     // a wrong CRC, and an image linked at the V1 address, are refused as for a real update
     uint8_t *bad = make_image(n);
     bad[30000] ^= 1;
@@ -531,11 +563,11 @@ static void test_layout_and_rehearsal(void) {
     send_image(v1, n);
     CHECK(replies(":LOADer:END?", "error"));
     CHECK(replies(":LOADer:STATus?", "FAILED,60001,60001,\"not an image linked at APP_BASE\""));
-    CHECK(memcmp(before, mem, sizeof mem) == 0);  // still nothing written
+    CHECK(memcmp(before, mem, MEM_SIZE) == 0);  // still nothing written
     while (scpi_error_pop()) {
     }
     update_set_dry_run(false);
-    CHECK(replies(":LOADer:LAYout?", LAYOUT_REPLY "0"));
+    CHECK(replies(":LOADer:LAYout?", layout_reply(0)));
     // and out of the rehearsal an update writes as before
     begin(img, n);
     send_image(img, n);
@@ -543,6 +575,80 @@ static void test_layout_and_rehearsal(void) {
     free(img);
     free(bad);
     free(v1);
+}
+
+// What each board's loader takes: every kind of file, whole or without its first 2 KB, for real and as a rehearsal
+static void test_files(void) {
+    bool m1 = boardmap()->is_1m;
+    size_t n = 30000;
+    uint8_t *app = make_app_bin(n), *old = malloc(LEAD_SIZE + n), *other = make_app_bin(n);
+    for (size_t i = 0; i < LEAD_SIZE + n; i++) old[i] = (uint8_t)(i * 11U + (i >> 7));
+    uint32_t vectors[2] = {0x2000F000U, 0x0800D000U + 0x3001U};  // as up to 0.24: linked at 0x0800D000, code all along
+    memcpy(old, vectors, 8);
+    memcpy(old + LEAD_SIZE, vectors, 8);  // the worst chance: the bytes a strip leaves look like vectors
+    put_tag(other + LEAD_SIZE, 0x08011000U);
+    const struct {
+        const char *name;
+        const uint8_t *img;
+        size_t n;
+        bool ok;
+    } files[] = {
+        {"app.bin whole", app, LEAD_SIZE + n, !m1},
+        {"app.bin without its lead page", app + LEAD_SIZE, n, m1},
+        {"an old app.bin", old, LEAD_SIZE + n, !m1},
+        {"an old app.bin cut", old + LEAD_SIZE, n, !m1},  // 512 KB: no tool cuts, and nothing tells it from an old one
+        {"an image tagged for elsewhere", other + LEAD_SIZE, n, false},
+    };
+    for (int dry = 1; dry >= 0; dry--) {
+        for (size_t i = 0; i < sizeof files / sizeof files[0]; i++) {
+            update_set_dry_run(dry);
+            memset(mem, 0xFF, MEM_SIZE);
+            begin(files[i].img, files[i].n);
+            send_image(files[i].img, files[i].n);
+            const char *got = run(":LOADer:END?"), *why = "";
+            bool ok = got && strcmp(got, "OK") == 0;
+            if (ok != files[i].ok) printf("  %s: %s%s\n", files[i].name, got ? got : "(none)", dry ? " (rehearsal)" : ""), fails++;
+            if (!dry) CHECK(update_image_ok(&why) == files[i].ok);
+            while (scpi_error_pop()) {
+            }
+        }
+    }
+    // The commit record alone doesn't start a wrong image: whatever wrote it (SWD), the same rule at every start
+    if (m1) {
+        struct commit c = {COMMIT_MAGIC, (uint32_t)(LEAD_SIZE + n), crc32(0, app, LEAD_SIZE + n), 0};
+        c.check = ~(c.magic ^ c.length ^ c.crc);
+        memset(mem, 0xFF, MEM_SIZE);
+        memcpy(mem, app, LEAD_SIZE + n);
+        memcpy(flash + (COMMIT_PAGE - OURS_BASE), &c, sizeof c);
+        const char *why = "";
+        CHECK(!update_image_ok(&why) && strcmp(why, "an image for another board") == 0);
+    }
+    free(app);
+    free(old);
+    free(other);
+}
+
+// Up to an older app.bin and back to the new one, on a 512 KB scope
+static void test_down_and_up(void) {
+    uint8_t *app = make_app_bin(50000), *old = make_image(41000);
+    for (int i = 0; i < 4; i++) {
+        const uint8_t *img = i % 2 ? old : app;
+        size_t n = i % 2 ? 41000 : LEAD_SIZE + 50000;
+        begin(img, n);
+        send_image(img, n);
+        CHECK(replies(":LOADer:END?", "OK") && committed(img, n));
+        CHECK(!boardmap_of(flash)->is_1m);  // neither image passes for the 1 MB board's stage 0 at the next start
+    }
+    free(app);
+    free(old);
+}
+
+static void test_length(void) {
+    char cmd[64];
+    snprintf(cmd, sizeof cmd, ":LOADer:BEGin %lu,00000000;:SYSTem:ERRor?", (unsigned long)LEN_MAX + 1);
+    CHECK(run(cmd) && strncmp(reply, "0,", 2) != 0);
+    while (scpi_error_pop()) {
+    }
 }
 
 // Review C1: a job that stops getting lines ends as failed after UPDATE_STALL_MS, so the power key works again; any
@@ -596,24 +702,45 @@ static void test_stall(void) {
     free(img);
 }
 
-int main(void) {
-    memset(mem, 0xFF, sizeof mem);
-    scpi_init("SER", "loader test");
-    update_register("test");
-    CHECK(replies(":LOADer:STATus?", "IDLE,0,0,\"test\""));
+static void all(void) {
+    memset(mem, 0xFF, MEM_SIZE);
     CHECK(replies(":LOADer:DATA? 0,00,00000000", "error"));  // before BEGin
     CHECK(replies(":LOADer:PUT? 0,AA,D202EF8D", "error"));
     CHECK(run(":LOADer:PUT 0,AA,D202EF8D") == NULL);
     while (scpi_error_pop()) {
     }
-    test_line_rx();
     test_usb_form();
     test_uart_form();
     test_b64();
     test_put_no_erase();
     test_window();
     test_layout_and_rehearsal();
+    test_files();
+    if (!boardmap()->is_1m) test_down_and_up();
+    test_length();
     test_stall();
+}
+
+int main(void) {
+    scpi_init("SER", "loader test");
+    update_register("test");
+    CHECK(replies(":LOADer:STATus?", "IDLE,0,0,\"test\""));
+    test_line_rx();
+    memset(flash, 0xFF, sizeof flash);
+    boardmap_init(flash);
+    CHECK(!boardmap()->is_1m);
+#ifndef BOARD_HDS242S_V12  // that build is for the 1 MB board alone
+    all();
+#endif
+    memset(flash, 0xFF, sizeof flash);
+    struct stage0_tag tag = {STAGE0_TAG_MAGIC, STAGE0_VERSION_1M};
+    memcpy(flash + (STAGE0_BASE_1M - OURS_BASE) + STAGE0_TAG_OFF, &tag, sizeof tag);
+    static uint8_t stage0[LEAD_SIZE];
+    memcpy(stage0, flash + (STAGE0_BASE_1M - OURS_BASE), sizeof stage0);
+    boardmap_init(flash);
+    CHECK(boardmap()->is_1m);
+    all();
+    CHECK(memcmp(stage0, flash + (STAGE0_BASE_1M - OURS_BASE), sizeof stage0) == 0 && bad_writes == 0);  // through all of it
     printf("%s\n", fails ? "update: FAILED" : "update: OK");
     return fails != 0;
 }

@@ -105,6 +105,7 @@ static int bit_of(const struct frame *f, unsigned k) {
 }
 
 static int level_at(double clock) {
+    if (!line.n) return 1;  // before the first set_line: idle
     unsigned total = 0, frame_bits = line.bits + 2 + (line.parity != 0);
     for (unsigned i = 0; i < line.n; i++) total += frame_bits + line.f[i].gap;
     unsigned k = (unsigned)(uint64_t)(fmod(clock, total * line.bit) / line.bit);
@@ -182,12 +183,22 @@ static const struct dec_item *at_trigger(unsigned *index) {
     decode_status(&ds);
     unsigned n = decode_items(&it);
     for (unsigned i = 0; i < n; i++) {
-        if (it[i].start > ds.trig || it[i].end + 3 < ds.trig) continue;
+        if (it[i].start > ds.trig || it[i].end < ds.trig) continue;
         if (index) *index = i;
         return &it[i];
     }
     printf("  no frame at %ld of %u, state %d\n", (long)ds.trig, n, ds.state);
     return NULL;
+}
+
+// How far from the middle of its bit, the start bit for Start, else the stop bit, the trigger is, in clocks of 8 ns
+static double clocks_off(const struct dec_item *it) {
+    struct decode_status ds;
+    struct scope_serial s;
+    decode_status(&ds);
+    scope_serial(&s);
+    double half = line.bit * ds.rate_hz / 125e6 / 2, mid = s.event == SCOPE_SE_START ? it->start + half : it->end + 1 - half;
+    return fabs(ds.trig - mid) * 125e6 / ds.rate_hz;
 }
 
 // A few Singles, each on a frame of value V (-1: any) whose errors are FLAGS
@@ -197,6 +208,7 @@ static void lands_on(int v, unsigned flags) {
         const struct dec_item *it = at_trigger(NULL);
         CHECK(it && (v < 0 || it->value == (unsigned)v) && (it->flags & (DEC_F_FRAMING | DEC_F_PARITY)) == flags,
               "value %02X flags %X, not %02X %X", it ? (unsigned)it->value : 0, it ? it->flags : 0, (unsigned)v, flags);
+        if (it) CHECK(clocks_off(it) <= 2, "%.1f clocks off the bit's middle", clocks_off(it));
         gw_run_clocks(777);
     }
 }
@@ -209,47 +221,47 @@ static void data(void) {
     boot();
     set_line(text, COUNT(text), 1e6, 8, 0, false);
     CHECK(scope_can_serial());
-    ASK("SBUS1:UART:TRIG:TYPE?;:SBUS1:UART:TRIG:QUAL?;:SBUS1:UART:TRIG:IDLE?", "RDAT;EQU;1.0000000e-03");
-    ASK("SBUS1:UART:TRIG:STAT?", "NOBAUD,0");
+    ASK("TRIG:UART:TYPE?;:TRIG:UART:QUAL?;:TRIG:UART:IDLE?", "RDAT;EQU;1.0000000e-03");
+    ASK("TRIG:UART:STAT?", "NOBAUD,0");
     scpi("DEC:PROT UART");
     scpi("DEC:UART:BAUD 1000000");
-    ASK("SBUS1:UART:TRIG:STAT?", "OK,1000000");
-    scpi("SBUS1:UART:TRIG:DATA #H41");
-    scpi("TRIG:MODE SBUS1");
-    ASK("TRIG:MODE?", "SBUS1");
+    ASK("TRIG:UART:STAT?", "OK,1000000");
+    scpi("TRIG:UART:DATA #H41");
+    scpi("TRIG:MODE UART");
+    ASK("TRIG:MODE?", "UART");
     CHECK(fpga_read(0x30) == 0x70 && fpga_read(0x3F) == 0x1B41 && fpga_read(0x37) == 32000 && fpga_read(0x38) == 0 && last_reg == 0x3F,
           "MODE %04X SERIAL %04X T2 %u last %02X", fpga_read(0x30), fpga_read(0x3F), fpga_read(0x37), last_reg);
     lands_on(0x41, 0);
-    scpi("SBUS1:UART:TRIG:DATA \"CR\"");
+    scpi("TRIG:UART:DATA \"CR\"");
     lands_on(0x0D, 0);
-    scpi("SBUS1:UART:TRIG:DATA 239;:SBUS1:UART:TRIG:QUAL GRE");
+    scpi("TRIG:UART:DATA 239;:TRIG:UART:QUAL GRE");
     lands_on(0xF0, 0);
-    scpi("SBUS1:UART:TRIG:DATA 14;:SBUS1:UART:TRIG:QUAL LESS");
+    scpi("TRIG:UART:DATA 14;:TRIG:UART:QUAL LESS");
     lands_on(0x0D, 0);
-    scpi("SBUS1:UART:TRIG:DATA #H99;:SBUS1:UART:TRIG:QUAL EQU");
+    scpi("TRIG:UART:DATA #H99;:TRIG:UART:QUAL EQU");
     CHECK(!single(3000), "a value that never comes triggered");
-    scpi("SBUS1:UART:TRIG:QUAL NOT");
+    scpi("TRIG:UART:QUAL NOT");
     lands_on(-1, 0);
-    scpi("SBUS1:UART:TRIG:TYPE RSTA");
+    scpi("TRIG:UART:TYPE RSTA");
     lands_on(-1, 0);
-    scpi("SBUS1:UART:TRIG:TYPE RSTO");
+    scpi("TRIG:UART:TYPE RSTO");
     lands_on(-1, 0);
     // The Nth frame after a silence: 40 us before 7E, 60 us before 55
     static const struct { const char *burst; int v; } burst[] = {{"1", 0x7E}, {"2", 0x42}, {"3", 0xF0}};
-    scpi("SBUS1:UART:TRIG:TYPE RSTO;:SBUS1:UART:TRIG:IDLE 30us");
-    scpi("SBUS1:UART:TRIG:TYPE RDAT;:SBUS1:UART:TRIG:QUAL GRE;:SBUS1:UART:TRIG:DATA 0");
+    scpi("TRIG:UART:TYPE RSTO;:TRIG:UART:IDLE 30us");
+    scpi("TRIG:UART:TYPE RDAT;:TRIG:UART:QUAL GRE;:TRIG:UART:DATA 0");
     for (unsigned i = 0; i < COUNT(burst); i++) {
-        char cmd[48] = "SBUS1:UART:TRIG:BURS ";
+        char cmd[48] = "TRIG:UART:BURS ";
         scpi(strcat(cmd, burst[i].burst));
         CHECK(single(100000));
         const struct dec_item *it = at_trigger(NULL);
         static const uint8_t other[] = {0x55, 0x41, 0xCC};  // the same place after the other silence
         CHECK(it && (it->value == (unsigned)burst[i].v || it->value == other[i]), "burst %u: %02X", i + 1, it ? (unsigned)it->value : 0);
     }
-    scpi("SBUS1:UART:TRIG:IDLE 50us;:SBUS1:UART:TRIG:BURS 4");  // only the longer silence
+    scpi("TRIG:UART:IDLE 50us;:TRIG:UART:BURS 4");  // only the longer silence
     CHECK(fpga_read(0x35) == 6250 && fpga_read(0x3B) == 4);
     lands_on(0x0D, 0);
-    scpi("SBUS1:UART:TRIG:IDLE 10;:TRIG:SWE AUTO");
+    scpi("TRIG:UART:IDLE 10;:TRIG:SWE AUTO");
     CHECK((fpga_read(0x35) | (uint32_t)fpga_read(0x36) << 16) == 1250000000U);
     double wait = (fpga_read(0x16) | (uint32_t)fpga_read(0x17) << 16) * (1e6 / gw_ms_ns()) / 125e6;  // the quick model's is shorter
     CHECK(wait > 10 && wait < 10.2, "Auto waits %g s", wait);
@@ -262,16 +274,16 @@ static void errors(void) {
     boot();
     set_line(faults, COUNT(faults), 1e6, 8, 2, false);
     scpi("DEC:PROT UART;:DEC:UART:BAUD 1000000;:DEC:UART:PAR EVEN");
-    scpi("TRIG:MODE SBUS1;:SBUS1:UART:TRIG:TYPE PAR");
+    scpi("TRIG:MODE UART;:TRIG:UART:TYPE PAR");
     CHECK(fpga_read(0x3F) == 0x3C00, "SERIAL %04X", fpga_read(0x3F));
     lands_on(0x32, DEC_F_PARITY);
-    scpi("SBUS1:UART:TRIG:TYPE FRAM");
+    scpi("TRIG:UART:TYPE FRAM");
     lands_on(0x34, DEC_F_FRAMING);
-    scpi("DEC:UART:PAR NONE;:SBUS1:UART:TRIG:TYPE PAR");
-    ASK("SBUS1:UART:TRIG:STAT?", "NOPARITY,1000000");
+    scpi("DEC:UART:PAR NONE;:TRIG:UART:TYPE PAR");
+    ASK("TRIG:UART:STAT?", "NOPARITY,1000000");
     // RS-232 idles low whatever DEC:UART:POL says; 7 bits, odd
     set_line(text, 4, 1e6, 7, 1, true);
-    scpi("DEC:PROT RS232;:DEC:UART:BITS 7;:DEC:UART:PAR ODD;:SBUS1:UART:TRIG:TYPE RDAT;:SBUS1:UART:TRIG:DATA \"A\"");
+    scpi("DEC:PROT RS232;:DEC:UART:BITS 7;:DEC:UART:PAR ODD;:TRIG:UART:TYPE RDAT;:TRIG:UART:DATA \"A\"");
     scpi("TRIG:EDGE:SLOP POS");
     CHECK((fpga_read(0x30) & 0x7F) == 0x71 && fpga_read(0x3F) == 0x7341, "MODE %04X SERIAL %04X", fpga_read(0x30), fpga_read(0x3F));
     lands_on(0x41, 0);
@@ -297,23 +309,23 @@ static void automatic(void) {
     boot();
     set_line(text, COUNT(text), 1e6, 8, 0, false);
     scpi("TRIG:EDGE:SLOP POS;:TRIG:COUP AC");
-    scpi("DEC:PROT UART;:DEC:UART:BAUD AUTO;:SBUS1:UART:TRIG:DATA 126;:TRIG:MODE SBUS1");
-    ASK("SBUS1:UART:TRIG:STAT?", "NOBAUD,0");
+    scpi("DEC:PROT UART;:DEC:UART:BAUD AUTO;:TRIG:UART:DATA 126;:TRIG:MODE UART");
+    ASK("TRIG:UART:STAT?", "NOBAUD,0");
     CHECK(fpga_read(0x30) == 1 && setups == 0, "MODE %04X, %u setups", fpga_read(0x30), setups);  // Edge, falling, DC
     CHECK(single(100000) && decode_capture() > 0);
     sertrig_poll();
-    ASK("SBUS1:UART:TRIG:STAT?", "OK,1000000");
+    ASK("TRIG:UART:STAT?", "OK,1000000");
     CHECK(fpga_read(0x30) == 0x70 && fpga_read(0x3F) == 0x1B7E, "MODE %04X SERIAL %04X", fpga_read(0x30), fpga_read(0x3F));
     lands_on(0x7E, 0);
     scpi("TRIG:HOLD 1us;:TRIG:EDGE:LEV 0.05;:TIM:SCAL 1e-5;:TRIG:HOLD 0");
-    scpi("SBUS1:UART:TRIG:IDLE 2us;:SBUS1:UART:TRIG:BASE ASC;:TRIG:EDGE:SLOP NEG");
+    scpi("TRIG:UART:IDLE 2us;:TRIG:UART:BASE ASC;:TRIG:EDGE:SLOP NEG");
     CHECK(fpga_read(0x30) == 0x70 && fpga_read(0x3F) == 0x1B7E);
     // A byte whose shortest pulse is two bits long doesn't move the rate
     static const struct frame same[] = {{0xCC, 0, 0, 20}, {0xCC, 0, 0, 40}};
     set_line(same, 2, 1e6, 8, 0, false);
-    scpi("SBUS1:UART:TRIG:DATA #HCC");
+    scpi("TRIG:UART:DATA #HCC");
     CHECK(single(100000) && decode_capture() > 0);
-    ASK("SBUS1:UART:TRIG:STAT?", "OK,1000000");
+    ASK("TRIG:UART:STAT?", "OK,1000000");
     // but a line at another rate does
     set_line(text, COUNT(text), 5e5, 8, 0, false);
     scpi("TRIG:SWE AUTO;:RUN");
@@ -323,15 +335,15 @@ static void automatic(void) {
     for (int k = 0; k < 3000; k++) scope_poll();
     scope_info(&si);
     CHECK(!si.running && decode_capture() > 0);
-    ASK("SBUS1:UART:TRIG:STAT?", "OK,500000");
+    ASK("TRIG:UART:STAT?", "OK,500000");
     CHECK(fpga_read(0x37) == 64000);
     // In Normal an old rate finds no trigger, so no record to find the new one in: it waits, also while the decoder
     // reads the old record (a restart, which read as triggered), and Force brings a record
-    scpi("TIM:SCAL 2e-5;:SBUS1:UART:TRIG:DATA 126;:TRIG:SWE NORM;:RUN");
+    scpi("TIM:SCAL 2e-5;:TRIG:UART:DATA 126;:TRIG:SWE NORM;:RUN");
     for (uint64_t end = gw_time_ns() + 5000000U; gw_time_ns() < end;) gw_run_clocks(500), scope_poll();
     ASK("TRIG:STAT?", "TD");
     set_line(text, COUNT(text), 2.5e5, 8, 0, false);
-    scpi("SBUS1:UART:TRIG:DATA 90");
+    scpi("TRIG:UART:DATA 90");
     // The reads come before one capture has waited its 100 ms (the screen's at 50 ms/div): the waits add up
     for (int k = 0; k < 4; k++) {
         for (uint32_t from = gw_millis(); gw_millis() - from < 60;) gw_run_clocks(500), scope_poll();
@@ -343,15 +355,15 @@ static void automatic(void) {
         gw_run_clocks(2000), scope_poll();
         ASK("TRIG:STAT?", "WAIT");
     }
-    ASK("SBUS1:UART:TRIG:STAT?", "OK,500000");
+    ASK("TRIG:UART:STAT?", "OK,500000");
     scpi("TRIG:FORC");
     for (uint64_t end = gw_time_ns() + 5000000U; gw_time_ns() < end;) gw_run_clocks(500), scope_poll();
     CHECK(decode_capture() > 0);
     sertrig_poll();
-    ASK("SBUS1:UART:TRIG:STAT?", "OK,250000");
+    ASK("TRIG:UART:STAT?", "OK,250000");
     // Auto chosen again forgets it
     scpi("DEC:UART:BAUD AUTO");
-    ASK("SBUS1:UART:TRIG:STAT?", "NOBAUD,0");
+    ASK("TRIG:UART:STAT?", "NOBAUD,0");
     // A line that gets faster, its frames apart: each reads without an error at the rate before too
     static const struct frame apart[] = {{0x55, 0, 0, 60}, {0x41, 0, 0, 60}, {0x7E, 0, 0, 60}, {0x0D, 0, 0, 60}, {0xF0, 0, 0, 60}};
     static const char *const rates[] = {"OK,250000", "OK,500000", "OK,1000000"};
@@ -361,7 +373,7 @@ static void automatic(void) {
         for (uint64_t end = gw_time_ns() + 120000000U; gw_time_ns() < end;) gw_run_clocks(500), scope_poll();  // Auto's wait
         CHECK(decode_capture() > 0);
         sertrig_poll();
-        ASK("SBUS1:UART:TRIG:STAT?", rates[k]);
+        ASK("TRIG:UART:STAT?", rates[k]);
     }
     scpi("TIM:SCAL 1e-5;:STOP");
     // Another kind, and back: the coupling and the edge as they were
@@ -374,7 +386,7 @@ static void automatic(void) {
     scpi("TRIG:MODE EDGE");
     ASK("TRIG:COUP?", "AC");
     CHECK(fpga_read(0x30) >> 8 != 0 && setups == was);
-    scpi("TRIG:MODE SBUS1;:SBUS1:UART:TRIG:DATA 126");
+    scpi("TRIG:MODE UART;:TRIG:UART:DATA 126");
     CHECK(fpga_read(0x30) == 0x70);
     lands_on(0x7E, 0);
     // A rate past the hardware's
@@ -388,7 +400,7 @@ static void automatic(void) {
 static void interleaved(void) {
     boot();
     set_line(text, COUNT(text), 5e6, 8, 0, false);
-    scpi("DEC:PROT UART;:DEC:UART:BAUD 5000000;:SBUS1:UART:TRIG:DATA #B01000010;:TRIG:MODE SBUS1;:TIM:SCAL 5e-7");
+    scpi("DEC:PROT UART;:DEC:UART:BAUD 5000000;:TRIG:UART:DATA #B01000010;:TRIG:MODE UART;:TIM:SCAL 5e-7");
     lands_on(0x42, 0);
     gw_close();
 }
@@ -397,8 +409,8 @@ static void refused(void) {
     older = true;
     boot();
     CHECK(!scope_can_serial() && scope_can_trig_kinds());
-    CHECK(scpi_err("TRIG:MODE SBUS1") == -241 && scpi_err("SBUS1:UART:TRIG:DATA 5") == -241);
-    CHECK(scpi_err("SBUS1:UART:TRIG:STAT?") == -241);
+    CHECK(scpi_err("TRIG:MODE UART") == -241 && scpi_err("TRIG:UART:DATA 5") == -241);
+    CHECK(scpi_err("TRIG:UART:STAT?") == -241);
     ASK("TRIG:MODE?", "EDGE");
     scpi("DEC:PROT UART;:DEC:UART:BAUD 1000000");
     set_line(text, COUNT(text), 1e6, 8, 0, false);
@@ -418,9 +430,9 @@ static void words(void) {
         {"DATA \"DC4\"", "20"}, {"BURS 1", "1"}, {"BURS 4096", "4096"}, {"BURS OFF", "OFF"}, {"IDLE 10", "1.0000000e+01"},
         {"IDLE 1us", "1.0000000e-06"}, {"IDLE 9.999999", "9.9999990e+00"}};
     for (unsigned i = 0; i < COUNT(same); i++) {
-        char cmd[64] = ":SBUS1:UART:TRIGger:";
+        char cmd[64] = ":TRIGger:UART:";
         scpi(strcat(cmd, same[i][0]));
-        strcpy(cmd + 24, "?");
+        strcpy(strchr(cmd, ' '), "?");
         CHECK(!strcmp(ask(cmd), same[i][1]), "%s: '%s'", same[i][0], reply);
     }
     static const struct { const char *cmd; int err; } bad[] = {{"TYPE TDATa", -224}, {"TYPE RD0", -224}, {"TYPE", -109},
@@ -428,12 +440,12 @@ static void words(void) {
         {"DATA A", -104}, {"DATA \"AB\"", -224}, {"DATA \"", -104}, {"DATA", -109}, {"BURS 0", -222}, {"BURS 4097", -222},
         {"BURS X", -104}, {"IDLE 0", -222}, {"IDLE 10.1", -222}, {"IDLE X", -104}, {"IDLE", -109}, {"QUAL BIG", -224}, {"BASE 3", -224}};
     for (unsigned i = 0; i < COUNT(bad); i++) {
-        char cmd[64] = ":SBUS1:UART:TRIGger:";
+        char cmd[64] = ":TRIGger:UART:";
         int e = scpi_err(strcat(cmd, bad[i].cmd));
         CHECK(e == bad[i].err, "%s: %d", bad[i].cmd, e);
     }
-    CHECK(scpi_err(":SBUS2:UART:TRIG:DATA 5") == -224);
-    ASK(":SBUS1:UART:TRIG:DATA?", "20");
+    CHECK(scpi_err(":SBUS1:UART:TRIG:DATA 5") == -113 && scpi_err("TRIG:MODE SBUS1") == -224);  // the name before 0.26.0
+    ASK(":TRIG:UART:DATA?", "20");
     gw_close();
 }
 

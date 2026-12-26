@@ -26,8 +26,28 @@ set(CMSIS_FILES
 while(CMSIS_FILES)
   list(POP_FRONT CMSIS_FILES file hash)
   if(NOT EXISTS ${CMSIS_DIR}/${file})
-    file(DOWNLOAD https://raw.githubusercontent.com/ARM-software/CMSIS_5/${CMSIS_REV}/${file} ${CMSIS_DIR}/${file}
-      EXPECTED_HASH SHA256=${hash} TLS_VERIFY ON)
+    foreach(wait 2 5 10 0)  # GitHub answers with an error now and then (CI, 2026-12-25)
+      file(DOWNLOAD https://raw.githubusercontent.com/ARM-software/CMSIS_5/${CMSIS_REV}/${file} ${CMSIS_DIR}/${file}.part
+        STATUS status INACTIVITY_TIMEOUT 30 TLS_VERIFY ON)
+      list(GET status 0 failed)
+      if(NOT failed)
+        file(SHA256 ${CMSIS_DIR}/${file}.part got)
+        if(NOT got STREQUAL hash)
+          set(failed 1)
+          set(status "hash ${got}, expected ${hash}")
+        endif()
+      endif()
+      if(NOT failed)
+        file(RENAME ${CMSIS_DIR}/${file}.part ${CMSIS_DIR}/${file})
+        break()
+      endif()
+      file(REMOVE ${CMSIS_DIR}/${file}.part)
+      message(STATUS "${file}: download failed (${status})")
+      execute_process(COMMAND ${CMAKE_COMMAND} -E sleep ${wait})
+    endforeach()
+    if(failed)
+      message(FATAL_ERROR "${file}: not downloaded in 4 tries; run cmake again later")
+    endif()
   endif()
   file(SHA256 ${CMSIS_DIR}/${file} got)
   if(NOT got STREQUAL hash)
@@ -36,7 +56,7 @@ while(CMSIS_FILES)
 endwhile()
 
 # The main image's sources. Host-tested ones: see tests/CMakeLists.txt.
-set(APP_SOURCES src/startup.c src/main.c src/modes.c src/board.c src/fpga.c src/lcd.c src/frame.c src/scheme.c src/ui_time.c src/keys.c src/led.c
+set(APP_SOURCES src/startup.c src/lead.c src/boardmap.c src/main.c src/modes.c src/board.c src/fpga.c src/lcd.c src/frame.c src/scheme.c src/ui_time.c src/keys.c src/led.c
   src/meter.c src/scope.c src/scope_hw.c src/scope_hw_fh.c src/scope_hw_stock.c src/gen.c src/trigout.c src/sertrig.c src/genwave.c src/genuser.c src/scope_ui.c src/selfcal_ui.c src/scope_keys.c src/keyev.c src/autoset.c src/selfcal.c src/selfcal_hw.c src/selfcal_scpi.c src/gen_ui.c src/battery.c src/power_ui.c src/debug_scpi.c src/fpga_bench.c src/fpga_bench_scpi.c src/handoff.c
   src/powermgr.c src/power_scpi.c src/clock.c src/clock_scpi.c src/settings.c src/settings_record.c src/settings_level.c src/flash.c
   src/flash_policy.c src/slots.c src/loader_update.c src/loader_mgr.c
@@ -87,7 +107,7 @@ function(preprocess_ld in out)
   add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/${out}
     COMMAND ${CMAKE_C_COMPILER} -E -P -x c -DLINKER_SCRIPT ${BOARD_DEFS} ${P_DEFS} -I${CMAKE_SOURCE_DIR}/src
       ${CMAKE_SOURCE_DIR}/ld/${in} -o ${CMAKE_BINARY_DIR}/${out}
-    DEPENDS ${CMAKE_SOURCE_DIR}/ld/${in} ${CMAKE_SOURCE_DIR}/src/layout.h VERBATIM)
+    DEPENDS ${CMAKE_SOURCE_DIR}/ld/${in} ${CMAKE_SOURCE_DIR}/src/layout.h ${CMAKE_SOURCE_DIR}/src/stage0/stage0_board.h VERBATIM)
   add_custom_target(${out}_target DEPENDS ${CMAKE_BINARY_DIR}/${out})
 endfunction()
 
@@ -104,24 +124,29 @@ if(UART_BAUD)
 endif()
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 
-# Stage 0 (src/stage0/): the page Owon's bootloader jumps to, never updated; it picks a loader slot
-preprocess_ld(stage0.ld.in stage0.ld)
-add_executable(stage0 src/stage0/stage0.c src/slots.c src/crc32.c)
-add_dependencies(stage0 stage0.ld_target)
-target_include_directories(stage0 PRIVATE src)
-target_include_directories(stage0 SYSTEM PRIVATE ${CMSIS_DIR}/CMSIS/Core/Include)
-target_compile_options(stage0 PRIVATE -Wall -Wextra -Werror -ffreestanding)  # CMake's -O3: its bytes are the installed page
-target_link_options(stage0 PRIVATE -T${CMAKE_BINARY_DIR}/stage0.ld -Wl,-Map=stage0.map -Wl,--gc-sections
-  -nostartfiles -nostdlib)
-set_target_properties(stage0 PROPERTIES SUFFIX .elf LINK_DEPENDS ${CMAKE_BINARY_DIR}/stage0.ld)
-add_custom_command(TARGET stage0 POST_BUILD
-  COMMAND ${CMAKE_OBJCOPY} -O binary --gap-fill 0xFF stage0.elf stage0.bin
-  COMMAND ${CMAKE_SIZE} stage0.elf)
+# Stage 0 (src/stage0/): the page Owon's bootloader jumps to, never updated; it picks a loader slot. One per board, its
+# addresses fixed at compile time (stage0_board.h): stage0.bin (512 KB) and stage0-1mb.bin
+function(add_stage0 name)
+  preprocess_ld(stage0.ld.in ${name}.ld DEFS ${ARGN})
+  add_executable(${name} src/stage0/stage0.c src/slots.c src/crc32.c)
+  add_dependencies(${name} ${name}.ld_target)
+  target_include_directories(${name} PRIVATE src)
+  target_include_directories(${name} SYSTEM PRIVATE ${CMSIS_DIR}/CMSIS/Core/Include)
+  target_compile_options(${name} PRIVATE -Wall -Wextra -Werror -ffreestanding ${ARGN})  # CMake's -O3: its bytes are the installed page
+  target_link_options(${name} PRIVATE -T${CMAKE_BINARY_DIR}/${name}.ld -Wl,-Map=${name}.map -Wl,--gc-sections
+    -nostartfiles -nostdlib)
+  set_target_properties(${name} PROPERTIES SUFFIX .elf LINK_DEPENDS ${CMAKE_BINARY_DIR}/${name}.ld)
+  add_custom_command(TARGET ${name} POST_BUILD
+    COMMAND ${CMAKE_OBJCOPY} -O binary --gap-fill 0xFF ${name}.elf ${name}.bin
+    COMMAND ${CMAKE_SIZE} ${name}.elf)
+endfunction()
+add_stage0(stage0)
+add_stage0(stage0-1mb -DSTAGE0_1M)
 
 # The resident loader (src/loader/, docs/loader-and-updates.md), linked once per slot: loader_a.bin, loader_b.bin
 function(add_loader name slot)
   preprocess_ld(loader.ld.in ${name}.ld DEFS -DLOADER_SLOT=${slot})
-  add_executable(${name} src/loader/loader.c src/loader/update.c src/line_rx.c src/uart_baud.c src/uart_rx.c src/uart_dma.c src/loader/log_stub.c src/startup.c src/board.c
+  add_executable(${name} src/loader/loader.c src/loader/update.c src/line_rx.c src/uart_baud.c src/uart_rx.c src/uart_dma.c src/loader/log_stub.c src/startup.c src/boardmap.c src/board.c
     src/hw.c src/keys.c src/usb.c src/scpi.c src/flash.c src/flash_policy.c src/crc32.c src/handoff.c src/lcd.c
     src/fpga.c src/ui/gfx.c src/ui/fonts.c src/ui/widgets.c src/ui/loader_screen.c)
   add_dependencies(${name} ${name}.ld_target)
@@ -203,6 +228,11 @@ function(add_app name)
   target_compile_options(${name} PRIVATE -Wall -Wextra -Werror -Wdouble-promotion)
   # Every file -Os (CMake's own -O3 comes first; docs/development.md "Build"): -O2 only for a measured miss
   target_compile_options(${name} PRIVATE -Os)
+  # 3.5 KB smaller with the pinned compiler (docs/development.md "Build"); not the loaders. Not -fno-move-loop-invariants:
+  # it put a load into lcd_frame_rows's loop, frames 3 to 6 % slower on an HDS242S
+  target_compile_options(${name} PRIVATE -fno-reorder-blocks -fno-jump-tables -fno-schedule-insns2
+    -fno-optimize-sibling-calls -fno-tree-tail-merge -fno-if-conversion
+    -fno-inline-small-functions -fipa-pta)
   target_link_options(${name} PRIVATE -T${CMAKE_BINARY_DIR}/${name}.ld -Wl,-Map=${name}.map -Wl,--gc-sections
     -nostartfiles --specs=nano.specs --specs=nosys.specs)
   set_target_properties(${name} PROPERTIES SUFFIX .elf LINK_DEPENDS ${CMAKE_BINARY_DIR}/${name}.ld)
@@ -225,8 +255,20 @@ endif()
 
 add_app(app COMPOSITE)
 
-add_custom_command(OUTPUT install.bin
-  COMMAND ${BOARD_ENV} ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/mkinstall.py stage0.bin loader_a.bin loader_b.bin app.bin
-    install.bin
-  DEPENDS stage0 loader_a loader_b app ${CMAKE_SOURCE_DIR}/tools/mkinstall.py ${CMAKE_SOURCE_DIR}/tools/oslayout.py)
-add_custom_target(install_image ALL DEPENDS install.bin)
+# The first install's image for each board; mkinstall.py checks app.bin's lead page and tags on the way. The V12 build
+# serves the one board it is for (src/layout.h), so its install.bin is the 1 MB one
+if(FREEHDS_BOARD STREQUAL "HDS242S_V12")
+  add_custom_command(OUTPUT install.bin
+    COMMAND ${BOARD_ENV} ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/mkinstall.py stage0-1mb.bin loader_a.bin loader_b.bin app.bin
+      install.bin
+    DEPENDS stage0-1mb loader_a loader_b app ${CMAKE_SOURCE_DIR}/tools/mkinstall.py ${CMAKE_SOURCE_DIR}/tools/oslayout.py)
+  add_custom_target(install_image ALL DEPENDS install.bin)
+else()
+  add_custom_command(OUTPUT install.bin install-1mb.bin
+    COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/mkinstall.py stage0.bin loader_a.bin loader_b.bin app.bin
+      install.bin
+    COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/mkinstall.py stage0-1mb.bin loader_a.bin loader_b.bin app.bin
+      install-1mb.bin
+    DEPENDS stage0 stage0-1mb loader_a loader_b app ${CMAKE_SOURCE_DIR}/tools/mkinstall.py ${CMAKE_SOURCE_DIR}/tools/oslayout.py)
+  add_custom_target(install_image ALL DEPENDS install.bin install-1mb.bin)
+endif()

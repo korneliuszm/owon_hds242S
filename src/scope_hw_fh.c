@@ -20,6 +20,7 @@
 #define R_LAYERS 0x03U
 #define R_VERSION 0x05U
 #define R_STATUS 0x08U
+#define R_SCRATCH 0x09U
 #define R_UNLOCK 0x0CU
 #define R_OPEN 0x0DU
 #define R_ACQ_CMD 0x10U
@@ -141,6 +142,10 @@
 
 #define DEPTH_MAX 65536U      // values a channel: one channel's 32768 words
 #define SPAN_DIVS 16U         // a full-memory record spans at least this, as stock's 8000 values do
+#define SHIFT_CIC2 0x100U     // ACQ_SHIFT's filter
+#define CIC2_SHORTEST 3U      // samples a value it takes, a channel: to 2^20 - 1
+#define CIC2_LONGEST 0xFFFFFU
+#define HRES_MEAN 0x4D4EU     // in SCRATCH: high resolution stays the mean, for a bench's comparison
 #define HRES_LEN 8000U  // values a channel of a high-resolution record and of an average, running and Single
 #define AVG_STOP_READS 4000  // of ACQ_STATUS, 0.1 us or more each: an average under way at a stop ends within 0.2 ms
 #define HYST 12               // stock's (cal_trig), counts
@@ -148,6 +153,9 @@
 #define AC_SHIFT 21U          // AC trigger coupling: a mean over 2^21 clocks, a corner of 125 MHz / 2 pi 2^21 = 9.5 Hz
 #define LFR_SHIFT 9U          // LF reject: 2^9 clocks, 38.9 kHz (Keysight's 4000X: 10 Hz and 50 kHz)
 #define RELAY_SETTLE_MS 100U  // after the attenuator lines moved, before the next capture (stock's RELAY_SETTLE_MS)
+#define UART_LATE 7U          // clocks of 8 ns from a bit's middle to the trigger's sample (docs/gateware-registers.md)
+#define I2C_LATE 18U          // and from an I2C line's edge
+#define I2C_BYTE_NS 900000U   // nine bits at 10 kHz, the slowest bus
 #define PERSIST_SETTLE_MS 200U  // after a change the front end still moves: persistence is cleared once more then
 #define KEPT_DRAW_MS 20U      // after a Stop, until the last record is in the picture: a frame and a pass
 #define DRAW_WAIT_MS 50U      // a record's pass waited for at most this long before the next capture starts
@@ -179,11 +187,12 @@ struct layout {
     uint64_t num;           // and exactly: num / den, in 1/256 value
     uint32_t den;
     uint32_t len;           // values a channel in the record
-    uint32_t nsum;          // high resolution: samples a value; its sum is shifted right by `shift`
+    uint32_t nsum;          // high resolution, an average: a count in a value is nsum / 2^shift
     unsigned tb;            // its timebase
     uint16_t mode;          // ACQ_MODE without the auto bit
     uint8_t uv, uw;         // values and words in a unit
     uint8_t shift;
+    uint16_t filter;        // ACQ_SHIFT: the gateware's shift and its filter
     bool one, ilv, peak, hres, roll;
     uint8_t seg, slot;      // of N segments, 0 none; each in a slot of 128 << slot words
     bool avg;               // an average: as high resolution a value a word (wide), of one sample each
@@ -224,6 +233,9 @@ static struct {
     uint8_t avg_log2;         // of how many captures
     bool can_trgout;          // the image has FEATURES' TRGOUT
     bool can_serial;          // and its SERIAL
+    bool can_i2c;             // and its I2C
+    uint8_t late;             // clocks of 8 ns the trigger of the capture under way comes after its event (late_now)
+    bool can_cic2, mean;      // the image has FEATURES' CIC2; a host wants the mean all the same
     bool can_average;         // the image has FEATURES' AVERAGE
     bool can_segment;         // and its SEGMENTS
     uint8_t segs;             // the segments asked, 0 off
@@ -321,6 +333,18 @@ static void set_step(struct layout *l, unsigned t) {
     l->step = (uint32_t)((l->num * 256U + l->den / 2U) / l->den);
 }
 
+// CIC2 in place of the sum where it takes the window (docs/gateware-cic.md): N^2 a count before its shift. nsum and
+// shift keep 22 bits of that, off by 5e-7 at most, so a value's scale stays within 32 bits (hres_count)
+SLOW static void cic2(struct layout *l) {
+    if (l->nsum < CIC2_SHORTEST || l->nsum > CIC2_LONGEST) return;
+    uint64_t count = (uint64_t)l->nsum * l->nsum;
+    unsigned s = 0;
+    while (count > 256ULL << s) s++;
+    l->filter = (uint16_t)(SHIFT_CIC2 | s);
+    l->shift = (uint8_t)(s > 14U ? 14U : s);
+    l->nsum = (uint32_t)(count >> (s - l->shift));
+}
+
 // Peak and high resolution only with a divider: at DIV 1 every sample is kept (peak's pairs would only halve the
 // resolution, a sum of one sample adds none), so never interleaved; from 10 us/div, where the timebase's own divides
 static void layout_of(unsigned t, struct layout *l) {
@@ -347,6 +371,8 @@ static void layout_of(unsigned t, struct layout *l) {
     // A sum of up to 256 x 128 fits 16 bits: shifted so it counts 128-256 a sample (docs/gateware-registers.md)
     l->nsum = l->avg ? 256U : l->hres ? l->div * (l->one ? 1U : 2U) : 1U;  // an average: as of 256 samples
     for (l->shift = 0; l->nsum > 256U << l->shift; l->shift++) {}
+    l->filter = l->shift;
+    if (l->hres && fh.can_cic2 && !fh.mean) cic2(l);
     l->den = 25U * l->div * (l->hres && !l->one ? 2U : 1U);
     set_step(l, t);
 }
@@ -374,6 +400,11 @@ static float meas_unit(const struct layout *l) {
     return wide(l) ? (float)l->nsum / (float)(1U << l->shift) : 256.0f;
 }
 
+// The UART and I2C receivers say so some clocks after the sample that is the event's: a bit's middle, a line's edge
+static int64_t late256(const struct layout *l) {
+    return l->ilv ? (int64_t)fh.late * 512 : (int64_t)fh.late * 256 / clocks_per_value(l);
+}
+
 // The trigger's value: the screen's centre on the record's at h 0, as far as the record reaches. Before the record
 // (h past half a record) PRE is 0 and DELAY the words from the trigger's to the record's first, rounded up.
 static void place_trigger(const struct layout *l, int32_t h, uint32_t *pre, uint32_t *delay) {
@@ -393,7 +424,7 @@ static void place_trigger(const struct layout *l, int32_t h, uint32_t *pre, uint
 // From the trigger word's start: SUB clocks, lane B's 4 ns, less FRAC of a trigger sample (8 ns, interleaved 4). The
 // trigger's word is number PRE - DELAY of the record.
 static int64_t trig_of(const struct layout *l, uint32_t pre, uint32_t delay, uint32_t sub, uint16_t frac) {
-    int64_t base = ((int64_t)pre - delay) * l->uv / l->uw * 256, f = frac & 0xFFU;
+    int64_t base = ((int64_t)pre - delay) * l->uv / l->uw * 256 - late256(l), f = frac & 0xFFU;
     if (l->ilv) return base + (int64_t)sub * 512 + ((frac & 0x100U) ? 256 : 0) - f;  // two values a clock
     return base + ((int64_t)sub * 256 - f) / clocks_per_value(l);
 }
@@ -425,9 +456,12 @@ static uint32_t fh_fresh_ms(void);
 static uint16_t ctrl_now(void);
 static void gain_now(void);
 static bool set_note(void);
+static uint8_t late_now(void);
+static void view_write(void);
 
 // Live only while running: stopped, each frame draws the last record alone
 static bool live(void) { return fh.live && fh.run; }
+static bool averaging(void) { return fh.cap.avg && fh.run; }  // each frame draws the average as it stands
 
 // CMD_START. A capture past half the ring, or any after such a record, drops the shown one (acquire.v, and this file);
 // with no record (dropped, or out of roll) any capture counts so: a Stop waits for it, as there is nothing to keep
@@ -436,7 +470,11 @@ static void begin(void) {
         sc.paused = false;
         sc.info.setup_ms = board_millis();
     }
-    if (live() || fh.cap.roll) gain_now();  // drawn as they come in; others by take_record
+    uint8_t late = late_now();
+    bool moved = late != fh.late && (live() || averaging());
+    fh.late = late;  // from here on: a record taken before keeps its own
+    if (moved) view_write();
+    else if (live() || fh.cap.roll) gain_now();  // drawn as they come in; others by take_record
     if (fh.live || fh.cap.avg) fh.records = fpga_read(R_ACQ_RECORDS);  // what came before is another setup's, or taken
     if (fh.cap.seg) fh.rec.ok = false;  // the memory is theirs from now on
     if (fh.cap.avg) {  // averages are written over the shown record: its picture is held until the first is in
@@ -470,8 +508,6 @@ static void fe_att(void) {
 
 // ---- trigger ----
 
-static bool averaging(void) { return fh.cap.avg && fh.run; }  // each frame draws the average as it stands
-
 static bool segs_run(void) { return fh.cap.seg && fh.run; }  // read raw: the shown one may change at any moment
 
 // Paused with one segment picked (fh_reads_on): it stays the record read while the others go on
@@ -495,6 +531,42 @@ SLOW static void placed_serial(struct placed *p) {
     p->ser[1] = s->value;
 }
 
+// The I2C trigger, both lines there: with a channel off, the falling edge of the other one triggers meanwhile
+static bool i2c_on(void) { return sc.trig.kind == SCOPE_TK_I2C && scope_two(); }
+
+struct i2c_words {
+    uint32_t t1, t2;
+    uint16_t serial, count, cond;
+};
+
+// A second byte asked for is the one compared, the first then the byte before it
+SLOW static void i2c_words(struct i2c_words *w) {
+    const struct scope_i2c *s = &sc.trig.i2c;
+    bool data = s->event == SCOPE_IE_DATA, two = data && s->mask2;
+    uint8_t mask = !data ? 0U : two ? s->mask2 : s->mask, amask = 0;
+    if (s->event >= SCOPE_IE_ADDRESS) amask = (uint8_t)(s->addr_mask << 1 | (s->dir != SCOPE_ID_ANY ? 1 : 0));
+    unsigned ack = s->event == SCOPE_IE_NACK ? (unsigned)SCOPE_IA_NACK : s->event >= SCOPE_IE_ADDRESS ? s->ack : 0U;
+    w->serial = (uint16_t)(((two ? s->value2 : s->value) & mask) | (s->event + 1U) << 8 | 3U << 11 |
+                           (ack == SCOPE_IA_ACK ? 0x2000U : 0U) | (ack == SCOPE_IA_NACK ? 0x4000U : 0U) | 0x8000U);
+    w->t1 = two ? (uint32_t)(s->value & s->mask) | (uint32_t)s->mask << 8 : 0U;
+    w->t2 = ((uint32_t)(s->addr << 1 | (s->dir == SCOPE_ID_READ)) & amask) | (uint32_t)amask << 8 | (uint32_t)mask << 16;
+    w->count = (uint16_t)(data && s->nth ? s->nth + two : 0);
+    w->cond = mask ? s->qual : 0U;  // any byte: equal under no bit
+}
+
+SLOW static void placed_i2c(struct placed *p) {
+    struct i2c_words w;
+    i2c_words(&w);
+    p->low_ns = w.t1;
+    p->up_ns = w.t2;
+    p->nth = w.count;
+    p->when = (uint8_t)(w.cond | sc.trig.sda << 2);
+    p->ser[0] = (uint8_t)(w.serial >> 8);
+    p->ser[1] = (uint8_t)w.serial;
+    p->level = sc.ch1.trig_uv;
+    p->level2 = sc.ch2.trig_uv;
+}
+
 static void placed_now(struct placed *p) {
     const struct chan *t = scope_chan(sc.trig.source);
     bool ac = scope_trig_ac();
@@ -508,6 +580,7 @@ static void placed_now(struct placed *p) {
                          .hres = fh.avg ? (uint8_t)(2U + fh.avg_log2) : fh.hres, .trims = fh.trims,
                          .curve = (uint8_t)((fh.look.curve != 0) | fh.look.thin << 1)};
     if (sc.trig.kind == SCOPE_TK_SERIAL) placed_serial(p);
+    else if (i2c_on()) placed_i2c(p);
     for (unsigned k = 0; k < (sc.ch2.on ? 2U : 1U); k++) {
         const struct chan *c = k ? &sc.ch2 : &sc.ch1;
         p->pos[k] = c->pos;
@@ -574,7 +647,7 @@ SLOW static uint16_t trig_hyst(int level, int level2) {
     uint16_t a = scope_fe_trim(sc.ch1.range), b = scope_fe_trim_b();
     reach = scope_trig_ac() ? 127 : reach * (a < b ? a : b) / 1024;
     int lo = level, hi = level, room = HYST_NREJ;  // a rise is armed below lo, a fall above hi
-    if (scope_trig_two_levels()) {
+    if (scope_trig_two_levels() || i2c_on()) {
         if (level2 < lo) lo = level2;
         else hi = level2;
     }
@@ -595,12 +668,15 @@ static void write_level(void) {
         write_counter_levels();
         return;
     }
-    struct chan *c = scope_chan(sc.trig.source);
+    bool i2c = i2c_on();  // SDA's level, and SCL's as the second
+    struct chan *c = scope_chan(i2c ? sc.trig.sda : sc.trig.source);
     int16_t up, lo;
     cal_trig(*scope_level_of(c), scope_priv_range_mv(c->range), scope_level_pos(c), false, &up, &lo);
     int level = up;  // either way round: the band is TRG_HYST's
     put(R_TRG_LEVEL, (uint16_t)level);
-    cal_trig(*scope_level2_of(c), scope_priv_range_mv(c->range), scope_level_pos(c), false, &up, &lo);
+    int32_t *second = scope_level2_of(c);
+    if (i2c) c = scope_chan(3 - sc.trig.sda), second = &c->trig_uv;
+    cal_trig(*second, scope_priv_range_mv(c->range), scope_level_pos(c), false, &up, &lo);
     put(R_TRG_LEVEL2, (uint16_t)up);
     put(R_TRG_HYST, trig_hyst(level, up));
     write_counter_levels();
@@ -623,6 +699,8 @@ SLOW static void write_serial(void) {
     put(R_TRG_SERIAL, (uint16_t)setup);
 }
 
+static uint8_t late_now(void) { return i2c_on() ? I2C_LATE : sc.trig.kind == SCOPE_TK_SERIAL && serial_on() ? UART_LATE : 0U; }
+
 // Inside and Outside take the limits in either order, as OpenOSC sorts them (trigger_qualifier.cpp)
 SLOW static void write_kind(void) {
     uint32_t step = fh.cap.ilv ? 4U : 8U, lo = sc.trig.low_ns, up = sc.trig.up_ns, t1 = 0, t2 = 0;
@@ -644,6 +722,12 @@ SLOW static void write_kind(void) {
         t1 = s->burst ? s->idle_us * 125U : 0U;
         t2 = scope_priv_bit_time();
         count = (uint16_t)s->burst;
+    } else if (i2c_on()) {
+        struct i2c_words w;
+        i2c_words(&w);
+        t1 = w.t1, t2 = w.t2;
+        cond = w.cond, count = w.count;
+        put(R_TRG_SERIAL, w.serial);
     }
     put(R_TRG_COND, cond);
     wr32(R_TRG_T1, t1);
@@ -669,6 +753,7 @@ SLOW static uint64_t trig_need_ns(void) {
         uint64_t idle = sc.trig.ser.burst ? (uint64_t)sc.trig.ser.idle_us * 1000U : 0U;
         return idle + (uint64_t)scope_priv_bit_time() * 3U / 8U + sc.trig.hold_ns;
     }
+    if (i2c_on()) return (uint64_t)(sc.trig.i2c.nth + 2U) * I2C_BYTE_NS + sc.trig.hold_ns;  // the address, and the bytes up to it
     return t + sc.trig.hold_ns;  // each at most 1 s
 }
 
@@ -691,6 +776,10 @@ SLOW static void write_trigger(void) {
     if (kind == SCOPE_TK_SERIAL) {  // the line's idle level, or as an edge the start bit's direction
         way = serial == sc.trig.line.inverted ? 1U : 0U;
         kind = serial ? kind : SCOPE_TK_EDGE;
+    } else if (kind == SCOPE_TK_I2C) {
+        way = scope_two() ? 0U : 1U;
+        from = scope_two() ? (sc.trig.sda == 2 ? 4U : 0U) : from;
+        kind = scope_two() ? SCOPE_TK_SERIAL : SCOPE_TK_EDGE;
     }
     put(R_TRG_MODE, (uint16_t)(way | from | (kind & 7U) << 4 | mean << 8));
     write_level();
@@ -715,7 +804,7 @@ static void fh_trigger(void) {
 }
 
 static void fh_levels(int ch) {
-    if (ch != sc.trig.source) {  // the other channel's level and position still set its counter's
+    if (ch != sc.trig.source && !i2c_on()) {  // the other channel's level and position still set its counter's
         write_counter_levels();
         return;
     }
@@ -733,7 +822,7 @@ struct view {
 };
 
 // The trigger word's first value, 1/256: where the capture set up has its trigger, but for the place in that word
-static int64_t planned_trig(void) { return ((int64_t)fh.pre - fh.delay) * fh.cap.uv / fh.cap.uw * 256; }
+static int64_t planned_trig(void) { return ((int64_t)fh.pre - fh.delay) * fh.cap.uv / fh.cap.uw * 256 - late256(&fh.cap); }
 
 #define H_MAX (1L << 29)  // columns: positions are shown in hundredths of a division, 4 a column, in 32 bits
 
@@ -835,7 +924,7 @@ static void look_of(struct look *o) {
         const struct chan *c = k ? &sc.ch2 : &sc.ch1;
         uint32_t was = scope_priv_range_mv(scope_priv_rec_range(c)) * 1000U;  // running, its range: 1 but for a fine V/div
         uint32_t g = ((was << 8) + c->uv / 2U) / c->uv;
-        if (wide(&v.l)) g = (uint32_t)(((uint64_t)g << (8U + v.l.shift)) / v.l.nsum);  // a sum is nsum >> shift a count
+        if (wide(&v.l)) g = (uint32_t)(((uint64_t)g << (8U + v.l.shift)) / v.l.nsum);  // a value is nsum >> shift a count
         if (g > 0xFFFF) g = 0xFFFF;
         // The record's zero where the gain written draws it (nsum is 1 but for wide values), to the nearest row
         int64_t one = wide(&v.l) ? 0x10000LL << v.l.shift : 256, at = (int64_t)scope_priv_rec_pos(c) * g * v.l.nsum;
@@ -913,10 +1002,10 @@ static void start(void) {
     begin();
 }
 
-// The ADC's clocks on, half B's late for interleaving, each half's data on its clean edge, and with CH1 alone its input
-// on both halves at every timebase (G3 high), as stock's `27` = 1 gives
+// The ADC's clocks on, each half's data on its clean edge. Interleaving, half B's late and CH1's input on both halves (G3
+// high); stock has it there at every timebase, which costs noise near 0 V (docs/gateware-registers.md "ADC timing")
 static void adc_clock(bool late) {
-    uint16_t v = (uint16_t)((late ? 3U : 1U) | (scope_chan_mask() == 1U ? 0x20U : 0U));
+    uint16_t v = late ? 0x23U : 1U;
     v |= FH_ADC_EDGES(v);
     if (v == fh.clock) return;
     if ((v ^ fh.clock) & 2U) put(R_ADC_CLOCK, (uint16_t)(v & ~1U));  // lateness is taken only while the clocks are off
@@ -937,13 +1026,14 @@ static void fh_capture(void) {
     if (fh.started) put(R_ACQ_CMD, CMD_STOP);  // a record completed during the writes below isn't lost
     take_done(false);  // before the setup it was taken with changes
     struct layout *l = &fh.cap;
+    fh.mean = fh.hres && fh.can_cic2 && fpga_read(R_SCRATCH) == HRES_MEAN;
     layout_of(sc.tb, l);
     adc_clock(l->ilv);
     put(R_LAYERS, sc.layers);
     fh.pre = fh.delay = 0;
     if (!l->roll) place_trigger(l, sc.h_win, &fh.pre, &fh.delay);
     wr32(R_ACQ_DIV, l->div);
-    put(R_ACQ_SHIFT, l->shift);
+    put(R_ACQ_SHIFT, l->filter);
     if (fh.can_segment)
         put(R_SEG_SETUP, (uint16_t)(l->seg | l->slot << 8 | (sc.trig.sweep == SCOPE_SWEEP_SINGLE ? 0U : SEG_RING)));
     put(R_ACQ_PRE, (uint16_t)fh.pre);
@@ -1340,6 +1430,7 @@ static bool fh_reads_on(void) {
 
 SLOW static bool fh_can_trgout(void) { return fh.can_trgout && !fh.off; }
 SLOW static bool fh_can_serial(void) { return fh.can_serial && !fh.off; }
+SLOW static bool fh_can_i2c(void) { return fh.can_i2c && !fh.off; }
 SLOW static void fh_trgout(uint16_t mode, uint16_t width) {
     put(R_TRIG_OUT_WIDTH, width);
     put(R_TRIG_OUT, mode);
@@ -1395,7 +1486,7 @@ static void fh_view(void) {
 // fh_levels
 static void moved(int ch) {
     fh_levels(ch);
-    if (ch != sc.trig.source && (live() || averaging())) restart();
+    if (ch != sc.trig.source && !i2c_on() && (live() || averaging())) restart();
 }
 
 static void fh_channel(int ch) {
@@ -1995,7 +2086,9 @@ SLOW static void fh_init(void) {
     fh.can_trgout = (have & SCOPE_HW_F_TRGOUT) != 0;
     sc.trig.gen = sc.trig.gen && fh.can_trgout;
     fh.can_serial = (have & SCOPE_HW_F_SERIAL) != 0;
-    if (sc.trig.kind == SCOPE_TK_SERIAL && !fh.can_serial) sc.trig.kind = SCOPE_TK_EDGE;
+    fh.can_i2c = (have & SCOPE_HW_F_I2C) != 0;
+    if ((sc.trig.kind == SCOPE_TK_SERIAL && !fh.can_serial) || (sc.trig.kind == SCOPE_TK_I2C && !fh.can_i2c)) sc.trig.kind = SCOPE_TK_EDGE;
+    fh.can_cic2 = (have & SCOPE_HW_F_CIC2) != 0;
     fh.can_average = (have & SCOPE_HW_F_AVERAGE) != 0;
     fh.avg = fh.avg && fh.can_average;
     fh.can_segment = (have & SCOPE_HW_F_SEGMENTS) != 0;
@@ -2159,6 +2252,7 @@ const struct scope_hw scope_hw_fh = {
     .can_average = fh_can_average,
     .trgout = &trgout,
     .can_serial = fh_can_serial,
+    .can_i2c = fh_can_i2c,
     .average = fh_average,
     .reads_on = fh_reads_on,
     .seg = &segments,

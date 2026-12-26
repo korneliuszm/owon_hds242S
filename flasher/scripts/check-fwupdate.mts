@@ -3,7 +3,7 @@
 // does, and stores and installs an FPGA image as src/gateware_scpi.c, gwstore.c and gwauto.c. Run: `npm run check`.
 import assert from 'node:assert/strict';
 import {
-  APP_BASE, APP_MAX, checkImage, crc32, hex8, parseLayout, update, UpdateError, vectorsOk, type Opener, type Pipe, type Report,
+  APP_BASE_1M, APP_BASE_512K, APP_MAX_1M, APP_MAX_512K, checkImage, crc32, hex8, parseLayout, update, UpdateError, vectorsOk, type Opener, type Pipe, type Report,
 } from '../src/fw/update.ts';
 import { firmwareMap, fpgaPackage, sendAll, sortFiles, timing } from '../src/fw/fpga.ts';
 import {
@@ -14,12 +14,23 @@ import { check, passed } from './count.mts';
 let MAIN_IDN = 'FreeHDS,HDS25S,0123456789ABCDEF01234567,0.19.0';
 const LOADER_IDN = 'FreeHDS,HDS25S,0123456789ABCDEF01234567,loader V17 slot A';
 
-// A main image linked at APP_BASE: SP, reset vector inside, then filler
+// A main image up to 0.24, linked at 0x0800D000 with no lead page: SP, reset vector inside, then filler
 function image(len: number) {
   const img = new Uint8Array(len);
   for (let i = 8; i < len; i++) img[i] = (i * 31 + 7) & 0xff;
   new DataView(img.buffer).setUint32(0, 0x2000fff0, true);
-  new DataView(img.buffer).setUint32(4, APP_BASE + 0x141, true);
+  new DataView(img.buffer).setUint32(4, APP_BASE_512K + 0x141, true);
+  return img;
+}
+
+// app.bin for both boards (src/lead.c): the 2 KB lead page, then LEN bytes of image linked at 0x0800D800 with its tag
+function appBin(len: number) {
+  const img = new Uint8Array(2048 + len).fill(0xff);
+  for (let i = 0; i < len; i++) img[2048 + i] = (i * 29 + 3) & 0xff;
+  const v = new DataView(img.buffer);
+  for (const o of [0, 2048]) { v.setUint32(o, 0x2000fff0, true); v.setUint32(o + 4, 0x0800d800 + 0x125, true); }
+  [0x4f534c50, 1, 0x0800d800].forEach((w, i) => v.setUint32(0x10 + 4 * i, w, true));
+  [0x4f534154, 0x0800d800].forEach((w, i) => v.setUint32(2048 + 0x100 + 4 * i, w, true));
   return img;
 }
 
@@ -43,6 +54,8 @@ class FakeScope {
   state = 'IDLE';
   errors: string[] = [];
   dry = false;
+  base = APP_BASE_512K; // where its loader puts the main image; APP_BASE_1M: the HDS242S with 1 MB
+  max = APP_MAX_512K;
   corrupt = false; // flips a byte as it is written: END? fails its CRC
   begins = 0;
   opens = 0;
@@ -190,7 +203,7 @@ class FakeScope {
       return null;
     }
     switch (head) {
-      case ':LOADer:LAYout?': return `${APP_BASE.toString(16).toUpperCase()},${APP_MAX},3,${this.dry ? 1 : 0}`;
+      case ':LOADer:LAYout?': return `${this.base.toString(16).toUpperCase()},${this.max},3,${this.dry ? 1 : 0}`;
       case ':LOADer:STATus?': return `${this.state},${this.received},${this.length},""`;
       case ':LOADer:BEGin': {
         const [n, c] = arg.split(',');
@@ -209,7 +222,7 @@ class FakeScope {
         return null;
       }
       case ':LOADer:END?': {
-        const ok = this.received === this.length && crc32(this.flash) === this.crc && vectorsOk(this.flash);
+        const ok = this.received === this.length && crc32(this.flash) === this.crc && vectorsOk(this.flash, this.base);
         this.state = ok ? 'DONE' : 'FAILED';
         return ok ? 'OK' : 'error';
       }
@@ -255,17 +268,47 @@ const quiet = { log: () => {}, progress: () => {} };
 
 // --- the pure parts
 assert.equal(hex8(crc32(new TextEncoder().encode('123456789'))), 'CBF43926'); check(); // zlib's CRC-32
-assert.deepEqual(parseLayout('800D000,391168,3,0'), { base: APP_BASE, max: APP_MAX, number: 3, dry: false }); check();
+assert.deepEqual(parseLayout('800D000,391168,3,0'), { base: APP_BASE_512K, max: APP_MAX_512K, number: 3, dry: false }); check();
 assert.throws(() => parseLayout('error'), UpdateError); check();
-const v3 = parseLayout(`800D000,${APP_MAX},3,0`);
+const v3 = parseLayout(`800D000,${APP_MAX_512K},3,0`);
 assert.equal(checkImage(image(4096), v3), null); check();
 assert.match(checkImage(image(4096), { ...v3, dry: true })!, /rehearsal/); check();
 assert.match(checkImage(image(4096), { ...v3, number: 1 })!, /layout V1/); check();
 assert.match(checkImage(image(4096), { ...v3, number: 2, max: 0x57800 })!, /layout V2.*oscupdate.*layout-v2-migration/); check(); // the move to V3 is not the flasher's
-assert.match(checkImage(image(APP_MAX + 4), v3)!, /takes 8 to/); check();
+assert.match(checkImage(image(APP_MAX_512K + 4), v3)!, /takes 8 to/); check();
 const install = image(4096);
 new DataView(install.buffer).setUint32(4, 0x0800c800 + 0x101, true); // stage 0's reset vector: install.bin
 assert.match(checkImage(install, v3)!, /app\.bin, not install\.bin/); check();
+
+// --- one app.bin for both boards: whole to a 512 KB one, without its lead page to the 1 MB one, which takes nothing else
+{
+  const m1 = parseLayout('0800D800,389120,3,0'), app = appBin(9000), old = image(9000);
+  assert.deepEqual(m1, { base: APP_BASE_1M, max: APP_MAX_1M, number: 3, dry: false }); check();
+  assert.equal(checkImage(app, v3), null); check();
+  assert.equal(checkImage(app, m1), null); check();
+  assert.equal(vectorsOk(app), true); check(); // the picker's look at a file
+  assert.match(checkImage(app.subarray(2048), v3)!, /without its first 2048/); check();
+  const broken = app.slice(), untagged = app.slice(), stage0 = old.slice();
+  broken[0x10] ^= 1;
+  untagged[2048 + 0x100] ^= 1;
+  for (const f of [old, old.subarray(2048), app.subarray(2048), broken, untagged]) { assert.match(checkImage(f, m1)!, /1 MB MCU/); check(); }
+  new DataView(stage0.buffer).setUint32(0x7f0, 0x4f535330, true); // stage0-1mb.bin, linked where the 512 KB boards have the main image
+  assert.match(checkImage(stage0, v3)!, /probe/); check();
+  assert.equal(checkImage(appBin(APP_MAX_1M), v3), null); check(); // the largest file is the same for both
+  assert.equal(checkImage(appBin(APP_MAX_1M), m1), null); check();
+  assert.match(checkImage(appBin(APP_MAX_1M + 4), v3)!, /takes 8 to/); check();
+  assert.match(checkImage(appBin(APP_MAX_1M + 4), m1)!, /takes 8 to/); check();
+  assert.match(checkImage(app, parseLayout('0800D800,401408,3'))!, /does not know/); check(); // the first 1 MB build (PR #11)
+  const small = new FakeScope(), big = new FakeScope();
+  big.base = APP_BASE_1M; big.max = APP_MAX_1M;
+  assert.equal(await update(app, small.opener, quiet), MAIN_IDN); check();
+  assert.deepEqual(small.flash, app); check();
+  assert.equal(await update(app, big.opener, quiet), MAIN_IDN); check();
+  assert.deepEqual(big.flash, app.slice(2048)); check();
+  await assert.rejects(update(old, big.opener, quiet), /1 MB MCU/); check();
+  assert.equal(big.begins, 1); check(); // nothing begun for the old file
+  for (const f of [old, app]) { assert.equal(await update(f, small.opener, quiet), MAIN_IDN); check(); } // down and up again
+}
 
 // --- from the main image: into the loader, the image arrives whole, the main image runs again
 {

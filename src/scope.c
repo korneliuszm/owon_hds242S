@@ -59,7 +59,8 @@ struct scope_core sc = {
     .ch1 = {6, 0, 480000, true, SCOPE_PROBE_DEFAULT, 0, SCOPE_IN_DC, false, 6, 0, 0, 0, 1000000, 1000000},
     .ch2 = {3, SCOPE_POS_DEFAULT(2), 0, false, SCOPE_PROBE_DEFAULT, 0, SCOPE_IN_DC, false, 3, 0, 0, SCOPE_POS_DEFAULT(2), 100000, 100000},
     .trig = {.source = 1, .sweep = SCOPE_SWEEP_AUTO, .nth = SCOPE_TRIG_NTH_DEFAULT, .low_ns = SCOPE_TRIG_LOW_NS,
-             .up_ns = SCOPE_TRIG_UP_NS, .ser = {.event = SCOPE_SE_DATA, .idle_us = SCOPE_SER_IDLE_US}},
+             .up_ns = SCOPE_TRIG_UP_NS, .ser = {.event = SCOPE_SE_DATA, .idle_us = SCOPE_SER_IDLE_US},
+             .sda = 1},
     .tb = TB_BOOT,
     .tb_applied = TB_BOOT,
 };
@@ -338,9 +339,10 @@ SLOW void scope_init(void) {
     sc.cal.d0 = sc.cal.ok ? CAL_REC[REC_D0] : FB_D0;
     sc.info.fallbacks = (sc.cal.tdelay_ok ? 0U : SCOPE_FB_SHIFT) | (sc.cal.ok ? 0U : SCOPE_FB_RECORD);
     if (bad) {
-        log_printf("cal record 0x%08lX: check %X, FALLBACK to stock's values on this unit for those parts", (unsigned long)REC_BASE, bad);
+        log_printf("cal record 0x%08lX: check %X, FALLBACK to stock's values on this unit for those parts",
+                   (unsigned long)boardmap()->rec, bad);
     } else {
-        log_printf("cal record 0x%08lX plausible: values from it", (unsigned long)REC_BASE);
+        log_printf("cal record 0x%08lX plausible: values from it", (unsigned long)boardmap()->rec);
     }
     scope_hw->init();  // stock's boot order, its two full setups included; it leaves the trace layer on
     sc.layers = 3;
@@ -793,8 +795,8 @@ bool scope_set_timebase(unsigned i) {
 
 void scope_timebase_step(void) { scope_set_timebase((timebase_nearest(sc.tb) + 1) % TB_COUNT); }
 
-// UART has no edge: the one set is kept for the next kind
-static bool kind_has_either(unsigned k) { return k == SCOPE_TK_EDGE || k == SCOPE_TK_RUNT || k == SCOPE_TK_SERIAL; }
+// UART and I2C have no edge: the one set is kept for the next kind
+static bool kind_has_either(unsigned k) { return k == SCOPE_TK_EDGE || k == SCOPE_TK_RUNT || scope_kind_bus(k); }
 
 bool scope_can_either(void) { return scope_hw->trig_kinds && kind_has_either(sc.trig.kind); }
 
@@ -919,7 +921,7 @@ SLOW static void trig_changed(const char *what, long v) {
 // Edge and the others at a timebase that rolls with Edge: a full setup, as a roll mode change
 SLOW bool scope_set_trig_kind(enum scope_trig_kind k) {
     if ((unsigned)k >= SCOPE_TK_COUNT || (k != SCOPE_TK_EDGE && !scope_hw->trig_kinds)) return false;
-    if (k == SCOPE_TK_SERIAL && !scope_can_serial()) return false;
+    if ((k == SCOPE_TK_SERIAL && !scope_can_serial()) || (k == SCOPE_TK_I2C && !scope_can_i2c())) return false;
     if (sc.trig.gen && !kind_takes_gen(k)) return false;
     if (k == sc.trig.kind) return true;  // stock's Edge: nothing written
     bool rolled = rolls(sc.tb);
@@ -972,6 +974,8 @@ SLOW bool scope_set_noise_reject(bool on) {
     return true;
 }
 
+#define LINE_SWING 5U  // counts: less is noise, not a line's two levels (as Auto Setup's MIN_PP_COUNTS)
+
 SLOW bool scope_can_serial(void) { return scope_hw->can_serial && scope_hw->can_serial(); }
 SLOW void scope_serial(struct scope_serial *s) { *s = sc.trig.ser; }
 
@@ -1006,6 +1010,47 @@ SLOW enum scope_serial_state scope_serial_state(uint32_t *baud) {
     if (!sc.trig.line.baud) return SCOPE_SER_NO_BAUD;
     if (!scope_priv_bit_time()) return SCOPE_SER_FAST;
     return sc.trig.ser.event == SCOPE_SE_PARITY && !sc.trig.line.parity ? SCOPE_SER_NO_PARITY : SCOPE_SER_OK;
+}
+
+SLOW bool scope_can_i2c(void) { return scope_hw->can_i2c && scope_hw->can_i2c(); }
+SLOW void scope_i2c(struct scope_i2c *s) { *s = sc.trig.i2c; }
+SLOW int scope_i2c_sda(void) { return sc.trig.sda; }
+SLOW bool scope_i2c_both(void) { return scope_two(); }
+
+SLOW bool scope_set_i2c(const struct scope_i2c *s) {
+    if (s->event >= SCOPE_IE_COUNT || s->dir >= SCOPE_ID_COUNT || s->ack >= SCOPE_IA_COUNT || s->qual >= SCOPE_SQ_COUNT ||
+        ((s->addr | s->addr_mask) & 0x80U) || s->nth > SCOPE_I2C_BYTE_MAX || !scope_can_i2c())
+        return false;
+    bool same = !memcmp(&sc.trig.i2c, s, sizeof *s);
+    sc.trig.i2c = *s;
+    if (sc.trig.kind == SCOPE_TK_I2C && !same) trig_changed("I2C event", s->event);
+    return true;
+}
+
+// Polled (sertrig.c), as UART's line
+void scope_set_i2c_sda(int ch) {
+    if (ch == sc.trig.sda || (ch != 1 && ch != 2)) return;
+    sc.trig.sda = (uint8_t)ch;
+    if (sc.trig.kind == SCOPE_TK_I2C) trig_changed("I2C SDA CH", ch);
+}
+
+SLOW bool scope_level_mid(int ch) {
+    struct scope_meas m;
+    scope_measure(ch, &m);
+    if (!m.on || m.swing < LINE_SWING) return false;
+    struct chan *c = scope_chan(ch);
+    long vdiv = ranges[c->range].mv;
+    int64_t uv = ((int64_t)m.max + m.min - 2 * m.pos) * m.mv * 1000 / (2 * COUNTS_PER_DIV);  // at the probe tip
+    scope_level_dc_restore(ch, counts_uv(level_clamp(c, c->pos, cal_trig_counts(uv, vdiv * c->probe)), vdiv));
+    return true;
+}
+
+SLOW bool scope_pick_i2c(void) {
+    if (sc.trig.kind == SCOPE_TK_I2C) return true;
+    if (!scope_two() || !scope_set_trig_kind(SCOPE_TK_I2C)) return false;
+    scope_level_mid(1);
+    scope_level_mid(2);
+    return true;
 }
 
 // What a level setter keeps of uv (at the probe tip): whole counts of the source's V/div within +-4 div on screen

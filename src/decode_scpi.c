@@ -81,6 +81,13 @@ int decode_source(void) {
 }
 
 void decode_uart_format(struct uart_fmt *f) { *f = cfg.fmt; }
+FAST int decode_sda(void) { return cfg.sda; }
+SLOW void decode_set_sda(int ch) {
+    if ((ch != 1 && ch != 2) || ch == cfg.sda) return;
+    if (cfg.proto == DECODE_I2C) stale();
+    cfg.sda = (uint8_t)ch;
+}
+
 bool decode_rx(void) { return cfg.proto == DECODE_CAN ? !cfg.can_diff : cfg.rs485_rx; }
 void decode_set_rx(bool rx) {
     if (cfg.proto == DECODE_CAN) cfg.can_diff = !rx;

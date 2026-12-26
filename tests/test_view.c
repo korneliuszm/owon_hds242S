@@ -16,6 +16,7 @@
 #include "scope.h"
 #include "scope_hw.h"
 #include "scpi.h"
+#include "sertrig.h"
 #include "timebase.h"
 #include "trigout.h"
 #include "usb.h"
@@ -76,6 +77,7 @@ uint16_t fpga_read(uint8_t r) {
 // The rest of the main image as zoyi_scpi.c sees it
 bool res_acq_may_hold(void) { return true; }
 uint16_t keys_code(void) { return KEYS_IDLE; }
+void sertrig_poll(void) {}
 void uart_link_poll(void) {}
 enum app_mode modes_current(void) { return MODE_SCOPE; }
 bool modes_set(enum app_mode m, uint32_t now) {

@@ -42,6 +42,8 @@ struct scope_core {
         bool gen;                  // the generator's cycle is the source, not the channel (our gateware only)
         struct scope_serial ser;   // the UART trigger's settings and its line's format
         struct scope_serial_line line;
+        struct scope_i2c i2c;
+        uint8_t sda;               // I2C: its channel, SCL the other
     } trig;
     struct {
         bool ok, tdelay_ok;  // record parts plausible
@@ -70,8 +72,8 @@ extern struct scope_core sc;
 static inline bool scope_two(void) { return sc.ch1.on && sc.ch2.on; }
 static inline struct chan *scope_chan(int ch) { return ch == 2 ? &sc.ch2 : &sc.ch1; }
 static inline uint16_t scope_chan_mask(void) { return (uint16_t)((sc.ch1.on ? 1U : 0U) | (sc.ch2.on ? 2U : 0U)); }
-// The UART trigger compares the line itself (its gateware refuses the mean); the coupling set waits for another kind
-static inline bool scope_trig_ac(void) { return sc.trig.coupling && sc.trig.kind != SCOPE_TK_SERIAL; }
+// UART and I2C compare the line itself (the gateware refuses the mean); the coupling set waits for another kind
+static inline bool scope_trig_ac(void) { return sc.trig.coupling && !scope_kind_bus(sc.trig.kind); }
 // Stock keeps a level per channel and coupling (settings +0x44); in AC its counts exclude the position
 // (080212C0, 08021454; emulated: an AC level stayed put when the position moved)
 static inline int32_t *scope_level_of(struct chan *c) { return scope_trig_ac() ? &c->trig_ac_uv : &c->trig_uv; }

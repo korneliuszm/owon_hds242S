@@ -47,7 +47,8 @@ typedef struct {
     const char *note;      // a note under the reading: "SETTLING", "FAILED", "MISMATCH" (only with -DMETER_NOTES); NULL for none
     uint8_t note_colour;
     char min[16], max[16], avg[16];  // in the reading's unit and decimals, the unit left out
-    uint32_t n, frames, bad;  // frame counts: shown in the debug line only
+    uint32_t n;            // readings counted: N, where the Min/Avg/Max row has room (ui_meter_shows_n)
+    uint32_t frames, bad;  // frame counts: shown in the debug line only
     ui_trend_t trend;      // recent readings (trend.n == 0: none yet)
     uint32_t trend_seq;    // changes with the trend's contents, so the view hash sees them
     bool debug;            // show the frame count and the raw frame
@@ -59,6 +60,7 @@ typedef struct {
 } ui_meter_view_t;
 
 void ui_meter_draw(const ui_meter_view_t *v);
+bool ui_meter_shows_n(const ui_meter_view_t *v, uint32_t n);  // whether N as its count has room in V's row
 
 // Meter text in the UI fonts: "OHM" and the UTF-8 ohm sign become UI_OHM, a 'u' prefix UI_MICRO
 void ui_meter_text(char *out, int cap, const char *in);

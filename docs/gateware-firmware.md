@@ -2,7 +2,7 @@
 
 How the main image drives our gateware ([gateware-plan.md](gateware-plan.md) row F) while it keeps driving stock's
 exactly as today. Written 2026-12-18; steps 1 (the cut), 2 (the host harness) and 3 (our backend) are built, the rest
-not yet. No unit runs our gateware yet, so nothing a user sees has changed.
+not yet. Released since 0.21.0; stock's FPGA image runs as before.
 
 ## One image, chosen at boot
 
@@ -163,7 +163,7 @@ runs it through `scope.h` on the harness. What it does, and what it leaves:
   stops, and the next starts once FE_ATT's bit 8 is clear and 100 ms more have passed (stock's settle time); a bit 8
   still set after 1 s is logged and captures go on. The ADC's
   phase and edges are fixed, from stage 4's sweep ([gateware-registers.md](gateware-registers.md#adc-timing)); stock's `D0` is not used.
-  With CH1 alone ADC_CLOCK bit 5 (G3) sends it to both halves; an image without that bit ignores it, and interleaved shows CH1 and CH2 in turn.
+  Only while it interleaves does ADC_CLOCK bit 5 (G3) send CH1 to both halves ([why](gateware-registers.md#adc-timing)); an image without that bit ignores it, and interleaved shows CH1 and CH2 in turn.
 - **Acquisition:** the whole record memory (since 2026-12-19, "Record length" below; 8000 values before and with
   `ACQ:MDEP 8000`): two channels one value a word, one channel two, interleaved at 250 MS/s (half B half a clock late)
   where that spans 16 divisions. Peak detect only from a divider of 2 (at 1 every sample is kept): a (max, min) pair
@@ -319,7 +319,7 @@ output reported off when its group can't open).
   everything else, `vamp` and Auto Setup's signal test (`swing`) included, is the last capture's: a rare glitch is no
   amplitude, and noise grows with the captures. Also periods and widths in points at `rate_hz` the points' rate (a peak point
   is a pair of values; past 32,767 points both are counted in 2^j points), widths as up to 40 averaged events, `scr_hz` from
-  the points' period. A high-resolution word counts as `nsum / 2^shift` of a count. `poll` gives CH1's maximum and minimum
+  the points' period. A high-resolution word counts as `nsum / 2^shift` of a count (through CIC2 `nsum` is the window's square). `poll` gives CH1's maximum and minimum
   likewise, as stock's `62`/`63`.
 - **Amplitude** is top minus base as a Keysight 4000X defines them (owner, 2026-12-20; until then the swing): the most common value of the
   upper and of the lower part of the trace, from a histogram of the 600 points of the pass shown (`topbase.c`, `amplitude`). A part
@@ -358,7 +358,7 @@ output reported off when its group can't open).
   - **High resolution gives up length for less noise** (owner, 2026-12-19: "this should use boxcar averaging - which means it
     must give up sample depth to provide a cleaner signal"): 8000 values a channel, running and Single alike, each the sum of
     as many samples as 16 divisions leave. Samples a value, one channel / two: 3 / 4 at 10 us/div, 5 / 6 at 20 us, 13 / 14 at
-    50 us, 25 / 26 at 100 us, 50 / 50 at 200 us, 250 / 250 at 1 ms and in proportion on.
+    50 us, 25 / 26 at 100 us, 50 / 50 at 200 us, 250 / 250 at 1 ms and in proportion on. With CIC2 a value takes in twice as many, the nearer the more.
   - In peak and high resolution, 5 us/div and faster are plain samples, as before: there is nothing between two to keep or sum.
 
   | Timebase | 1 ch, running | 1 ch, Single | 2 ch, running | 2 ch, Single | Hi-res, 1 ch, running or Single | before, 1 ch |
@@ -435,7 +435,9 @@ output reported off when its group can't open).
 - **High resolution** (Acquire > Mode Hi-res, `ACQ:TYPE HRESolution`, Rigol's name: OpenOSC has none): from DIV 2,
   one channel a sum of DIV samples a value, two channels of 2 x DIV samples at half the rate (A's word, then B's), the
   shift the smallest that fits 256 samples; the firmware divides each sum to a count, rounded. Peak and high
-  resolution are one setting, so never both.
+  resolution are one setting, so never both. **With FEATURES bit 14 it is CIC2 in place of the sum**, to 2 s/div: a signal
+  too fast for the record folds back weaker by twice the dB, an edge stands where Sample mode has it, and a word counts the window's square
+  ([gateware-cic.md](gateware-cic.md#the-firmwares-part), `test_gw_hires`).
 - **Averaging** (Acquire > Mode Average and Averages 2x to 32x; `ACQ:TYPE AVERage`, `ACQ:COUNt`, Keysight's; FEATURES bit 7):
   8000 values of 16 bits a channel ([registers](gateware-registers.md), "Averaging"), so zoom, measurements, decoding and
   reads take it as a high resolution record of 256 a count. Neither REPEAT nor LIVE: the run goes on until it is stopped,
@@ -514,7 +516,7 @@ waiting 5-15 ms and ending with that record (the trigger at its middle, the sine
 waits, which then ends with its record; Auto Setup over a waiting Stop ending stopped;
 a 32K roll read in pieces without a step, pieces 0 and 8000
 different; an open input without widths or edge times; high resolution's one- and two-channel records equal to the
-summed stream, its measurements in counts, the shift at 1 ms/div. `test_gw_scpi` runs `zoyi_scpi.c` on the harness:
+filtered stream, its measurements in counts, the shift at 2 ms/div. `test_gw_scpi` runs `zoyi_scpi.c` on the harness:
 ACQ:MDEP raised and refused with an 8K record shown, `?` the record's length in every format, running, stopped and in a Single, and sent back; WAV:FRAM? after a timebase change and
 WAV:DATA? after a length change with the new record's rate and length; WAV:DATA? of the whole memory while running, and of a
 Single's 64K asked mid-capture (the lease waiting for it), equal to the stream; after a Single Normal with the signal gone, WAV:DATA? and WAV:SEQ?
@@ -715,7 +717,7 @@ read before the new picture), `without` (the bit read as 0: lines, 250 MS/s poin
 
 ## Thin trace
 
-Display > Thin trace (`DISP:CONT THINTRACE`, our own name: OpenOSC has none), off by default, with an image that has FEATURES bit 11
+Display > Thin trace (`DISP:CONT THINTRACE`, our own name: OpenOSC has none), on by default since 0.26.0 (owner; an updated scope keeps the setting it stored, Off before), with an image that has FEATURES bit 11
 (issue #10, whose author measured 4.2 px with ours and 1.3 with stock V12's on a quiet line). TRACE_INTERP bit 1:
 each column draws its own span, not a row wider each way nor joined with its neighbours'. So noise keeps its height, and a line gets
 thinner by two rows or a little more. It is part of the view (`struct look`) and of what places the trace (`struct placed`), as the curve
@@ -761,7 +763,7 @@ VERSION stays `0001` while registers are added, so a build can meet an image tha
 the boot's log names an image that lacks one this build uses (`SCOPE_HW_FEATURES_USED`), `:DEBug:GATEware:FAULt RESet` is refused
 without its bit, and `gen.c` reads GEN_ZERO back after writing it and logs a difference (the shut group then isn't at this unit's
 0 V). Without bit 2 the firmware starts each capture itself, as before; without bit 3 maximum and minimum are the last
-capture's; without bit 4 Persistence is greyed and refused; without bit 9 Interpolation is, and the trace is lines; without bit 11 Thin trace is, and the pen is three pixels; without bit 10 there is no UART trigger. None of it stops the scope.
+capture's; without bit 4 Persistence is greyed and refused; without bit 9 Interpolation is, and the trace is lines; without bit 11 Thin trace is, and the pen is three pixels; without bit 10 there is no UART trigger, without bit 13 no I2C trigger. None of it stops the scope.
 
 ## Captures that follow by themselves
 
@@ -936,8 +938,27 @@ Kind 7 of [Serial triggers](gateware-registers.md#serial-triggers) (FEATURES bit
   a kind they don't know. Without the bit the block is kept as stored until another type is picked. Applied before the level, which is this kind's.
 - **Checked on an HDS242S** (2026-12-23, image 0D95FD02, a 10X probe on Gen Out): `featcheck.py --only serial` SAME, 26 of 26 twice: bytes and their comparisons, the
   Nth after a silence, parity and framing errors, a line that idles low, one without a pause, 115,200 baud and 10 Mbaud, Auto. The place was 5.9 to 10.3 ns off at
-  10 Mbaud and -5 to +34 ns at 115,200 (a bit is 8.7 us). The other kinds, segments and the generator as source as before.
+  10 Mbaud and -5 to +34 ns at 115,200 (a bit is 8.7 us), by the place it had then, 56 ns after the middle. The other kinds, segments and the generator as source as before.
 - `test_gw_serial` runs frames into the model: each event, comparison and burst lands on a frame that the decoder reads as that one.
+- **The place** is the bit's middle: `late_now` takes the receiver's 7 clocks off wherever a record's trigger is read (`trig_of`, `planned_trig`, the view, segments; since 2026-12-25), as it does I2C's 18. A
+  record keeps the delay it was taken with (`fh.late`, latched at its start), so a change of type while stopped doesn't move it.
+
+### I2C trigger
+
+The same kind 7 with TRG_SERIAL bit 15 ([registers](gateware-registers.md#serial-triggers-i2c); FEATURES bit 13, `scope_can_i2c`; built 2026-12-25, [run on an HDS242S](gateware-i2c.md#on-a-scope)). To the firmware it is a kind of its own,
+`SCOPE_TK_I2C`; `scope_kind_bus` is true for it and UART.
+
+- **Settings** are `struct scope_i2c` in `scope.c`, set whole by one setter; masks and the second byte come from SCPI alone, and a value set in the menu drops them. **SDA's channel is the decoder's** (`decode_sda`), taken by
+  `sertrig_poll` every main-loop pass and written only when it changed.
+- **Registers** (`i2c_words`): T2 the address byte, its mask and the value's, T1 the byte before with its mask, COUNT the Nth. With two bytes asked for the gateware compares the second, so the first goes to T1 and the count is one more.
+- **Two levels:** TRG_LEVEL is SDA's channel's own level, TRG_LEVEL2 SCL's (`write_level`), each with its channel's V/div, position and trim. `scope_trigger_source` only says whose level the keys and `TRIG:EDGE:LEV` move.
+  Choosing the type calls `scope_level_mid`: the middle of a channel's swing, left alone below 5 counts of it.
+- **One channel:** choosing it is refused (`-221`); with CH2 switched off while it is the type, `write_trigger` writes the source's falling edge, and the kind again as CH2 comes back.
+- **Auto waits** 0.9 ms a byte (nine bits at 10 kHz) for the Nth and two more, past the usual wait (`trig_need_ns`).
+- **Kept** in a block of its own (`struct settings_i2c`), with the other channel's level; the trigger's block says Edge.
+- `test_gw_i2c` runs transactions into the model and compares the byte at the trigger with the decoder's reading of the same record, the place to the sample; `gw_settings` keeps its settings block.
+- **To check on a scope:** real edges and pull-ups, crosstalk between the channels, the place, the levels' middle, buses of 100 and 400 kHz and 1 MHz. `featcheck.py --only i2c` needs no bus: one table on Gen Out into both channels, whose
+  different levels make SDA and SCL of it.
 
 ### Either edge
 

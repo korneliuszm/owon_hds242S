@@ -44,5 +44,10 @@ jobs:
           fi
           echo ~/arm-gnu-toolchain/bin >> "$GITHUB_PATH"
           ~/arm-gnu-toolchain/bin/arm-none-eabi-gcc --version | head -1
+      - name: Cache the CMSIS headers  # CMakeLists.txt downloads them and checks their hashes, cached or not
+        uses: actions/cache@v6
+        with:
+          path: third_party/CMSIS_5-5.9.0
+          key: cmsis-5.9.0
       - run: cmake -S . -B build
       - run: cmake --build build --parallel

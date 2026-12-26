@@ -353,6 +353,9 @@ the host tests (`test_loader_update.c`), and the old loader always stays bootabl
 
 ### The one-time SWD step (the owner's unit; layout change, so the probe is needed once)
 
+On the newer HDS242S with a 1 MB MCU the same with `install-1mb.bin` (456,720 bytes), which goes to `0800D000`-`0807CFFF`
+([models.md](models.md#the-1-mb-boards)); `mcuflash.py` refuses either file on the other board.
+
 1. Backups are in `out/firmware/` already (`gd32f303-flash-a.bin`, `dataflash.bin`, `fpgaflash.bin`); check the
    SHA-256 in `docs/hardware/README.md` and that `0807D000`-`0807FFFF` is in the dump. Nothing in the step touches
    those pages or the bootloader.

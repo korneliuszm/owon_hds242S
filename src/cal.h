@@ -6,11 +6,11 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#include "layout.h"
+#include "boardmap.h"
 
 // The record in MCU flash (0x674 bytes): read only, never written (AGENTS.md). Host checks override REC_BASE.
 #ifndef REC_BASE
-#define REC_BASE ((uintptr_t)OWON_REC_ADDR)
+#define REC_BASE ((uintptr_t)boardmap()->rec)
 #endif
 #define CAL_REC ((const uint8_t *)(REC_BASE))
 #define CAL_REC_LEN 0x674U

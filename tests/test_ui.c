@@ -696,6 +696,37 @@ static void test_dec_table_fit(void) {
     CHECK(sizeof ((ui_dec_row_t *)0)->data > strlen(widest[0]));
 }
 
+// The measurement and cursor strips: in the grid's rows they take, only black patches 14 rows tall lie over the trace
+// layer, their edges upright, the texts inside them, and right of the last text the trace shows
+static void test_strips_patches(void) {
+    static ui_scope_view_t v;
+    memset(&v, 0, sizeof v);
+    v.state = "STOP", v.trig_ch = v.meas_ch = v.cur_ch = 1, v.trig_hidden = true, v.readouts = true;
+    v.nmeas = 2;
+    for (int i = 0; i < 2; i++) v.meas_name[i] = "Pk-pk", strcpy(v.meas_value[i], "3.640 V");
+    for (int two = 0; two < 4; two++) {  // one strip, Source Both's two, the cursors' over them
+        v.meas_both = two & 1, v.cursors = two & 2;
+        for (int i = 0; i < 2; i++) strcpy(v.meas_value2[i], "1.000 V"), v.cur_x[i] = 0, v.cur_y[i] = 90;
+        ui_scope_draw(&v, NULL);
+        int rows = (two & 1 ? 2 : 1) + (two & 2 ? 2 : 0), top = UI_KEYS_Y - 1 - rows * UI_STRIP_H;
+        for (int r = 0; r < rows; r++) {
+            int y0 = top + r * UI_STRIP_H, black = 0, clear = 0, uneven = 0;
+            for (int x = UI_GRID_X + 2; x < UI_GRID_X + UI_GRID_W - 1; x++) {
+                bool c = gfx_get(x, y0) == UI_CLEAR;
+                black += gfx_get(x, y0) == UI_BLACK, clear += c;
+                for (int y = y0 + 1; y < y0 + UI_STRIP_H; y++) uneven += (gfx_get(x, y) == UI_CLEAR) != c;
+            }
+            CHECK(uneven == 0 && black > 60 && clear > 60 && black + clear == UI_GRID_W - 3);
+            CHECK(gfx_get(UI_GRID_X + UI_GRID_W - 2, y0 + 5) == UI_CLEAR);
+            if ((two & 2) && r < 2) {  // the cursors' third column: empty beside the times, dV below
+                int third = 0;
+                for (int x = 215; x < UI_GRID_X + UI_GRID_W - 1; x++) third += gfx_get(x, y0) == UI_BLACK;
+                CHECK((third > 0) == (r == 1));
+            }
+        }
+    }
+}
+
 // The decode strip: a frame that starts under the tag is drawn from the tag's edge on, open there, its text in what shows
 // of it; one that ends under it, or 2 px past it, is not; nothing of any lies on the tag
 static void test_decode_strip(void) {
@@ -1215,7 +1246,7 @@ static void test_menu_jump(void) {
     CHECK(ui_trigger_menu.items[7].kind == UI_ITEM_TOGGLE && ui_trigger_menu.items[7].id == UI_TRIG_SAVE);
     CHECK(ui_trigger_menu.items[3].kind == UI_ITEM_ACTION && ui_trigger_menu.items[3].id == UI_AN_LEVEL50);
     // Our gateware: Type first, each kind's rows, Holdoff; stock's eight again without it, whatever the kind
-    static const unsigned rows[UI_TRIG_KINDS] = {11, 14, 12, 12, 15, 12, 13, 15};
+    static const unsigned rows[UI_TRIG_KINDS] = {11, 14, 12, 12, 15, 12, 13, 15, 17};
     for (unsigned k = 0; k < UI_TRIG_KINDS; k++) {
         CHECK(ui_trig_rows(true, k) == rows[k] && ui_trigger_menu.items[0].id == UI_TRIG_KIND, "kind %u rows", k);
         bool hold = false, level2 = false, noise = false;
@@ -1245,9 +1276,25 @@ static void test_menu_jump(void) {
     CHECK(ui_trig_rows(true, 7) == 16 && !strcmp(ui_trigger_menu.items[15].name, "Trigger out"), "UART's sixteen rows");
     const char *const *types = ui_trigger_menu.items[0].ref;
     CHECK(!strcmp(types[6], "Nth edge") && !types[7], "UART not offered");
-    ui_serial_offer(true);
+    ui_serial_offer(true, false);
     CHECK(!strcmp(types[7], "UART") && !types[8], "UART offered");
-    ui_serial_offer(false);
+    ui_serial_offer(true, true);
+    CHECK(!strcmp(types[8], "I2C") && !types[9], "I2C offered");
+    ui_serial_offer(false, false);
+    CHECK(!types[7], "neither");
+    // I2C: its eighteen rows, no Coupling, one Source (Level of), Address with any past 7F
+    CHECK(ui_trig_rows(true, 8) == 18 && !strcmp(ui_trigger_menu.items[17].name, "Trigger out"), "I2C's eighteen rows");
+    unsigned sources_n = 0, coupled = 0;
+    for (unsigned i = 0; i < ui_trigger_menu.count; i++) {
+        const ui_item_t *it = &ui_trigger_menu.items[i];
+        sources_n += it->id == UI_TRIG_SOURCE;
+        coupled += it->id == UI_TRIG_COUPLING || it->id == UI_TRIG_EDGE || (it->id >= UI_SER_EVENT && it->id <= UI_SER_IDLE);
+        if (it->id == UI_I2C_ADDR) {
+            const ui_num_t *a = it->ref;
+            CHECK(a->min == 0 && a->max == UI_I2C_ADDR_ANY && a->decimals == UI_NUM_HEX && a->digits == 2, "Address");
+        }
+    }
+    CHECK(sources_n == 1 && !coupled, "I2C's rows");
     ui_trigout_offer(false);
     bool coupling = false;
     const ui_num_t *value = 0;
@@ -1325,7 +1372,7 @@ static void test_ids(void) {
     ui_acq_offer(true, true, true);
     ui_disp_offer(true);
     ui_trigout_offer(true);
-    ui_serial_offer(true);
+    ui_serial_offer(true, false);
     for (unsigned k = 0; k < UI_TRIG_KINDS; k++) {
         ui_trig_rows(true, k);  // a kind gives its rows names of its own
         memset(by_id, 0, sizeof by_id);
@@ -1357,6 +1404,7 @@ int main(void) {
     test_softkey_fit();
     test_readout_fit();
     test_dec_table_fit();
+    test_strips_patches();
     test_decode_strip();
     test_record_map();
     test_scope_cursors();

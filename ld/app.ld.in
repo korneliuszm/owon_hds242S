@@ -1,6 +1,5 @@
-/* Main image for the HDS25S GD32F303VE, started by our loader (src/layout.h: APP_LINK_BASE up to the loader slot
-   A). Owon's bootloader below STAGE0_BASE and
-   the per-unit pages from OWON_PAGES_BASE are never ours. Preprocessed with layout.h. */
+/* Main image, one for every board, started by our loader (src/layout.h: linked at APP_LINK_BASE, up to the loader slot
+   A), with app.bin's lead page in front of it (lead.c). Preprocessed with layout.h. */
 #include "layout.h"
 /* Cold code (rare or on user action: self calibration, loader updater, thermocouples, meter, generator, menu and power
    SCPI, Auto Setup, settings, the generator and the meter but for what docs/development.md keeps fast; single SLOW functions) comes after the fast constants, the least rare first, and may run past the fast flash. Code on a data path stays hot:
@@ -16,17 +15,18 @@
   X(refs) X(refs_app) X(clock_scpi) X(genwave) X(gen_scpi) X(power_scpi) X(menu_scpi) X(selfcal_ui) X(usb_info) \
   X(gateware_scpi) X(gwinstall) X(gwstore) X(stockfat) X(gwauto) X(gateware_ui) X(fpgaflash) X(spi1_hw) \
   X(gen) X(gen_ui) X(meter_ui) X(meter_screen) X(meterfmt) \
-  X(table) FORK_COLD(X)
+  X(slots) X(boardmap) X(table) FORK_COLD(X)
 /* Constants only rarely run code reads, string literals included: sinc's 1 KB table, the texts and tables of faults, installs, self
    calibration, settings and reports, the models', and log lines. What such a file's busy code reads is in HOT_PINS */
 #define COLD_RODATA(X) X(sinc) X(gwfault) X(gwinstall) X(gwauto) X(gateware) X(loader_mgr) X(model) X(fpga_bench_scpi) \
   X(settings) X(selfcal) X(selfcal_hw) X(selfcal_ui) X(gwstore) X(gateware_ui) X(fpgaflash) X(dflash_etest) X(dflash_report) \
-  X(usb_info) X(sysmenu) X(main) X(lcd) X(fpga_bench) X(shots) X(meter) X(scope_hw_fh) X(scope_hw_stock) X(battery) X(powermgr) \
+  X(usb_info) X(sysmenu) X(main) X(lcd) X(fpga_bench) X(shots) X(meter) X(scope_hw_fh) X(scope_hw_stock) X(battery) X(powermgr) X(sertrig) \
   X(mbdiag_view) X(decode_csv) X(menu_scope)  /* diagnostic pages and menu tables, read only while one is open */
 /* The COLD_RODATA files' constants that are read per poll, reading, frame or key: tables,
    main.c's lines about keys, and the command tables. tools/check_cold_rodata.py (at every link) fails for one that is missing here */
 #define HOT_PINS \
   */main.c.obj(.rodata.str* .rodata.loader_cmd*) */loader_mgr.c.obj(.rodata.str* .rodata.cmds*) \
+  */sertrig.c.obj(.rodata.str* .rodata.commands*) \
   */scope_hw_fh.c.obj(.rodata.scope_hw_fh* .rodata.segments* .rodata.trgout* .rodata.none*) */scope_hw_stock.c.obj(.rodata.scope_hw_stock*) \
   */meter.c.obj(.rodata.patterns* .rodata.func_pattern* .rodata.diode_* .rodata.autohold_beep*) \
   */battery.c.obj(.rodata.curve_*) */powermgr.c.obj(.rodata.off_ms* .rodata.dim_ms*)
@@ -41,6 +41,7 @@
 
 MEMORY
 {
+  LEAD (r)    : ORIGIN = APP_LINK_BASE - LEAD_SIZE, LENGTH = LEAD_SIZE
   FLASH (rx)  : ORIGIN = APP_LINK_BASE, LENGTH = APP_LINK_END - APP_LINK_BASE
   RAM   (rwx) : ORIGIN = RAM_BASE, LENGTH = MAILBOX_ADDR - RAM_BASE
 #ifdef BOARD_HDS242S_V12
@@ -53,7 +54,9 @@ _estack = ORIGIN(RAM) + LENGTH(RAM);  /* the top 16 bytes are the mailbox (layou
 
 SECTIONS
 {
-  .vectors : { KEEP(*(.vectors)) } > FLASH
+  .lead : { KEEP(*(.lead)) . = LEAD_SIZE; } > LEAD =0xFFFFFFFF  /* FF to the page's end: never stage 0's tag in it */
+  .vectors : { KEEP(*(.vectors)) . = APP_TAG_OFF; KEEP(*(.app_tag)) } > FLASH =0xFFFFFFFF
+  ASSERT(SIZEOF(.vectors) == APP_TAG_OFF + 8, "the image's tag is not in its place")
   /* The first 256 KB of flash run at full speed, the rest costs a long delay per read (FLASH_ZERO_WAIT_END). So the
      hot code comes first, then the constants it reads every frame or poll, then the other constants (strings,
      tables) but COLD_RODATA's; all of these must be fast. The cold code follows and may run past the boundary (owner,

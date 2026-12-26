@@ -117,7 +117,7 @@ bool lu_write(const struct lu_flash *f, const struct lu_blob *b, const struct lu
         ok = ok && program_page(f, b, slot, base, off, len - off < FLASH_PAGE ? len - off : FLASH_PAGE);
     }
     f->feed();
-    ok = ok && crc32(0, f->mem + (base - STAGE0_BASE), len) == crc;  // what the CPU reads back
+    ok = ok && crc32(0, f->mem + (base - OURS_BASE), len) == crc;  // what the CPU reads back
     if (ok) {
         struct slot_header h;
         slots_make_header(&h, p->blob_version, len, crc);

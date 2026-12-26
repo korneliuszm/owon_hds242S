@@ -6,6 +6,9 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
 
 ## Unreleased
 
+- Merged FreeHDS 0.25.0 and 0.26.0 into the HDS242S V12 version (below): the I2C trigger and CIC2 high resolution with their
+  FPGA image, clearer measurement and cursor readouts, thin trace on by default. Our flash layout stays (updates over USB),
+  and the settings record grows to 352 bytes: the I2C trigger's block follows the generator's Timed block. Loader V29: the scope takes it over V28 by itself.
 - **About 30 KB more room in the fast flash and quicker drawing** (from FreeHDS after 0.25.0): the fonts are stored without
   their repeated and blank rows, and constants and functions that run rarely are linked past the fast flash. Every picture
   is the same.
@@ -93,6 +96,52 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
   three times their time, and starts 4 s after power-on. A frame that would still overflow (a box such as About or the
   self-calibration prompt over a busy scope screen) is counted first and sent lean: without the strips, references,
   decode lines and the menu under the box. Notes in `hds242s/docs/port-v12-differences.md`.
+
+## 0.26.0 (2026-12-25)
+
+- **I2C trigger** (FreeHDS's own FPGA design; with this release's image, with 0.25.0's the menu doesn't offer it; checked on an HDS242S from 100 kHz to 3.4 MHz): Trigger > Type I2C, with SDA and SCL on CH1 and
+  CH2, triggers on a START, a STOP, a repeated START, an address, a data byte or a byte nobody acknowledged ([user guide](docs/user-guide.md#i2c-trigger)). Address, read or write, the byte's value
+  and comparison, its place after the address and the acknowledge can be asked for; SDA's channel is the decoder's. SCPI: `TRIG:MODE I2C` and `:TRIGger:I2C:*`
+  ([scpi.md](docs/scpi.md#i2c-trigger)).
+- **For hosts: the UART trigger's commands of 0.24.0 and 0.25.0 have new names**, and the old ones are gone: `TRIG:MODE SBUS1` is `TRIG:MODE UART`, `:SBUS1:UART:TRIGger:*` is `:TRIGger:UART:*`.
+- **High resolution shows far fewer false signals** (FreeHDS's own FPGA design; with this release's image; checked on an HDS242S: 385 kHz at 1 ms/div 22 dB weaker, 11 dB before): Acquire > Mode Hi-res now filters where it took a plain mean, to
+  2 s/div. A signal too fast for the record used to appear as a slow one that isn't there; it is now weaker by twice the dB (0.9 of the sample rate: 37 dB instead of 19). Noise falls by a further fifth, and an
+  edge stands exactly where Sample mode has it. A signal at a quarter of the sample rate reads 19 % low (10 % before). No new setting; with 0.25.0's image all is as it was.
+- **Thin trace is on by default** (FreeHDS's own FPGA design): on a new install and after Restore defaults. An updated scope keeps its setting, which was off unless you turned it on: Settings > Display > Thin trace.
+- **An I2C address shows in a narrow box:** where `50W` doesn't fit the decode strip's box, it shows `50` instead of nothing.
+- **The UART trigger is in the middle of its bit:** the FPGA's own delay of 56 ns is taken off, so its place in the record is that much earlier.
+- **The settings record is 336 bytes** (312 before). Going back to 0.20.0 or later keeps every setting that version knows; the I2C trigger is Edge there. `SETTINGS.TXT` on the USB drive is 4 KB long
+  (2 before).
+- **About 30 KB more room in the fast flash:** the fonts are stored without their repeated and blank rows, and texts and code that are rarely used sit in the slow part.
+  Every picture is the same, and drawing takes less time (on an HDS242S a plain scope frame 6.1 ms instead of 6.5, a full one 11.1 instead of 12.8).
+- **The firmware is 3.5 KB smaller** through compiler options alone.
+- **Auto finds a signal from any timebase:** from a fast one, such as 5 ns/div, it missed a slow square wave like the probe compensation signal. With no signal at all it now takes about 6 s to say so, not 4.
+- **A check of a scope's own ADC timing**, for a computer on USB: `tools/host/adctiming.py` measures how much margin FreeHDS's fixed sampling moment has on this unit and says good, thin or bad. It works with
+  0.25.0 and its FPGA image, changes nothing for good and needs nothing connected ([how to read it](docs/gateware-bench.md#a-units-adc-timing)). An HDS242S, warm, came out good.
+- **Less drawing for nothing:** the meter screen is no longer redrawn 20 times a second for a steady reading; the count N now moves at most twice a second, and everything else still
+  shows at once. The scope's full measurement strips are drawn about a quarter faster (on an HDS242S 8.5 ms a frame instead of 11.1), with the same text but for a few pixels.
+- **Auto Setup on an idle bus leaves the UART or I2C trigger as it was**, its level too: with no signal found, that went to 0 V, and the trigger missed the bus when it woke.
+- **No more stripes behind the measurements and the cursors' readout:** each text stands on a black patch and the trace shows all round it, on a crowded screen too. Four measurements draw 13 % faster, eight 20 % (HDS242S).
+- **The cursors' readout has its times on one line and its voltages on the next:** dT and 1/dT, then V1, V2 and dV; V1 stood behind the times.
+- **The hardware counter is called Counter in the measurement strip**, as in the menu; it was `Ctr`.
+
+## 0.25.0 (2026-12-25)
+
+- **Thin trace** (FreeHDS's own FPGA design, with this release's image; by Korneliusz, issue #10; checked on an HDS242S): Settings > Display > Thin trace, or
+  `DISP:CONT THINTRACE,ON`, draws the traces with a pen of one pixel instead of three. Off by default, kept over power-off;
+  muted with an older FPGA image.
+
+- **A little less noise near 0 V with CH1 alone** at 10 us/div and slower while running (FreeHDS's own FPGA design, no new image needed; measured on an HDS242S): its input goes to the ADC's second
+  half only while interleaving (250 MS/s). The trace may sit 0.2-0.3 of an ADC step higher or lower there than before.
+
+- **The newer HDS242S with a 1 MB MCU** (stock V11 or V12), by korneliuszm, PR #11 ([models](docs/models.md#the-1-mb-boards)): the same `app.bin` now serves it and the 512 KB scopes, and
+  finds out by itself which one it runs on. Its first install takes `install-1mb.bin` and a probe; updates go over USB or BLE with `oscupdate.py` or the browser flasher (whose install by probe still
+  refuses it). Checked on one HDS242S of each board, the 1 MB one with FreeHDS's FPGA image and
+  `oscupdate.py`. **Untried there:** this firmware under Owon's FPGA image, which a first install starts with, the browser flasher, and going back to stock with `restore-app`. A scope with the PR's own build needs `install-1mb.bin` once.
+- **`app.bin` starts with a 2 KB lead page.** On the 512 KB scopes nothing changes: any V3 loader and older tools take it, and older files still go on. Loader V28, which the scope takes from the
+  new firmware by itself, refuses an image made for the other board.
+- **Fixed:** `backup.py` ended in `FAIL` on a scope that had our FPGA image installed, over Owon's kept as the fallback in the FPGA's flash.
+- **The SWD tools tell the board themselves**, from the file and from the MCU, and refuse a mismatch before anything is halted or written.
 
 ## 0.24.0 (2026-12-23)
 

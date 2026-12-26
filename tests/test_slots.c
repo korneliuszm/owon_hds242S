@@ -1,4 +1,5 @@
-// slots.c: which loader slot stage 0 starts, from every kind of damaged header and image.
+// slots.c: which loader slot stage 0 starts, from every kind of damaged header and image. Built once per
+// board, as stage 0 is (stage0_board.h).
 #include <stdlib.h>
 
 #include "slot_fixtures.h"
@@ -14,8 +15,8 @@ static int active(void) {
     return s.active;
 }
 
-static uint8_t *hdr(int slot) { return mem + (SLOT_BASE(slot) - STAGE0_BASE) + SLOT_HEADER_OFF; }
-static uint8_t *body(int slot) { return mem + (SLOT_BASE(slot) - STAGE0_BASE); }
+static uint8_t *hdr(int slot) { return mem + (SLOT_BASE(slot) - OURS_BASE) + SLOT_HEADER_OFF; }
+static uint8_t *body(int slot) { return mem + (SLOT_BASE(slot) - OURS_BASE); }
 
 static void both(uint32_t va, uint32_t vb, uint32_t len) {
     blank();
@@ -148,21 +149,29 @@ static void boot_target(void) {
     put_app(mem, 5000);
     CHECK(slots_boot_target(mem, false, NULL) == BOOT_APP);
     CHECK(slots_boot_target(mem, true, NULL) == BOOT_APP);
-    mem[APP_BASE - STAGE0_BASE + 4000] ^= 1;
+    mem[APP_BASE - OURS_BASE + 4000] ^= 1;
     CHECK(slots_boot_target(mem, false, NULL) == BOOT_NONE);
     put_app(mem, APP_MAX);  // the largest image; the feed runs between 16 KB pieces
     fed = 0;
     CHECK(slots_app_ok(mem, feed));
     CHECK(fed == (int)((APP_MAX + 0x3FFFU) / 0x4000U));
     put_app(mem, 5000);
-    mem[COMMIT_PAGE - STAGE0_BASE + 15] ^= 0x80;  // the commit's check word
+    mem[COMMIT_PAGE - OURS_BASE + 15] ^= 0x80;  // the commit's check word
     CHECK(!slots_app_ok(mem, NULL));
     put_app(mem, 5000);
-    put32(mem + (APP_BASE - STAGE0_BASE) + 4, APP_BASE + 0x100U);  // reset vector even
+    put32(mem + (APP_BASE - OURS_BASE) + 4, APP_BASE + 0x100U);  // reset vector even
     CHECK(!slots_app_ok(mem, NULL));
     put_app(mem, 5000);
-    put32(mem + (COMMIT_PAGE - STAGE0_BASE) + 4, APP_MAX + 4U);  // length past the main image's room
+    put32(mem + (COMMIT_PAGE - OURS_BASE) + 4, APP_MAX + 4U);  // length past the main image's room
     CHECK(!slots_app_ok(mem, NULL));
+
+    // app.bin whole where the 512 KB board's loader puts it: the lead page's reset handler lies past that page
+    put_app(mem, 5000);
+    put32(mem + (APP_BASE - OURS_BASE) + 4, APP_BASE + LEAD_SIZE + 0x101U);
+    uint8_t *c = mem + (COMMIT_PAGE - OURS_BASE);
+    put32(c + 8, crc32(0, mem + (APP_BASE - OURS_BASE), 5000));
+    put32(c + 12, ~(COMMIT_MAGIC ^ 5000U ^ get32(c + 8)));
+    CHECK(slots_app_ok(mem, NULL));
 
     // A slot beats the main image; the rollback key picks the other valid slot, never an invalid one
     both(4, 4, 3000);
@@ -192,18 +201,6 @@ static void images(void) {
     CHECK(!slots_image_ok(a, 4000, 0, &v));  // version 0 is "none"
 }
 
-// The stage 0 page's tag: its version, 1 without the magic (the first build)
-static void stage0_tag(void) {
-    memset(mem, 0xFF, STAGE0_SIZE);
-    CHECK(slots_stage0_version(mem) == 1U);
-    put_stage0_tag(mem, 2);
-    CHECK(slots_stage0_version(mem) == 2U);
-    put_stage0_tag(mem, STAGE0_VERSION);
-    CHECK(slots_stage0_version(mem) == STAGE0_VERSION);
-    mem[STAGE0_TAG_OFF] ^= 1;
-    CHECK(slots_stage0_version(mem) == 1U);
-}
-
 int main(void) {
     choice();
     struct {
@@ -225,7 +222,6 @@ int main(void) {
     sizes();
     boot_target();
     images();
-    stage0_tag();
     printf("%s\n", fails ? "slots: FAILED" : "slots: OK");
     return fails != 0;
 }

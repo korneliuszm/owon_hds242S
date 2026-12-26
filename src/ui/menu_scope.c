@@ -103,13 +103,18 @@ static const ui_item_t trgout_items[] = {
 };
 static PAGE(trgout_page, "Trigger out", trgout_items);
 static bool trgout_offered;
-static const char *trig_kind_names[] = {"Edge", "Pulse", "Runt", "Window", "Slope", "Timeout", "Nth edge", 0, 0};  // UART: ui_serial_offer
+static const char *trig_kind_names[] = {"Edge", "Pulse", "Runt", "Window", "Slope", "Timeout", "Nth edge", 0, 0, 0};  // UART: ui_serial_offer
 static const char *const ser_events[] = {"Start", "Stop", "Data", "Parity error", "Framing error", 0};  // scope.h enum scope_serial_event
 static const char *const ser_quals[] = {"Equal", "Not equal", "Greater", "Less", 0};
 static const char *const ser_bases[] = {"HEX", "ASCII", 0};
 static const ui_num_t ser_value = {0, 255, UI_NUM_HEX, 2, 0, false};
 static const ui_num_t ser_burst = {0, 4096, 0, 4, 0, false};         // 0: off
 static const ui_num_t ser_idle = {1, 10000000, 3, 8, "ms", true};    // us, 1 us to 10 s
+static const char *const i2c_events[] = {"Start", "Stop", "Restart", "Address", "Data", "No ACK", 0};  // scope.h enum scope_i2c_event
+static const char *const i2c_dirs[] = {"Either", "Read", "Write", 0};
+static const char *const i2c_quals[] = {"Any", "Equal", "Not equal", "Greater", "Less", 0};
+static const char *const i2c_acks[] = {"Any", "ACK", "No ACK", 0};
+static const ui_num_t i2c_addr = {0, UI_I2C_ADDR_ANY, UI_NUM_HEX, 2, 0, false};
 static const char *const polarities[] = {"Positive", "Negative", 0};
 static const char *const edges3[] = {"Rising", "Falling", "Either", 0};  // scope_can_either()'s kinds
 static const char *const polarities3[] = {"Positive", "Negative", "Either", 0};
@@ -117,7 +122,7 @@ static const char *const windows[] = {"Enter", "Exit", 0};
 static const char *const stays[] = {"High", "Low", 0};
 static const char *const couplings3[] = {"DC", "AC", "LF reject", 0};  // scope.h enum scope_trig_coupling
 static const char *const whens[] = {"Greater", "Less", "Inside", "Outside", "Any", 0};  // scope.h enum scope_when
-#define K_ALL 0xFFU
+#define K_ALL 0x1FFU
 #define K_EDGE 0x01U
 #define K_PULSE 0x02U
 #define K_RUNT 0x04U
@@ -126,9 +131,11 @@ static const char *const whens[] = {"Greater", "Less", "Inside", "Outside", "Any
 #define K_TIMEOUT 0x20U
 #define K_NTH 0x40U
 #define K_UART 0x80U
+#define K_I2C 0x100U
 static const ui_item_t trig_all[] = {
     {"Type", UI_ITEM_CHOICE, UI_TRIG_KIND, trig_kind_names},
     {"Source", UI_ITEM_CHOICE, UI_TRIG_SOURCE, trig_sources},
+    {"SDA", UI_ITEM_CHOICE, UI_I2C_SDA, sources},
     {"Edge", UI_ITEM_CHOICE, UI_TRIG_EDGE, edges3},
     {"Edge", UI_ITEM_CHOICE, UI_TRIG_EDGE, edges},
     {"Polarity", UI_ITEM_CHOICE, UI_TRIG_EDGE, polarities},
@@ -142,6 +149,14 @@ static const ui_item_t trig_all[] = {
     {"Base", UI_ITEM_CHOICE, UI_SER_BASE, ser_bases},
     {"Burst", UI_ITEM_NUMBER, UI_SER_BURST, &ser_burst},
     {"Idle", UI_ITEM_NUMBER, UI_SER_IDLE, &ser_idle},
+    {"Event", UI_ITEM_CHOICE, UI_I2C_EVENT, i2c_events},
+    {"Address", UI_ITEM_NUMBER, UI_I2C_ADDR, &i2c_addr},
+    {"Read/Write", UI_ITEM_CHOICE, UI_I2C_DIR, i2c_dirs},
+    {"Compare", UI_ITEM_CHOICE, UI_I2C_QUAL, i2c_quals},
+    {"Data", UI_ITEM_NUMBER, UI_I2C_DATA, &ser_value},
+    {"Byte", UI_ITEM_NUMBER, UI_I2C_BYTE, &ser_burst},  // 0: any
+    {"ACK", UI_ITEM_CHOICE, UI_I2C_ACK, i2c_acks},
+    {"Level of", UI_ITEM_CHOICE, UI_TRIG_SOURCE, sources},
     {"Level", UI_ITEM_NUMBER, UI_TRIG_LEVEL, &trig_level},
     {"Level 2", UI_ITEM_NUMBER, UI_TRIG_LEVEL2, &trig_level},
     {"When", UI_ITEM_CHOICE, UI_TRIG_WHEN, whens},
@@ -159,14 +174,14 @@ static const ui_item_t trig_all[] = {
     {"Save on Single", UI_ITEM_TOGGLE, UI_TRIG_SAVE, 0},
     {"Trigger out", UI_ITEM_MENU, 0, &trgout_page},  // the last: left out unless offered
 };
-static const uint8_t trig_kinds[] = {
-    K_ALL, K_ALL, K_EDGE, K_NTH, K_PULSE, K_RUNT, K_WINDOW, K_SLOPE, K_TIMEOUT, K_UART, K_UART, K_UART,
-    K_UART, K_UART, K_UART, K_ALL, K_RUNT | K_WINDOW | K_SLOPE, K_PULSE | K_SLOPE, K_PULSE | K_SLOPE, K_PULSE | K_SLOPE,
-    K_TIMEOUT, K_NTH, K_NTH, K_ALL, K_ALL, K_ALL & ~K_UART, K_ALL, K_ALL, K_ALL, K_ALL, K_ALL,
+static const uint16_t trig_kinds[] = {
+    K_ALL, K_ALL & ~K_I2C, K_I2C, K_EDGE, K_NTH, K_PULSE, K_RUNT, K_WINDOW, K_SLOPE, K_TIMEOUT, K_UART, K_UART, K_UART,
+    K_UART, K_UART, K_UART, K_I2C, K_I2C, K_I2C, K_I2C, K_I2C, K_I2C, K_I2C, K_I2C, K_ALL, K_RUNT | K_WINDOW | K_SLOPE, K_PULSE | K_SLOPE, K_PULSE | K_SLOPE, K_PULSE | K_SLOPE,
+    K_TIMEOUT, K_NTH, K_NTH, K_ALL, K_ALL, K_ALL & ~(K_UART | K_I2C), K_ALL, K_ALL, K_ALL, K_ALL, K_ALL,
 };
-_Static_assert(sizeof trig_kinds == COUNT(trig_all), "the kinds of every row");
+_Static_assert(sizeof trig_kinds == sizeof trig_kinds[0] * COUNT(trig_all), "the kinds of every row");
 _Static_assert(COUNT(trig_kind_names) == UI_TRIG_KINDS + 1, "a name per kind");
-#define TRIG_ROWS_MAX 16U  // Slope's and UART's
+#define TRIG_ROWS_MAX 18U  // I2C's
 static ui_item_t trig_rows[TRIG_ROWS_MAX];
 
 // Run only when the kind changes: linked past the fast flash
@@ -187,7 +202,10 @@ void ui_trigout_offer(bool on) {
     shown = 0xFE;
 }
 
-SLOW void ui_serial_offer(bool on) { trig_kind_names[UI_TRIG_KINDS - 1] = on ? "UART" : 0; }
+SLOW void ui_serial_offer(bool uart, bool i2c) {
+    trig_kind_names[UI_TRIG_KINDS - 2] = uart ? "UART" : 0;
+    trig_kind_names[UI_TRIG_KINDS - 1] = uart && i2c ? "I2C" : 0;
+}
 
 unsigned ui_trig_rows(bool kinds, unsigned kind) {
     uint8_t want = kinds && kind < UI_TRIG_KINDS ? (uint8_t)kind : 0xFFU;

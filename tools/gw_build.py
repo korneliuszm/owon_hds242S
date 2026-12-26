@@ -80,6 +80,8 @@ TOPS = {"fh_top": {"sdc": "constraints/timing.sdc", "drive": None, "pulls": Fals
                          "uses": ("bus_a", "bus_d", "bus_ne", "bus_noe", "bus_nwe", "clk_10m", "adc_a", "adc_b",
                                   *PANEL, *SOUND, *ADC, *FRONT, *RELAYS, *ROUTE, *GEN)}}
 TOP = "fh_top"
+NORMAL = (3, 2)     # rtl/fh_regs.vh's own FH_HIRES_ORDERS and FH_I2C: any other form is a trial, never a bitstream
+ORDERS, I2C = NORMAL
 OWN_PULL = ("bus_a", "bus_d", "bus_ne", "bus_noe", "bus_nwe", "clk_10m")
 LEVELS = ROOT / "out/fabric/stock-levels.csv"
 REF_SHA = "1dc9e1ecdb9c3d46814ec2c7bfb5fd6d077f6924db2ef7db631b8184500695b6"  # stock's V8, gw_bench.py's reference
@@ -127,6 +129,11 @@ def with_seed(ident, seed):
     return ident & ~0xE | seed << 1
 
 
+def trial():
+    """Forms for simulation and TD's numbers only: never a bitstream."""
+    return (ORDERS, I2C) != NORMAL
+
+
 def stage(ident, seed=0):
     """A clean copy of what the tools read, with the generated files."""
     work = OUT / "work"
@@ -155,10 +162,14 @@ def stage(ident, seed=0):
     if pins != "constraints/pins.adc":
         (work / pins).write_text(text)
     (work / "rtl/build_id.vh").write_text(f"`define FH_BUILD_ID 32'h{ident:08X}\n")
+    regs = work / "rtl/fh_regs.vh"
+    if trial():
+        i2c = f"FH_I2C 2'd{I2C}" if I2C else "FH_NO_I2C"
+        regs.write_text(f"`define FH_HIRES_ORDERS 3'd{ORDERS}\n`define {i2c}\n" + regs.read_text())
     files = [p.relative_to(work).as_posix() for p in sorted(work.glob("rtl/**/*.v")) ]
     # build.tcl takes these; it writes a bitstream only with pins.adc there and a stage's top
     (work / "sources.tcl").write_text(f"set top {TOP}\nset pin_file {pins}\nset sdc {TOPS[TOP]['sdc']}\n"
-                                      f"set seed {seed}\nset loadable {int(TOPS[TOP]['stage'] is not None)}\n"
+                                      f"set seed {seed}\nset loadable {int(TOPS[TOP]['stage'] is not None and not trial())}\n"
                                       "set sources {" + " ".join(files) + "}\n")
     return work, files
 
@@ -596,7 +607,7 @@ def td_report(log):
     for w in warn:
         print("  " + w[:200])
     print("TD: bitstream " + (f"{OUT / (TOP + '.bin')}" if (OUT / f"{TOP}.bin").exists() else
-                              "not written: " + ("no pin map" if TOPS[TOP]["stage"] else
+                              "not written: " + ("a trial (--orders, --i2c)" if trial() else "no pin map" if TOPS[TOP]["stage"] else
                               f"{TOP} drives every group, more than any stage allows")
                               + " (gateware/constraints/README.md)"))
     return met, warn, setup
@@ -723,7 +734,7 @@ def sweep(seeds, attempt):
 
 
 def main():
-    global TOP, OUT, LEVELS
+    global TOP, OUT, LEVELS, ORDERS, I2C
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--no-td", action="store_true", help="Yosys only")
     ap.add_argument("--commit", help="the commit of a copy without .git")
@@ -733,7 +744,14 @@ def main():
     ap.add_argument("--levels", default=str(LEVELS), help="a stage's top: stock's level on each ball (stocklevels.py)")
     ap.add_argument("--seed", type=int, choices=range(8), metavar="0-7",
                     help=f"TD's place seed, this one only (default: {', '.join(map(str, SEEDS))} until one meets)")
+    ap.add_argument("--orders", type=int, choices=(1, 3, 5, 7), default=NORMAL[0],
+                    help="high resolution's filters: 3 the sum and CIC2, or a trial without a bitstream: 1 the sum alone, "
+                    "5 CIC3 in CIC2's place, 7 all (docs/gateware-cic.md)")
+    ap.add_argument("--i2c", type=int, choices=(0, 1, 2), default=NORMAL[1],
+                    help="serial triggers: 2 UART and I2C, or a trial without a bitstream: 1 without the data byte before, "
+                    "0 UART alone (docs/gateware-i2c.md)")
     a = ap.parse_args()
+    ORDERS, I2C = a.orders, a.i2c
     TOP, LEVELS = a.top, pathlib.Path(a.levels)
     OUT = BUILD if TOP == "fh_top" else BUILD / TOP
     OUT.mkdir(parents=True, exist_ok=True)

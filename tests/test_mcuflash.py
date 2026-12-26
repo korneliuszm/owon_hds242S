@@ -42,8 +42,9 @@ def slot(img: bytes, version: int = 4, size: int = M.SLOT_SIZE) -> bytes:
     return out + b"\xff" * (size - len(out))
 
 
-def stage0_page(size: int = 1200, version: int | None = M.STAGE0_VERSION) -> bytes:
-    img = vec(max(size, M.STAGE0_TAG_OFF + 8) if version else size, M.STAGE0_BASE, 0x19)
+def stage0_page(size: int = 1200, version: int | None = -1, board: M.Board = M.BOARDS[0]) -> bytes:
+    version = board.stage0_version if version == -1 else version
+    img = vec(max(size, M.STAGE0_TAG_OFF + 8) if version else size, board.stage0_base, 0x19)
     if version:
         struct.pack_into("<II", img, M.STAGE0_TAG_OFF, M.STAGE0_TAG_MAGIC, version)
         img[size:M.STAGE0_TAG_OFF] = b"\xff" * (M.STAGE0_TAG_OFF - size)
@@ -55,13 +56,20 @@ def commit_of(app: bytes) -> bytes:
                        ~(M.COMMIT_MAGIC ^ len(app) ^ zlib.crc32(app)) & 0xFFFFFFFF)
 
 
-def install(slot_a: bytes | None = None, slot_b: bytes | None = None, app_len: int = 9000,
-            stage0: bytes | None = None) -> bytearray:
-    s0 = stage0 if stage0 is not None else stage0_page()
-    app = bytes(vec(app_len, M.APP_BASE, 0x101, 3))
+def main_image(board: M.Board, size: int = 9000) -> bytes:
+    """What lies at BOARD's app base: app.bin with its lead page (512 KB), or the image alone (1 MB)."""
+    img = vec(size, M.APP_BASE_1M, 0x141, 3)
+    struct.pack_into("<II", img, M.APP_TAG_OFF, M.APP_TAG_MAGIC, M.APP_BASE_1M)
+    return bytes(img) if board is M.B1M else bytes(img[:8]).ljust(0x800, b"\xff") + bytes(img)
+
+
+def install(slot_a: bytes | None = None, slot_b: bytes | None = None, stage0: bytes | None = None,
+            board: M.Board = M.BOARDS[0], app: bytes | None = None) -> bytearray:
+    s0 = stage0 if stage0 is not None else stage0_page(board=board)
+    app = app if app is not None else main_image(board)
     a = slot_a if slot_a is not None else slot(loader(0))
     b = slot_b if slot_b is not None else slot(loader(1))
-    out = s0 + b"\xff" * (M.STAGE0_SIZE - len(s0)) + app + b"\xff" * (M.APP_MAX - len(app)) + a + b
+    out = s0 + b"\xff" * (M.STAGE0_SIZE - len(s0)) + app + b"\xff" * (board.app_max - len(app)) + a + b
     return bytearray(out + commit_of(app))
 
 
@@ -77,7 +85,29 @@ def install_v1() -> bytearray:
 
 class CheckInstall(unittest.TestCase):
     def test_complete_image(self):
-        self.assertEqual(M.check_install(bytes(install())), [])
+        for board in M.BOARDS:
+            with self.subTest(board.name):
+                img = bytes(install(board=board))
+                self.assertEqual(M.check_install(img), [])
+                self.assertIs(M.install_board(img), board)
+        if M.B512K in M.BOARDS:  # one up to 0.24
+            self.assertEqual(M.check_install(bytes(install(app=bytes(vec(9000, M.APP_BASE_512K, 0x101, 3))))), [])
+
+    @unittest.skipIf(M.BOARD != "HDS25S", "that build knows one board")
+    def test_an_image_for_the_other_board(self):
+        """The board is stage 0's; the rest must be for the same one, by length, link and tag."""
+        for board, other in (M.BOARDS, M.BOARDS[::-1]):
+            why = M.check_install(bytes(install(board=board, app=main_image(other))))
+            self.assertTrue(any("main image" in w for w in why), (board.name, why))
+            self.assertTrue(M.check_install(bytes(install(board=board, stage0=stage0_page(board=other)))))
+        old = bytes(vec(9000, M.APP_BASE_1M, 0x101, 3))  # linked there but untagged: not one of ours for the 1 MB board
+        self.assertTrue(any("not for the 1 MB board" in w for w in M.check_install(bytes(install(board=M.B1M, app=old)))))
+
+    @unittest.skipIf(M.BOARD != "HDS25S", "PR #11's layout is this build's own")
+    def test_the_first_1mb_build_is_refused(self):  # PR #11: stage 0 tagged 3, slots 12 KB higher, a longer file
+        first = install(board=M.B1M, stage0=stage0_page(1200, 3, M.B1M))
+        self.assertTrue(any("version tag of 4" in w for w in M.check_install(bytes(first))))
+        self.assertTrue(M.check_install(bytes(first[:-16]) + b"\xff" * 0x3000 + bytes(first[-16:])))
 
     def test_a_bad_slot_is_reported_and_two_are_fatal(self):
         bad = bytearray(slot(loader(1)))
@@ -88,7 +118,7 @@ class CheckInstall(unittest.TestCase):
 
     def test_bare_images(self):
         self.assertTrue(M.check_install(bytes(loader(0))))                        # a bare loader
-        self.assertTrue(M.check_install(bytes(vec(140000, M.APP_BASE, 0x101))))   # a bare main image
+        self.assertTrue(M.check_install(bytes(vec(140000, M.APP_BASE_512K, 0x101))))   # a bare main image
         self.assertTrue(M.check_install(bytes(install())[:-16]))                  # no commit record
         self.assertTrue(M.check_install(b""))
 
@@ -111,9 +141,10 @@ class CheckInstall(unittest.TestCase):
         self.assertEqual(M.check_install(bytes(install(stage0=stage0_page(1200, 4)))), [])  # a later version is fine
 
     def test_damage(self):
-        for off, what in ((0, "stage 0 vectors"), (M.APP_BASE - M.STAGE0_BASE + 500, "main image"),
-                          (M.COMMIT_PAGE - M.STAGE0_BASE + 8, "commit crc"),
-                          (M.SLOT_A_BASE - M.STAGE0_BASE + 100, "slot A image")):
+        base = M.BOARDS[0].stage0_base
+        for off, what in ((0, "stage 0 vectors"), (M.BOARDS[0].app_base - base + 500, "main image"),
+                          (M.COMMIT_PAGE - base + 8, "commit crc"),
+                          (M.SLOT_A_BASE - base + 100, "slot A image")):
             img = install()
             img[off] ^= 0x01
             self.assertTrue(M.check_install(bytes(img)), what)
@@ -123,21 +154,23 @@ class CheckInstall(unittest.TestCase):
         self.assertTrue(any("slot B" in w for w in M.check_install(bytes(install(slot_b=b_linked_for_a)))))
 
     def test_layout(self):
-        self.assertEqual(M.APP_BASE, M.STAGE0_BASE + M.STAGE0_SIZE)
-        self.assertEqual(M.APP_BASE + M.APP_MAX, M.SLOT_A_BASE)
+        for b in M.BOARDS:
+            self.assertEqual(b.app_base, b.stage0_base + M.STAGE0_SIZE)
+            self.assertEqual(b.app_base + b.app_max, M.SLOT_A_BASE)
+            self.assertLessEqual(b.restore_end, min(b.owon_pages, 0x08080000))  # flash bank 0
         self.assertEqual(M.SLOT_B_BASE + M.SLOT_SIZE, M.COMMIT_PAGE)
-        self.assertEqual(M.APP_START, M.STAGE0_BASE)
-        if M.BOARD == "HDS242S_V12":
+        if M.BOARD == "HDS242S_V12":  # this fork's build: the 1 MB board alone, ours to the end of bank 0
             self.assertEqual((M.SLOT_A_BASE, M.SLOT_B_BASE), (0x0806F800, 0x08077800))
-            self.assertEqual(M.FLASH_END, 0x08080000)  # the end of flash bank 0
-            self.assertEqual(M.OWON_PAGES, 0x080FC000)  # Owon's flag page, record and calibration: never written
-            self.assertEqual(M.FLASH_SIZE, 0x100000)
+            self.assertEqual(M.FLASH_END, 0x08080000)
+            self.assertEqual(M.BOARDS, (M.B1M,))
+            self.assertEqual((M.B1M.stage0_base, M.B1M.owon_pages, M.B1M.restore_end), (0x0800D000, 0x080FC000, 0x08080000))
+            self.assertEqual((M.B1M.app_max, M.B1M.stage0_version), (0x62000, 3))
         else:
             self.assertEqual((M.SLOT_A_BASE, M.SLOT_B_BASE), (0x0806C800, 0x08074800))
-            self.assertEqual(M.FLASH_END, 0x0807D000)  # Owon's per-unit pages start here: never written
-            self.assertEqual(M.OWON_PAGES, M.FLASH_END)  # nothing between: restore-app checks no other range
-            self.assertEqual(M.APP_MAX, 0x5F800)
-            self.assertEqual(M.V1_APP_MAX, 0x56800)
+            self.assertEqual(M.FLASH_END, 0x0807D000)  # Owon's per-unit pages start here on the 512 KB board
+            self.assertEqual((M.B512K.stage0_base, M.B512K.owon_pages, M.B512K.restore_end), (0x0800C800, 0x0807D000, 0x0807D000))
+            self.assertEqual((M.B1M.stage0_base, M.B1M.owon_pages, M.B1M.restore_end), (0x0800D000, 0x080FC000, 0x08080000))
+            self.assertEqual((M.B512K.app_max, M.B1M.app_max, M.V1_APP_MAX), (0x5F800, 0x5F000, 0x56800))
 
 
 class Model(unittest.TestCase):
@@ -156,7 +189,7 @@ class Model(unittest.TestCase):
             rec = " ".join(f"{b:#x}" for b in m.encode("latin-1").ljust(20, b"\0"))
             tcl = (f"proc read_memory {{a w n}} {{ return {{{rec}}} }}\nproc echo {{s}} {{ puts $s }}\n"
                    "proc halt {} {}\n"
-                   "proc reading {b} { if {[catch {uplevel #0 $b} e]} { puts RESUMED; error $e } }\n" + M.CHECK_MODEL + "puts GOES-ON\n")
+                   "proc reading {b} { if {[catch {uplevel #0 $b} e]} { puts RESUMED; error $e } }\n" + M.check_model(M.B512K) + "puts GOES-ON\n")
             p = subprocess.run(["tclsh"], input=f"if {{[catch {{{tcl}}} e]}} {{ puts $e }}\n", capture_output=True, text=True,
                                timeout=20, errors="replace")
             self.assertEqual("GOES-ON" in p.stdout, m in self.YES, (m, p.stdout, p.stderr))
@@ -173,38 +206,46 @@ class WriteStage0(unittest.TestCase):
         self.assertTrue(M.check_stage0(stage0_page() + b"\x00" * 16))  # over a page
         self.assertTrue(M.check_stage0(bytes(loader(0))))               # a loader is not a stage 0
         late = bytearray(stage0_page())
-        struct.pack_into("<I", late, 4, M.STAGE0_BASE + M.STAGE0_TAG_OFF + 1)  # entry in the tag
+        struct.pack_into("<I", late, 4, M.STAGE0_BASE_512K + M.STAGE0_TAG_OFF + 1)  # entry in the tag
         self.assertTrue(M.check_stage0(bytes(late)))
+        self.assertEqual(M.check_stage0(stage0_page(board=M.B1M)), [])
+        older = M.B1M.stage0_version - 1
+        self.assertTrue(M.check_stage0(stage0_page(1200, older, M.B1M)))  # an older tag (upstream: PR #11's): other slot addresses
 
     def test_script_order_and_range(self):
-        page = stage0_page()
+        for board in M.BOARDS:
+            with self.subTest(board.name):
+                self.script_order_and_range(board)
+
+    def script_order_and_range(self, board):
+        page, base = stage0_page(board=board), board.stage0_base
         script = M.write_stage0_script(page, 500, Path("/tmp/after.bin"))
         writes = [(int(m[1], 16), int(m[2], 16)) for m in re.finditer(r"^mwh (0x[0-9a-f]+) (0x[0-9a-f]+);", script, re.M)]
         addrs = [a for a, _ in writes]
-        self.assertTrue(all(M.STAGE0_BASE <= a < M.STAGE0_BASE + M.STAGE0_SIZE for a in addrs))  # nothing else is written
-        self.assertEqual(addrs[-4:], [M.STAGE0_BASE + 4, M.STAGE0_BASE + 6, M.STAGE0_BASE, M.STAGE0_BASE + 2])
+        self.assertTrue(all(base <= a < base + M.STAGE0_SIZE for a in addrs))  # nothing else is written
+        self.assertEqual(addrs[-4:], [base + 4, base + 6, base, base + 2])
         body = addrs[:-4]
         self.assertEqual(body, sorted(body))
-        self.assertTrue(all(a >= M.STAGE0_BASE + 8 for a in body))  # the vectors come after the body
+        self.assertTrue(all(a >= base + 8 for a in body))  # the vectors come after the body
         # what is written is the page's non-FF half-words, exactly
-        want = {M.STAGE0_BASE + o: struct.unpack_from("<H", page.ljust(M.STAGE0_SIZE, b"\xff"), o)[0]
+        want = {base + o: struct.unpack_from("<H", page.ljust(M.STAGE0_SIZE, b"\xff"), o)[0]
                 for o in range(0, M.STAGE0_SIZE, 2)}
         self.assertEqual(dict(writes), {a: v for a, v in want.items() if v != 0xFFFF})
         self.assertEqual(script.count("page_erase"), 2)  # the proc's definition and its one call
-        self.assertIn(f"page_erase {M.STAGE0_BASE:#x}", script)
+        self.assertIn(f"page_erase {base:#x}", script)
         self.assertNotIn("flash write_bank", script)  # no ascending bulk write: the stack word must come last
-        self.assertLess(script.index("hold_power\nreset halt"), script.index(f"page_erase {M.STAGE0_BASE:#x}"))
+        self.assertLess(script.index("hold_power\nreset halt"), script.index(f"page_erase {base:#x}"))
         # the slots are judged first, with the core halted and nothing else touched yet
         order = [script.index(x) for x in ("reading {\nhalt\nset a [slot_fault", "\nhold_power\nreset halt", "\nfmc_unlock\n")]
         self.assertEqual(order, sorted(order))
         # the stack word is the last write, its high half the very last
-        self.assertEqual(writes[-1], (M.STAGE0_BASE + 2, 0x2000))
-        self.assertEqual(writes[-2], (M.STAGE0_BASE, 0xFFF0))
+        self.assertEqual(writes[-1], (base + 2, 0x2000))
+        self.assertEqual(writes[-2], (base, 0xFFF0))
 
     def test_a_later_stage0_needs_its_own_tool(self):
         with tempfile.NamedTemporaryFile() as f, contextlib.redirect_stdout(io.StringIO()) as said, \
                 mock.patch.object(M, "openocd", side_effect=AssertionError("a session was opened")):
-            f.write(stage0_page(1200, M.STAGE0_VERSION + 1))
+            f.write(stage0_page(1200, M.STAGE0_VERSION_512K + 1))
             f.flush()
             self.assertEqual(M.write_stage0(argparse.Namespace(image=f.name, interface="x", speed=500)), 2)
         self.assertIn("later layout", said.getvalue())
