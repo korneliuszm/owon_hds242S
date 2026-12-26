@@ -672,7 +672,7 @@ python tools/host/mbdiag.py resume
 On entering the meter screen for the first time the firmware restarts the meter chip (U15) and then selects the last
 function used, from the stored settings (DC V without them). A current function (DC/AC A or mA) is never taken up
 from the stored settings at boot: DC V instead, because the current path puts a shunt across the leads. Current is
-selected only by F3 (A/mA) or an explicit SCPI command. Once selected, it stays across a visit to another
+selected only by F3 (A), F4 from a current function (mA), or an explicit SCPI command. Once selected, it stays across a visit to another
 screen: coming back to the meter returns to current with its red band (the leads are switched to volts while another
 screen shows).
 
@@ -695,7 +695,7 @@ beside it in Plex. The trend view is a graph of 10 s, 1 min,
 10 min or 1 h (Left/Right; 1 min at first; 240 columns, each the lowest and highest reading of its slice of time, drawn
 as a bar, so a slow trend keeps its spikes; a very noisy one in wider bars; autoscaled, OL as orange marks along the top, gaps without a reading;
 frozen by hold, restarted by a function change, relative, the current clamp, Back or a change of span). The soft keys (cards, as on the scope) show each key's
-unit and group; the top bar names the function. Down shows the trend. System opens **Settings**: a Meter page (Log, Log interval, Trend span, Trend graph, Auto hold, Diode beep, dBm (OFF, 50 Ω, 600 Ω), 4-20mA loop, Voltage warning, Warn at DC, Warn at AC, Warning color, Debug line: frame and bad-frame counts, the last frame in hex, Current clamp, Limit alarm) and the System page the scope and generator share (Brightness, Colors, Dim after, Auto off, Wake on, Key beep, Restore defaults, About).
+unit and group; the top bar names the function. Down shows the trend. System opens **Settings**: the [battery test](#battery-test), a Meter page (Log, Log interval, Trend span, Trend graph, Auto hold, Diode beep, dBm (OFF, 50 Ω, 600 Ω), 4-20mA loop, Voltage warning, Warn at DC, Warn at AC, Warning color, Debug line: frame and bad-frame counts, the last frame in hex, Current clamp, Limit alarm) and the System page the scope and generator share (Brightness, Colors, Dim after, Auto off, Wake on, Key beep, Restore defaults, About).
 
 **Meter log.** Settings > Meter > **Log** On records the reading every **Log interval** (1 s, 2 s, 5 s, 10 s, 30 s, 1 min, 2 min,
 5 min or 10 min; kept over power-off) until you switch it Off, leave the meter screen, or it is full (about 400,000 readings:
@@ -731,8 +731,8 @@ Each needs two readings in a row and sounds once per contact: lift the leads (OL
 (an LED, a reversed junction) stay silent, and nothing sounds in hold, relative or auto hold. The bands are rough:
 junctions shift with temperature and current. It is kept over power-off; `SYST:DMM:CONT DIODEBEEP,ON|OFF`.
 
-**4-20 mA loop** (OpenOSC's current loop): F3's last step, after A DC, A AC, mA DC and mA AC (the card
-reads `A/mA/Loop`). The loop is mA DC on the mA jack, so the status bar reads `4-20mA` and the big digits keep the
+**4-20 mA loop** (OpenOSC's current loop): F4 in mA steps mA DC, mA AC, then the loop, then mA DC again (the card
+reads `DC/AC/Loop`). The loop is mA DC on the mA jack, so the status bar reads `4-20mA` and the big digits keep the
 current; the state row adds where it sits in a transmitter's span: `50.0%` at 12 mA on the default 0..100 span, or the
 value in units and the percentage (`30.0°C 50.0%` with the -40..100 °C preset). The percentage is (mA - 4) x 100 / 16,
 so it runs below 0 and above 100 outside the span; tags follow it: `OPEN` under 1 mA either way (the value then
@@ -747,7 +747,7 @@ the value in the digits and the current in the state row) and Reset to 0-100%. T
 itself, as any current function, is not taken up at power-on. Over SCPI: `CONF:LOOP` and the `SYST:DMM:CONT LOOP...`
 rows ([SCPI](scpi.md)).
 
-<a id="battery-test"></a>**Battery test** (F4; checked on an HDS242S with an AA cell, 2026-12-24): red lead (V jack) on the battery's +, black (COM) on its -. The scope notices the battery by itself, and
+<a id="battery-test"></a>**Battery test** (System, then F1: Settings > Battery test; checked on an HDS242S with an AA cell, 2026-12-24): red lead (V jack) on the battery's +, black (COM) on its -. The scope notices the battery by itself, and
 the picture says the result without reading: a large battery with a coloured bar and a face (green and happy, yellow and straight, red and sad). Small under them stand a word, what the
 battery is by its voltage, and the voltage.
 
@@ -768,7 +768,7 @@ The bar is the voltage's place between 0.9 and 1.5 V, or 3.3 and 4.2 V for each 
 only 10 mV for each cell past a limit. **Kind and state are estimates from the voltage alone:** the meter puts no load on the battery, and a tired one can recover its voltage at rest.
 A charged NiMH rechargeable rests at 1.2 to 1.35 V and shows yellow though it is full. A 3 V coin cell and a LiFePO4 cell show as an empty 18650. An over-discharged 4S pack (3.2 V a cell and less) shows as a full 3S, a 5S pack as an
 emptier 6S, a 12 V lead battery as a 3S: check the pack's label before charging. The test is DC V with a view of its own, so any voltage the volts input takes is safe there, and the voltage
-warning still shows. F1 goes to DC V's own screen, F2 and F3 to their functions; the other meter keys do nothing in it. At power-on the meter comes back in DC V. Over SCPI:
+warning still shows. F1 or Back goes to DC V's own screen, F2 to F4 to their functions; the other meter keys do nothing in it. At power-on the meter comes back in DC V. Over SCPI:
 `CONF:BATT`, and `CONF:VOLT:DC` for DC V's own screen.
 
 <a id="current-clamp"></a>**Current clamp** (or a shunt; not yet checked on a scope): a clamp that gives a voltage goes to the V and COM jacks, and Settings > Meter >
@@ -804,10 +804,10 @@ Back and a range chosen by hand (a key, `:DMM:RANGE`) restart the statistics, an
 
 | Key | Does |
 |---|---|
-| F1 (V) | DC V; again: AC V; again: AC Hz (frequency of the AC input, with Hz, kHz or MHz, once enabled; no range keys there); again: DC mV; again: AC mV; again: DC V |
+| F1 (V) | DC V; again: AC V; again: AC Hz (frequency of the AC input, with Hz, kHz or MHz, once enabled; no range keys there); again: DC V |
 | F2 (Res/Cap) | Resistance, then continuity, then diode, then capacitance |
-| F3 (A/mA) | Current: DC 10 A; again: AC 10 A (the A jack); again: DC mA; again: AC mA; again: the 4-20 mA loop (the mA jack); again: DC 10 A. The state row names the jack |
-| F4 (Battery) | The [battery test](#battery-test): AA, AAA, 18650 and lithium packs; from any function |
+| F3 (A) | Current, DC 10 A; again: AC 10 A (and back). The A jack |
+| F4 (mV, mA) | DC mV; again: AC mV. From a current function: DC mA, then AC mA (the mA jack) |
 | Measure | Range step (manual, then the next range, as Owon's key does) |
 | Auto | Autorange |
 | Down, Up | Show the trend, hide it (the big view) |
@@ -816,7 +816,7 @@ Back and a range chosen by hand (a key, `:DMM:RANGE`) restart the statistics, an
 | Trig/Δ | Auto hold on or off (owner, 2026-12-03: stock's tap was relative) |
 | Trig/Δ, held 1 s | Relative on/off, to the reading shown (the tap before it is taken back): Δ is the key's meter function |
 | Back | Clear min/max/average and the trend |
-| System | Settings (Meter, System); Back or System closes it |
+| System | Settings ([Battery test](#battery-test), Meter, System); Back or System closes it |
 | Power, held 1 s | Off |
 
 There is no temperature mode: the thermocouple mode read about 10 °C off, because the MCU's own sensor cannot serve as

@@ -27,6 +27,7 @@ enum {
     UI_FFT_SHOW = 0x100, UI_FFT_SOURCE, UI_FFT_WINDOW, UI_FFT_POINTS, UI_FFT_UNIT, UI_FFT_REF, UI_FFT_RANGE, UI_FFT_MARKER,
     UI_XY_MODE = 0x110, UI_XY_FREQ, UI_XY_RES,  // Analyze > X-Y (xy_app.h's fields)
     UI_METER_ALARM = UI_METER_DIODE + 1, UI_METER_ALARM_UNIT, UI_METER_ALARM_HIGH, UI_METER_ALARM_LOW,  // Meter > Limit alarm
+    UI_METER_BATTERY = 0x120,  // the battery test (battest.h)
     UI_TRGOUT = 0xE0, UI_TRGOUT_SIGNAL, UI_TRGOUT_WIDTH, UI_TRGOUT_LEVEL, UI_TRGOUT_INVERT,  // Trigger > Trigger out
     UI_REF_SOURCE = 0xD0, UI_REF_SLOT, UI_REF_SAVE, UI_REF_CLEAR, UI_REF_SHOW1,  // R2-R4: UI_REF_SHOW1 + 1..3
     // Meter > 4-20mA loop, in OpenOSC's row order (its SYST:DMM:CONT LOOP... rows)

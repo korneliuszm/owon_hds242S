@@ -59,11 +59,12 @@ bool meterfmt_hv_update(struct meterfmt_hv *h, const struct meter_decoded *d, un
 
 enum meter_func meterfmt_f_key(int key, enum meter_func t, bool freq) {
     switch (key) {
-    case 0: return t == METER_DCV ? METER_ACV : t == METER_ACV && freq ? METER_FREQ :
-                   t == METER_ACV || t == METER_FREQ ? METER_DCMV : t == METER_DCMV ? METER_ACMV : METER_DCV;
+    case 0: return t == METER_DCV ? METER_ACV : t == METER_ACV && freq ? METER_FREQ : METER_DCV;
     case 1: return t == METER_OHM ? METER_CONT : t == METER_CONT ? METER_DIODE : t == METER_DIODE ? METER_CAP : METER_OHM;
-    case 2: return t == METER_DCA ? METER_ACA : t == METER_ACA ? METER_DCMA : t == METER_DCMA ? METER_ACMA : METER_DCA;
-    case 3: return METER_DCV;  // the battery test, a view of it (meter_ui.c)
+    case 2: return t == METER_DCA ? METER_ACA : METER_DCA;
+    case 3:
+        if (meterfmt_is_current(t)) return t == METER_DCMA ? METER_ACMA : METER_DCMA;
+        return t == METER_DCMV ? METER_ACMV : METER_DCMV;
     default: return t;
     }
 }

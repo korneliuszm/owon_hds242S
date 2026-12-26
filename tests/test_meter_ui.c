@@ -367,14 +367,20 @@ static void settle_on(int count) {  // past battest.h's steady time
     for (int i = 0; i < 7; i++) volts(count);
 }
 
+// Settings > Battery test: System, then F1
+static void start_battery(void) {
+    meter_ui_key(KEY_SYSTEM, now), meter_ui_key(KEY_F1, now);
+    CHECK(meter_ui_state() == 0);  // the menu is gone
+}
+
 static void battery(void) {
     current_selects = 0;
     feed_as(METER_OHM, UI_OHM, 1, 1000, 1, false);
-    CHECK(!strcmp(view.key_title[3], "Battery") && view.key_sel == 1 && !view.batt);
+    CHECK(!strcmp(view.key_title[3], "mV") && view.key_sel == 1 && !view.batt);
     autoranges = 0;
-    meter_ui_key(KEY_F4, now);
+    start_battery();
     pass(100);
-    CHECK(target == METER_DCV && view.batt == BATTEST_WAIT + 1 && !view.batt_volts[0] && view.key_sel == 3 && !strcmp(view.func, "BATTERY"));
+    CHECK(target == METER_DCV && view.batt == BATTEST_WAIT + 1 && !view.batt_volts[0] && view.key_sel == -1 && !strcmp(view.func, "BATTERY"));
     shot("battery-wait");
     volts(760);  // on the way up: nothing yet
     CHECK(view.batt == BATTEST_WAIT + 1);
@@ -395,7 +401,7 @@ static void battery(void) {
 
     // Keys without a meaning in it do nothing; the meter chip gone, it waits
     settle_on(1583);
-    meter_ui_key(KEY_PLAY, now), meter_ui_key(KEY_TRIG, now), meter_ui_key(KEY_DOWN, now), meter_ui_key(KEY_F4, now);
+    meter_ui_key(KEY_PLAY, now), meter_ui_key(KEY_TRIG, now), meter_ui_key(KEY_DOWN, now), meter_ui_key(KEY_AUTO, now);
     meter_ui_hold(KEY_TRIG, now);
     pass(100);
     CHECK(view.batt == BATTEST_GOOD + 1 && !ses.hold && !ses.rel && !ses.autohold && !meter_ui_trend_shown());
@@ -404,45 +410,54 @@ static void battery(void) {
     CHECK(view.batt == BATTEST_WAIT + 1);
     link = METER_LINK_OK;
 
-    // F1 gives DC V's own screen, then its group with mV; back in the test an old reading isn't taken for a cell
-    meter_ui_key(KEY_F1, now);
-    pass(100);
-    CHECK(target == METER_DCV && !view.batt && !strcmp(view.func, "DC V") && view.key_sel == 0);
-    static const enum meter_func group[] = {METER_ACV, METER_FREQ, METER_DCMV, METER_ACMV, METER_DCV};
-    for (int i = 0; i < 5; i++) {
-        meter_ui_key(KEY_F1, now);
+    // F1 and Back give DC V's own screen; back in the test an old reading isn't taken for a cell
+    static const int leave[] = {KEY_F1, KEY_BACK};
+    for (int i = 0; i < 2; i++) {
+        meter_ui_key(leave[i], now);
         pass(100);
-        CHECK(target == group[i] && view.key_sel == 0 && !view.batt);
+        CHECK(target == METER_DCV && !view.batt && !strcmp(view.func, "DC V") && view.key_sel == 0);
+        volts(1583);
+        autoranges = 0;
+        start_battery();
+        pass(500);
+        CHECK(view.batt == BATTEST_WAIT + 1 && autoranges == 1);  // the frames here say manual
     }
-    volts(1583);
-    CHECK(autoranges == 0 || !newest.autorange);
-    meter_ui_key(KEY_F4, now);
-    pass(500);
-    CHECK(view.batt == BATTEST_WAIT + 1 && autoranges > 0);  // the frames here say manual
 
-    // Another function by key or SCPI ends it
-    meter_ui_key(KEY_F2, now);
-    pass(100);
-    CHECK(target == METER_OHM && !view.batt);
-    CHECK(!meter_ui_set_battery(true) && !meter_ui_battery());  // only on DC V
-    CHECK(current_selects == 0);
-    // F3 steps every current function and the loop, its card lit and F4's the battery test's all along
+    // F2 to F4 leave it for their groups, as from DC V
     static const struct {
+        int key;
+        enum meter_func f;
+    } groups[] = {{KEY_F2, METER_OHM}, {KEY_F4, METER_DCMV}, {KEY_F3, METER_DCA}};
+    for (int i = 0; i < 3; i++) {
+        meter_ui_set_battery(false);
+        start_battery();
+        CHECK(meter_ui_battery() && target == METER_DCV);
+        CHECK(current_selects == 0);
+        meter_ui_key(groups[i].key, now);
+        pass(100);
+        CHECK(target == groups[i].f && !view.batt && view.key_sel == groups[i].key - KEY_F1);
+        CHECK(!meter_ui_set_battery(true) && !meter_ui_battery());  // only on DC V
+    }
+
+    // From every current function and the loop the menu's row leaves current; the keys there are FreeHDS's
+    static const struct {
+        int key;
         enum meter_func f;
         const char *tag;
-    } amps[] = {{METER_DCA, "DC A"}, {METER_ACA, "AC A"}, {METER_DCMA, "DC mA"}, {METER_ACMA, "AC mA"}, {METER_DCMA, "4-20mA"}, {METER_DCA, "DC A"}};
-    for (int i = 0; i < 6; i++) {
-        meter_ui_key(KEY_F3, now);
-        pass(100);
-        CHECK(target == amps[i].f && !strcmp(view.func, amps[i].tag) && view.key_sel == 2 && view.current && !view.batt);
-        CHECK(!strcmp(view.key_title[3], "Battery") && meter_ui_loop() == (i == 4));
-    }
-    for (int steps = 1; steps <= 5; steps++) {  // F4 from each: the test, out of current
+        int sel;
+    } amps[] = {{KEY_F3, METER_DCA, "DC A", 2}, {KEY_F3, METER_ACA, "AC A", 2}, {KEY_F4, METER_DCMA, "DC mA", 3},
+                {KEY_F4, METER_ACMA, "AC mA", 3}, {KEY_F4, METER_DCMA, "4-20mA", 3}};
+    for (int steps = 1; steps <= 5; steps++) {
         meter_ui_key(KEY_F1, now);
-        for (int i = 0; i < steps; i++) meter_ui_key(KEY_F3, now);
-        meter_ui_key(KEY_F4, now);
+        for (int i = 0; i < steps; i++) {
+            meter_ui_key(amps[i].key, now);
+            pass(100);
+            CHECK(target == amps[i].f && !strcmp(view.func, amps[i].tag) && view.key_sel == amps[i].sel && view.current);
+            CHECK(!strcmp(view.key_title[3], "mA") && meter_ui_loop() == (i == 4) && !view.batt);
+        }
+        start_battery();
         pass(100);
-        CHECK(target == METER_DCV && view.batt == BATTEST_WAIT + 1 && view.key_sel == 3 && !view.current && !meter_ui_loop());
+        CHECK(target == METER_DCV && view.batt == BATTEST_WAIT + 1 && !view.current && !meter_ui_loop());
     }
 }
 
