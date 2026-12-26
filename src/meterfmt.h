@@ -67,10 +67,9 @@ struct meterfmt_hv {
     uint16_t volts;    // the threshold in force
 };
 bool meterfmt_hv_update(struct meterfmt_hv *h, const struct meter_decoded *d, unsigned dc_v, unsigned ac_v);
-// F1-F4 (KEY 0-3) pressed while TARGET is selected, OpenOSC's groups: F1 volts (DC, AC, Hz with FREQ, DC mV,
-// AC mV), F2 resistance,
-// continuity, diode, capacitance, F3 current (DC A, AC A, DC mA, AC mA), F4 the battery test (DC V) from any.
-// Only F3 reaches a current function: a deliberate key (AGENTS.md).
+// F1-F4 (KEY 0-3) pressed while TARGET is selected, OpenOSC's groups: F1 volts (DC, AC, Hz with FREQ), F2 resistance,
+// continuity, diode, capacitance, F3 amps (DC, AC), F4 mV, or mA from a current function. Only F3 and F4 from current
+// reach a current function: each a deliberate key (AGENTS.md).
 enum meter_func meterfmt_f_key(int key, enum meter_func target, bool freq);
 bool meterfmt_has_ranges(enum meter_func f);  // a range to choose: AUTO/MANUAL and RANG mean something (not diode, beep, A)
 // The jack a current function reads through, for the screen: "A jack" (A) or "mA jack" (mA); NULL for the others,

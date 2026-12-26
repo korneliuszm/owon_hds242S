@@ -353,14 +353,15 @@ static void history(int n, float mid, float swing, float noise, unsigned seed) {
 
 // The cards as meter_ui.c fills them for FUNC (the state pill's name)
 static void meter_cards(const char *f) {
-    bool cur = f[strlen(f) - 1] == 'A' || !strcmp(f, "4-20mA");
-    bool v = !strcmp(f, "DC V") || !strcmp(f, "AC V") || !strcmp(f, "AC Hz") || strstr(f, "mV");
+    bool cur = f[strlen(f) - 1] == 'A';
+    bool v = !strcmp(f, "DC V") || !strcmp(f, "AC V") || !strcmp(f, "AC Hz"), mv_ = strstr(f, "mV") || strstr(f, "mA");
     bool res = !strcmp(f, "RES") || !strcmp(f, "CONT") || !strcmp(f, "DIODE") || !strcmp(f, "CAP");
-    mv.key_title[0] = "V/mV", mv.key_title[1] = "Res/Cap", mv.key_title[2] = "A/mA/Loop", mv.key_title[3] = "Battery";
+    mv.key_title[0] = "V", mv.key_title[1] = "Res/Cap", mv.key_title[2] = "A", mv.key_title[3] = cur ? "mA" : "mV";
     mv.key_value[0] = "DC/AC/Hz";
     mv.key_value[1] = UI_OHM_WIDE UI_SPEAKER UI_DIODE " F";
-    mv.key_value[2] = "DC/AC", mv.key_value[3] = "AA/Li-ion";
-    mv.key_sel = (int8_t)(v ? 0 : res ? 1 : cur ? 2 : -1);
+    bool amps = cur && !mv_;
+    mv.key_value[2] = "DC/AC", mv.key_value[3] = cur ? "DC/AC/Loop" : "DC/AC";
+    mv.key_sel = (int8_t)(v ? 0 : res ? 1 : amps ? 2 : mv_ ? 3 : -1);
 }
 
 static void meter_view(const char *func, int sel, const char *range, const char *reading, const char *unit) {
@@ -405,7 +406,10 @@ static void meter_screens(const char *dir) {
     {
         ui_menu_t m;
         ui_menu_open(&m, &ui_meter_settings, &ops);
-        ui_menu_key(&m, KEY_RIGHT);
+        ui_meter_draw(&mv);
+        ui_menu_draw(&m);
+        save(dir, "meter-menu");  // the battery test first: F1 starts it
+        ui_menu_key(&m, KEY_DOWN), ui_menu_key(&m, KEY_RIGHT);
         ui_meter_draw(&mv);
         ui_menu_draw(&m);
         save(dir, "meter-settings");
@@ -533,7 +537,7 @@ static void meter_screens(const char *dir) {
     {  // its Settings page
         ui_menu_t m;
         ui_menu_open(&m, &ui_meter_settings, &ops);
-        ui_menu_key(&m, KEY_RIGHT);
+        ui_menu_key(&m, KEY_DOWN), ui_menu_key(&m, KEY_RIGHT);
         for (int i = 0; i < 7; i++) ui_menu_key(&m, KEY_DOWN);
         ui_menu_key(&m, KEY_RIGHT);
         ui_meter_draw(&mv);
@@ -560,7 +564,7 @@ static void meter_screens(const char *dir) {
     for (unsigned i = 0; i < sizeof cells / sizeof cells[0]; i++) {
         meter_view("DC V", 0, "", "1.580", "V");
         strcpy(mv.func, "BATTERY");
-        mv.big = true, mv.ranged = false, mv.key_sel = 3;
+        mv.big = true, mv.ranged = false, mv.key_sel = -1;
         mv.batt = (uint8_t)(cells[i].state + 1), mv.batt_percent = cells[i].percent;
         mv.batt_kind = cells[i].kind;
         strcpy(mv.batt_volts, cells[i].volts);
@@ -585,7 +589,7 @@ static void meter_screens(const char *dir) {
     {
         ui_menu_t m;
         ui_menu_open(&m, &ui_meter_settings, &ops);
-        ui_menu_key(&m, KEY_RIGHT);
+        ui_menu_key(&m, KEY_DOWN), ui_menu_key(&m, KEY_RIGHT);
         for (int i = 0; i < 13; i++) ui_menu_key(&m, KEY_DOWN);
         store[UI_METER_CLAMP] = 1, store[UI_METER_CLAMP_FACTOR] = 6670;
         ui_menu_key(&m, KEY_RIGHT);

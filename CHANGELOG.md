@@ -26,10 +26,10 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
 - **The OpenOSC Panel's Decoder shows what the scope decodes**, for every protocol: `DEC:RES?` and `DEC:DATA?` now answer in OpenOSC's
   forms (18 fields; CSV with named columns, a row a frame or transaction). Their earlier replies are `DEC:RES:RAW?` and `DEC:DATA:RAW?`.
 
-- Meter: F4 is a **battery test**. It notices the battery by itself, names what it is by its voltage (AA / AAA, Li-ion 18650, lithium packs
-  2S, 3S, 4S and 6S) and shows a large battery with a coloured bar and a face: green, yellow or red. The kind and the voltage stand small under it. It also tells no battery,
-  one the wrong way round, and a voltage it can't place. `CONF:BATT`. The millivolt functions moved to F1: DC V, AC V, AC Hz, DC mV, AC mV. F4 is the test from every
-  function; F3 now steps all of current: DC A, AC A, DC mA, AC mA, the 4-20 mA loop.
+- Meter: a **battery test**, the first row of the meter's Settings (System, then F1). It notices the battery by itself, names what it is by its voltage (AA / AAA, Li-ion 18650,
+  lithium packs 2S, 3S, 4S and 6S) and shows a large battery with a coloured bar and a face: green, yellow or red. The kind and the voltage stand small under it. It also tells no
+  battery, one the wrong way round, and a voltage it can't place. F1 or Back goes to DC V. `CONF:BATT`. It was on F4 for two days: F1, F3 and F4 are FreeHDS's own again (F4 mV, or mA and
+  the 4-20 mA loop from a current function).
 
 - Generator: shape **Timed**, a pulse given by its high and its low time, each a number with its unit (us, ms or s; 1 us to
   9999.999 s): 1 s in every 30, or 1 ms in every 10, exact to 8 ns. Amplitude, offset and load work as for the other shapes.

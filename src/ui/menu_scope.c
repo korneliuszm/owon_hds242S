@@ -463,6 +463,7 @@ static const ui_item_t meter_items[] = {
 };
 static PAGE(meter_page, "Meter", meter_items);
 static const ui_item_t meter_root_items[] = {
+    {"Battery test", UI_ITEM_ACTION, UI_METER_BATTERY, 0},  // first: System, then F1 starts it
     {"Meter", UI_ITEM_MENU, 0, &meter_page},
     {"System", UI_ITEM_MENU, 0, &ui_system_menu},
 };
