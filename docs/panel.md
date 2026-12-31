@@ -75,7 +75,8 @@ work the upstream job's panel reviews port:
 - the qualified trigger under stock's gateware: there `TRIG:MODE` answers `EDGE` and takes only it (since 2026-12-11:
   the Bode sweep stopped at its `TRIG:MODE EDGE` before), and `TRIG:WHEN`, `TRIG:TIME:LOW|UPP` and setting
   `TRIG:LEV:LOW|HIGH` are `-241`. Under our gateware all of them are answered, with pulse, runt, slope and ours
-  (window, timeout, Nth edge, UART as `SBUS1`; [scpi.md](scpi.md)). Our runt has no width condition: `TRIG:MODE RUNT` is taken
+  (window, timeout, Nth edge, UART and I2C: `TRIG:MODE?` answers `WIND`, `TIM`, `NEDG`, `UART`, `I2C`; the last two's settings are `TRIG:UART:*` and `TRIG:I2C:*`, [scpi.md](scpi.md)).
+  The fork knows none of those five (its source, 2026-12-25): it shows the type it had before and sends none of them. Our runt has no width condition: `TRIG:MODE RUNT` is taken
   whatever `TRIG:WHEN` holds, and only a `TRIG:WHEN` other than `ANY` sent while Runt is set answers `-221`
 - either edge under our gateware (`TRIG:EDGE:SLOP?` answers `EITH`): the panel's word is `RFAL`, which the fork translates both ways since
   0.56.0; upstream's panel takes `EITH` as `POS` and shows rising

@@ -376,13 +376,13 @@ static void test_holds(void) {
     sk_hold(KEY_F2, now, toast, sizeof toast);
     CHECK(pos_of(1) == 20 && scope_hoff() == 0 && strstr(toast, "Trig point centered"), "stopped: only the trigger point (%s)", toast);
     scope_run(true);
-    scope_set_tref(SCOPE_TREF_LEFT);  // Timebase > Trig point 10%: the holds go there, a fast step stops there
+    scope_set_tref(SCOPE_TREF_LEFT);  // Timebase > Trig point Left: the holds go there, a fast step stops there
     scope_set_hoff(40);
     sk_hold(KEY_F2, now, toast, sizeof toast);
-    CHECK(scope_hoff() == 120 && strstr(toast, "View centered"), "home view at 10 %%: %d (%s)", (int)scope_hoff(), toast);
+    CHECK(scope_hoff() == 125 && strstr(toast, "View centered"), "home view, Left: %d (%s)", (int)scope_hoff(), toast);
     scope_set_hoff(40);
     sk_hold(KEY_F3, now, toast, sizeof toast);
-    CHECK(scope_hoff() == 120 && strstr(toast, "rig point at 10%"), "level 50 %% at 10 %%: %d (%s)", (int)scope_hoff(), toast);
+    CHECK(scope_hoff() == 125 && strstr(toast, "rig point at left"), "level 50 %%, Left: %d (%s)", (int)scope_hoff(), toast);
     scope_set_tref(SCOPE_TREF_CENTER);
     CHECK(!sk_hold(KEY_F4, now, toast, sizeof toast), "F4 held with the cursors off: the tap opened the menu");
     CHECK(!sk_hold(KEY_PLAY, now, toast, sizeof toast), "Play's hold is scope_ui's");

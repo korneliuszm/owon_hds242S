@@ -119,10 +119,13 @@ void USART1_IRQHandler(void) {
 // --- control (main context) --------------------------------------------------------------------------------
 
 static enum { ST_STARTING, ST_SETTLE, ST_SEEK, ST_IDLE } state;
-static enum { REQ_NONE, REQ_STEP, REQ_AUTO, REQ_MANUAL, REQ_SEEK } request;
+static enum { REQ_NONE, REQ_STEP, REQ_AUTO, REQ_MANUAL, REQ_SEEK, REQ_NUDGE } request;
 static uint32_t state_ms, mark, holdoff_until, range0_tries, session_seq, fed_seq;
 static struct meter_decoded fed;
 static uint8_t cur_pattern, steps, last_sent, seek_want;
+#define FROM_ANY 0xFF
+static uint8_t seek_from = FROM_ANY;  // a nudge's first range: back there after others, U15 doesn't have the one sought
+static bool seek_left;
 static enum meter_func target, resume_func = METER_DCV;
 static bool failed, suspended, freq_sent;
 static struct meter_session session;
@@ -255,7 +258,10 @@ static void seek(uint32_t now) {
         finish(true, NULL);
     } else if (steps >= SEEK_MAX_STEPS) {
         finish(false, "range didn't follow");
+    } else if (seek_left && d.range == seek_from) {
+        finish(false, "no such range, back at the first");
     } else {
+        if (d.range != seek_from) seek_left = seek_from != FROM_ANY;
         send(CMD_RANGE);
         steps++;
         log_printf("meter: sent 03 (seek range %u, at %u, step %u)", seek_want, d.range, steps);
@@ -280,7 +286,7 @@ static void run_request(uint32_t now) {
                 return;
             }
             send(CMD_RANGE);
-            meterfmt_session_clear_stats(&session);  // a range chosen by hand starts the statistics again (owner)
+            meterfmt_session_clear_range(&session);  // a range chosen by hand starts the statistics again (owner)
             break;
         case REQ_MANUAL:
             if (!d.autorange) {
@@ -295,8 +301,21 @@ static void run_request(uint32_t now) {
         case REQ_SEEK:
             send(CMD_AUTO);
             log_printf("meter: sent 06, seeking range %u", seek_want);
-            meterfmt_session_clear_stats(&session);
+            meterfmt_session_clear_range(&session);
+            seek_from = FROM_ANY;
+            seek_left = false;
             steps = 0;
+            failed = false;
+            mark = seq;
+            enter(ST_SEEK);
+            return;
+        case REQ_NUDGE:  // no 0x06 first: from the range the reading is in
+            send(CMD_RANGE);
+            log_printf("meter: sent 03, range %u to %u", d.range, seek_want);
+            meterfmt_session_clear_range(&session);
+            seek_from = d.range;
+            seek_left = false;
+            steps = 1;
             failed = false;
             mark = seq;
             enter(ST_SEEK);
@@ -324,7 +343,7 @@ static void range0_rule(uint32_t now) {
     range0_tries++;
     send(CMD_RANGE);
     holdoff_until = now + SETTLE_MS;
-    log_printf("meter: fn %X at range 0, sent 03 as stock does (%lu)", fn, range0_tries);
+    log_printf("meter: fn %X at range 0, sent 03 as stock does (%lu)", fn, (unsigned long)range0_tries);
 }
 
 // Frames taken while switching or within SETTLE_MS after any change skip the reading and statistics:
@@ -418,7 +437,7 @@ void meter_poll(void) {
         case ST_STARTING:
             if (now - state_ms >= POWER_STEP_MS) {
                 send(CMD_START);
-                log_printf("meter: sent EE after %lu ms, %lu frames so far", now - state_ms, frames);
+                log_printf("meter: sent EE after %lu ms, %lu frames so far", (unsigned long)(now - state_ms), (unsigned long)frames);
                 begin_switch();
             }
             break;
@@ -488,11 +507,12 @@ static enum meter_func resume_of(enum meter_func f) { return f == METER_FREQ ? M
 SLOW void meter_suspend(void) {
     if (suspended) return;
     resume_func = resume_of(target);
-    if (state == ST_STARTING) write_aa(aa & ~1U);  // EE not sent yet: off now, so re-entry starts it afresh
+    bool unstarted = state == ST_STARTING;  // EE not sent yet; begin_switch changes the state
     if (target != METER_DCV || cur_pattern != PAT_V) {
         target = METER_DCV;
         begin_switch();  // applies the volts lines at once
     }
+    if (unstarted) write_aa(aa & ~1U);  // off after the volts lines, whose write turns U15 on: re-entry starts it afresh
     request = REQ_NONE;
     diode_cancel();
     NVIC_DisableIRQ(USART1_IRQn);
@@ -563,7 +583,7 @@ static bool queue(int req) {
         return false;
     }
     if (req == REQ_STEP && (target == METER_DCMV || target == METER_ACMV || target == METER_DCMA ||
-                            target == METER_ACMA || target == METER_DIODE || target == METER_CONT)) {
+                            target == METER_ACMA || target == METER_DIODE || target == METER_CONT || target == METER_CAP)) {
         log_printf("meter: no range step in %s", meter_func_name(target));
         return false;
     }
@@ -579,6 +599,27 @@ bool meter_seek_range(uint8_t range) {
     if (range > 7U) return false;
     seek_want = range;
     return queue(REQ_SEEK);
+}
+
+enum meter_nudge meter_range_nudge(bool up, const char **label) {
+    *label = NULL;
+    if (meterfmt_range_next(target, 1, true) == METER_RANGE_NONE) return METER_NUDGE_NONE;
+    struct meter_reading r;
+    bool seeking = state == ST_SEEK || request == REQ_SEEK || request == REQ_NUDGE;
+    if (suspended || (state != ST_IDLE && state != ST_SEEK) || !meter_latest(&r) || r.d.func != target) return METER_NUDGE_BUSY;
+    int next = meterfmt_range_next(target, seeking ? seek_want : r.d.range, up);
+    if (next < 0) return METER_NUDGE_END;
+    seek_want = (uint8_t)next;
+    *label = meterfmt_range_label(target, seek_want);
+    if (state != ST_SEEK) {
+        request = REQ_NUDGE;
+        return METER_NUDGE_SENT;
+    }
+    request = REQ_NONE;  // the seek under way takes the new goal, with all its steps again
+    if (steps) steps = 1;
+    seek_from = FROM_ANY;
+    seek_left = false;
+    return METER_NUDGE_SENT;
 }
 
 bool meter_latest(struct meter_reading *r) {

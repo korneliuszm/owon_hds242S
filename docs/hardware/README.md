@@ -141,7 +141,8 @@ OpenOCD 0.12.0 (Homebrew `open-ocd`), run from the repo root:
       -c "reading {dump_image out/firmware/gd32f303-flash.bin 0x08000000 0x80000}" -c let_go -c shutdown
 
 `contact` holds the watchdog, `reading` lets the core run on if the read fails, `let_go` does so at the end. Swap the
-`dump_image` for `mdw <addr> [count]` to read single words.
+`dump_image` for `mdw <addr> [count]` to read single words. The guard works by itself, without a tool of ours to set anything for it
+(`test_swd_guard.py` `GuardAlone`), on either board; a 1 MB MCU's flash is `0x100000` long.
 
 ## FPGA JTAG (CO6), 2026-11-29
 

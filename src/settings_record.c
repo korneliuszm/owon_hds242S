@@ -33,9 +33,9 @@ _Static_assert(offsetof(struct settings, ext) == SETTINGS_V1K_LEN, "ext follows 
 _Static_assert(sizeof(struct settings_ext) == 32, "struct settings_ext has padding");
 _Static_assert(offsetof(struct settings, ser) == SETTINGS_V1L_LEN, "ser follows the 288-byte record");
 _Static_assert(sizeof(struct settings_serial) == 24, "struct settings_serial has padding");
-_Static_assert(offsetof(struct settings, timed) == SETTINGS_V1M_LEN, "timed follows the 312-byte record");
-_Static_assert(sizeof(struct settings_timed) == 16, "struct settings_timed has padding");
-_Static_assert(sizeof(struct settings) == 328, "struct settings has padding");
+_Static_assert(offsetof(struct settings, i2c) == SETTINGS_V1M_LEN, "i2c follows the 312-byte record");
+_Static_assert(sizeof(struct settings_i2c) == 24, "struct settings_i2c has padding");
+_Static_assert(sizeof(struct settings) == 336, "struct settings has padding");
 _Static_assert(sizeof(struct settings) <= SLOG_MAX, "struct settings too big for a record");
 
 // The core block (the first 48 bytes): a bad one refuses the record. The later blocks check themselves.
@@ -244,39 +244,29 @@ void settings_set_serial(struct settings_serial *b, const struct scope_serial *v
     b->check = serial_check(b);
 }
 
-#define TIMED_CHECK 0x71U
+#define I2C_CHECK 0x49U
 
-static uint8_t timed_check(const struct settings_timed *b) {
-    return block_check(b, offsetof(struct settings_timed, check), TIMED_CHECK);
-}
+static uint8_t i2c_check(const struct settings_i2c *b) { return block_check(b, offsetof(struct settings_i2c, check), I2C_CHECK); }
 
-static bool timed_block_valid(const void *block) {
-    struct settings_timed b;
+static bool i2c_block_valid(const void *block) {
+    struct settings_i2c b;
     memcpy(&b, block, sizeof b);
-    return b.check == timed_check(&b);
+    return b.check == i2c_check(&b);
 }
 
-static struct gentime time_of(uint32_t v, struct gentime dflt) {
-    struct gentime t = {v & 0xFFFFFFU, v >> 24};
-    return gentime_ok(t) ? t : dflt;  // 0 isn't
-}
-
-static uint32_t time_word(struct gentime t, struct gentime dflt) {
-    return t.milli == dflt.milli && t.unit == dflt.unit ? 0U : t.milli | t.unit << 24;
-}
-
-bool settings_timed(const struct settings_timed *b, struct gentime *high, struct gentime *low) {
-    *high = time_of(b->high, SETTINGS_TIMED_HIGH);
-    *low = time_of(b->low, SETTINGS_TIMED_LOW);
+bool settings_i2c(const struct settings_i2c *b, struct scope_i2c *v) {
+    *v = (struct scope_i2c){.event = b->event < SCOPE_IE_COUNT ? b->event : 0U, .dir = b->dir < SCOPE_ID_COUNT ? b->dir : 0U,
+                            .ack = b->ack < SCOPE_IA_COUNT ? b->ack : 0U, .qual = b->qual < SCOPE_SQ_COUNT ? b->qual : 0U,
+                            .addr = b->addr & 0x7FU, .addr_mask = b->addr_mask & 0x7FU, .value = b->value, .mask = b->mask,
+                            .value2 = b->value2, .mask2 = b->mask2, .nth = b->nth <= SCOPE_I2C_BYTE_MAX ? b->nth : 0U};
     return b->on == 1U;
 }
 
-void settings_set_timed(struct settings_timed *b, struct gentime high, struct gentime low, bool on) {
-    memset(b, 0, sizeof *b);
-    b->high = time_word(high, SETTINGS_TIMED_HIGH);
-    b->low = time_word(low, SETTINGS_TIMED_LOW);
-    b->on = on;
-    b->check = timed_check(b);
+void settings_set_i2c(struct settings_i2c *b, const struct scope_i2c *v, int sda, bool on, bool ac, int32_t other) {
+    *b = (struct settings_i2c){.on = on, .ac = on && ac, .event = v->event, .dir = v->dir, .ack = v->ack, .qual = v->qual,
+                               .addr = v->addr, .addr_mask = v->addr_mask, .value = v->value, .mask = v->mask, .value2 = v->value2,
+                               .mask2 = v->mask2, .nth = v->nth, .sda = sda == 2, .other = on ? other : 0};
+    b->check = i2c_check(b);
 }
 
 int settings_pos(const struct settings *s, int ch) {
@@ -423,19 +413,6 @@ const struct slog_block settings_blocks[] = {
     {SETTINGS_V1K_LEN, tref_valid},
     {SETTINGS_V1L_LEN, ext_block_valid},
     {SETTINGS_V1M_LEN, serial_block_valid},
-    {sizeof(struct settings), timed_block_valid},
+    {sizeof(struct settings), i2c_block_valid},
 };
 const int settings_block_count = (int)(sizeof settings_blocks / sizeof settings_blocks[0]);
-
-// The HDS242S V12 builds before 2026-12-23 wrote 144-byte records with Decode > Show as at 136, where our gateware's
-// acquisition block is now. No other build left a record of that length on that board.
-void settings_from_v12(struct settings *s, const void *raw, uint16_t len) {
-#ifdef BOARD_HDS242S_V12
-    if (len != SETTINGS_V1F_LEN) return;
-    uint8_t radix = ((const uint8_t *)raw)[SETTINGS_V1E_LEN];
-    s->dec_ascii = radix == 1;
-    s->spare_e = radix == 2;
-#else
-    (void)s, (void)raw, (void)len;
-#endif
-}

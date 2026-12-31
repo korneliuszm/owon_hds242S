@@ -6,11 +6,11 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#include "layout.h"
+#include "boardmap.h"
 
 // The record in MCU flash (0x674 bytes): read only, never written (AGENTS.md). Host checks override REC_BASE.
 #ifndef REC_BASE
-#define REC_BASE ((uintptr_t)OWON_REC_ADDR)
+#define REC_BASE ((uintptr_t)boardmap()->rec)
 #endif
 #define CAL_REC ((const uint8_t *)(REC_BASE))
 #define CAL_REC_LEN 0x674U
@@ -22,6 +22,7 @@ enum {
     CAL_BAD_GEN = 1U << 2,     // generator ranges, amplitude and offset points, flatness
     CAL_BAD_TDELAY = 1U << 3,  // trigger-delay table rows 0-2, or a model whose branches aren't modelled
 };
+int16_t cal_half_trim(const uint8_t *r);  // reg 5A less 59 with one channel on; 0 where the unit has none
 unsigned cal_check(const uint8_t *rec);
 
 struct cal_gen {

@@ -21,7 +21,7 @@ void meter_ui_log(void);
 void meter_ui_redraw(void);          // full redraw on the next poll (after an overlay)
 void meter_ui_toast(const char *text, uint32_t now);
 bool meter_ui_toast_free(uint32_t now);  // no toast up but the FPGA install's own
-// The trend's time span (meterfmt.h METER_SPAN_*): Up/Down on the meter screen; kept with the settings
+// The trend's time span (meterfmt.h METER_SPAN_*): Left/Right in the trend view; kept with the settings
 // The voltage warning's settings (meterfmt.h METER_HV_*): on, thresholds in volts (10-250), the reading's colour index
 void meter_ui_tick(uint32_t now);  // every loop pass on the meter screen: the voltage warning and the last reading's time
 void meter_ui_led(bool *hold, bool *warn, uint32_t *reading_ms);  // the key light's inputs (led.h), as of the last tick
@@ -35,7 +35,7 @@ unsigned meter_ui_dbm_ref(void);                   // the dBm readout's referenc
 bool meter_ui_set_dbm_ref(unsigned r);             // false past METER_DBM_REFS
 uint8_t meter_ui_trend_span(void);
 void meter_ui_set_trend_span(uint8_t span);
-bool meter_ui_trend_shown(void);  // Settings > Meter > Trend graph (Down shows it, Up hides it)
+bool meter_ui_trend_shown(void);  // Settings > Meter > Trend graph (HOR)
 void meter_ui_show_trend(bool on);
 bool meter_ui_debug(void);        // the debug line (frame counters and the raw frame, for bring-up)
 void meter_ui_set_debug(bool on);
@@ -46,14 +46,12 @@ void meter_ui_set_loop(bool on);  // on only takes while mA DC is the target (CO
 struct meterloop;
 const struct meterloop *meter_ui_loop_settings(void);
 void meter_ui_set_loop_settings(const struct meterloop *c);  // an invalid one gives the defaults
-// The battery test (battest.h): a view of DC V, on while DC V is the target
-bool meter_ui_battery(void);
-bool meter_ui_set_battery(bool on);  // on starts it afresh; false off the meter screen or outside DC V (CONF:BATT selects it first)
 // A current clamp on the voltage inputs (meterclamp.h): V and mV shown in amperes. Off at power-on, the factor kept
 void meter_ui_set_clamp(bool on);
 int32_t meter_ui_clamp_factor(void);
 void meter_ui_set_clamp_factor(int32_t factor);  // an invalid one gives the default
 int32_t meter_ui_clamp_in(enum meter_func f);    // the factor F's readings are shown by, 0: as they are
+int32_t meter_ui_session(struct meter_session *s);  // the session as shown, in amperes with a clamp; its factor, 0 none
 // The limit alarm (meteralarm.h) on the value in the big digits
 struct meteralarm;
 const struct meteralarm *meter_ui_alarm_settings(void);

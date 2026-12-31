@@ -3,28 +3,181 @@ name: CI
 on:
   push:
     branches: [main]
+    paths: &paths  # not for Markdown alone, but for the two files that tests read
+      - '**'
+      - '!**.md'
+      - docs/scpi.md
+      - docs/hardware/README.md
   pull_request:
-  workflow_dispatch:
+    paths: *paths
+  workflow_dispatch:  # any other branch: gh workflow run ci.yml --ref <branch>
+
+permissions:
+  contents: read
+
+# A newer run stops the older one of its branch or pull request; on main every run is a group of its own
+concurrency:
+  group: ci-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  # Minimal on purpose (owner, 2026-11-30): every host test builds warning-free (GCC), the fast ones run.
-  # Tests labelled "full" (slow, or needing the unit's flash dump) run locally: tools/release_check.sh.
+  # Every host test builds warning-free with GCC 16; run are those without the label "full" and not on the gateware's
+  # model, which the model jobs run. What needs the unit's flash dump runs only locally: tools/release_check.sh.
   host-tests:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: '3.14'
       - run: python -m venv .venv && .venv/bin/pip install -r tools/requirements.txt  # the host tools' tests
-      - run: cmake -S tests -B build-host
-      - run: cmake --build build-host --parallel
-      - run: ctest --test-dir build-host --output-on-failure --parallel 4 --label-exclude full
+      - run: sudo apt-get update -q && sudo apt-get install -y -q gcc-16 ccache
+      - name: Cache ccache's objects  # the newest of the branch, else main's
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ccache
+          key: ccache-host-${{ github.sha }}
+          restore-keys: ccache-host-
+      - run: cmake -S tests -B build-host -DCMAKE_C_COMPILER=gcc-16 -DCMAKE_C_COMPILER_LAUNCHER=ccache
+      - run: cmake --build build-host --parallel 4
+      - run: ctest --test-dir build-host --output-on-failure --parallel 4 --label-exclude full --output-junit host-tests.xml
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: results-host-tests
+          path: build-host/host-tests.xml
+          retention-days: 7
+
+  # The gateware model's tests and those labelled "full" (docs/development.md "GitHub's check"): built once by clang with
+  # the model's profile, then spread over MODEL_PARTS runners by tools/ci_tests.py. On arm64: 2.5 to 4 times faster than x64.
+  model-build:
+    runs-on: ubuntu-26.04-arm  # with clang-21
+    timeout-minutes: 15
+    env:
+      MODEL_PARTS: 6
+      OSS_CAD_SUITE: ${{ github.workspace }}/build/ci-tools
+      CONFIGURE: >-
+        cmake -S tests -DCMAKE_C_COMPILER=clang-21 -DGW_PROFILE_DIR=${{ github.workspace }}/build/gw-profile
+        -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+      CCACHE_DIR: ${{ github.workspace }}/build/ccache
+      CCACHE_MAXSIZE: 100M
+    outputs:
+      parts: ${{ steps.split.outputs.parts }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Cache Verilator and ccache
+        uses: actions/cache@v6
+        with:
+          path: build/ci-tools
+          key: ci-tools-oss-cad-suite-20261217-ccache-4.12.3-arm64
+      # Verilator in the version the tests are known to pass with (its -Wall is fatal), without the suite's other 2.3 GB
+      - name: Fetch Verilator and ccache
+        run: |
+          if [ ! -d build/ci-tools ]; then
+            curl -sfL -o /tmp/oss.tgz "https://github.com/YosysHQ/oss-cad-suite-build/releases/download/2026-12-17/oss-cad-suite-linux-arm64-20261217.tgz"
+            echo "d43b0f4cb9162713f55211ac9b3aad4c482b3ef83c91ed5cad93968da5a827ff  /tmp/oss.tgz" | sha256sum -c
+            curl -sfL -o /tmp/ccache.tar.xz "https://github.com/ccache/ccache/releases/download/v4.12.3/ccache-4.12.3-linux-aarch64.tar.xz"
+            echo "3ac9c7dc17414aa3b731a8c3bf9a3f785153048efbb597656e2827edb5eac936  /tmp/ccache.tar.xz" | sha256sum -c
+            mkdir -p build/new
+            tar -xzf /tmp/oss.tgz -C build/new --strip-components=1 oss-cad-suite/bin/verilator oss-cad-suite/bin/verilator_bin \
+              oss-cad-suite/libexec/verilator_bin oss-cad-suite/share/verilator \
+              oss-cad-suite/lib/ld-linux-aarch64.so.1 oss-cad-suite/lib/libc.so.6 oss-cad-suite/lib/libm.so.6
+            tar -xJf /tmp/ccache.tar.xz -C build/new/bin --strip-components=1 ccache-4.12.3-linux-aarch64/ccache
+            mv build/new build/ci-tools
+          fi
+          build/ci-tools/bin/verilator --version
+          echo "$PWD/build/ci-tools/bin" >> "$GITHUB_PATH"
+      - name: Cache ccache's objects  # the newest of the branch, else main's
+        uses: actions/cache@v6
+        with:
+          path: build/ccache
+          key: ccache-model-${{ github.sha }}
+          restore-keys: ccache-model-
+      - name: Configure
+        id: configure
+        run: |
+          $CONFIGURE -B build-model | tee configure.log
+          key=$(sed -n 's%.*has no profile yet: .*/\([0-9a-f]*\)/[^/]*$%\1%p' configure.log | sort -u)
+          test -n "$key"
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+      - name: Cache the model's profile
+        uses: actions/cache@v6
+        with:
+          path: build/gw-profile/${{ steps.configure.outputs.key }}
+          key: gw-profile-${{ steps.configure.outputs.key }}
+      - name: Record the profile, if there is none
+        run: |
+          if $CONFIGURE -B build-model | grep "has no profile yet"; then
+            $CONFIGURE -B build-record -DGW_PROFILE_RECORD=ON
+            cmake --build build-record --parallel 4 --target gw_profile
+            $CONFIGURE -B build-model | grep "gateware model"
+          fi
+      - name: Build
+        run: |
+          cmake --build build-model --parallel 4 --target $(tools/ci_tests.py programs build-model)
+          ccache -s
+          tar -c --exclude=CMakeFiles --exclude='*.a' build-model | zstd -T0 -o programs.tar.zst
+      - name: Split
+        id: split
+        run: |
+          tools/ci_tests.py split build-model "$MODEL_PARTS" parts
+          echo "parts=[$(seq -s, "$MODEL_PARTS")]" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: model-programs
+          path: |
+            programs.tar.zst
+            parts/
+          compression-level: 0
+          retention-days: 1
+
+  model-tests:
+    needs: model-build
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(needs.model-build.outputs.parts) }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: model-programs
+      - run: tar -x --zstd -f programs.tar.zst
+      - run: >
+          ctest --test-dir build-model --tests-from-file "$PWD/parts/part-${{ matrix.part }}.txt" --no-tests=error
+          --parallel 4 --timeout 600 --output-on-failure --output-junit "part-${{ matrix.part }}.xml"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: results-part-${{ matrix.part }}
+          path: build-model/part-${{ matrix.part }}.xml
+          retention-days: 7
+
+  # Fails when a test ran in no job, or skipped itself for another reason than the missing dump
+  all-tests-ran:
+    needs: [host-tests, model-build, model-tests]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: model-programs
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: results-*
+          path: results
+      - run: tools/ci_tests.py check parts/tests.json results
 
   # The firmware (stage 0, loaders, main image) with Arm GNU Toolchain 15.3.Rel2, the compiler of the release builds
   # and the upstream job (CMakeLists.txt refuses another unless FREEHDS_ANY_GCC); warning-free, sizes in the log.
   firmware:
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -44,5 +197,64 @@ jobs:
           fi
           echo ~/arm-gnu-toolchain/bin >> "$GITHUB_PATH"
           ~/arm-gnu-toolchain/bin/arm-none-eabi-gcc --version | head -1
+      - name: Cache the CMSIS headers  # CMakeLists.txt downloads them and checks their hashes, cached or not
+        uses: actions/cache@v6
+        with:
+          path: third_party/CMSIS_5-5.9.0
+          key: cmsis-5.9.0
       - run: cmake -S . -B build
-      - run: cmake --build build --parallel
+      - run: cmake --build build --parallel 4
+
+  # The browser flasher, as release_check.sh and flasher-pages.yml check it, with that workflow's Node
+  flasher:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: flasher
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: flasher/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - run: npm run check
+
+  # The BLE bridge, its own code warning-free (release_check.sh's rule), with the ESP-IDF version of tools/idf.sh. An
+  # installed ESP-IDF from the cache is ready in 20 s, Espressif's container in 50.
+  bridge:
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 15
+    env:
+      IDF_PATH: /home/runner/esp-idf
+    steps:
+      - uses: actions/checkout@v7
+      - id: idf
+        run: |
+          version=$(sed -n 's/^IDF_VERSION=//p' tools/idf.sh)
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "python=$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])')" >> "$GITHUB_OUTPUT"
+      - name: Cache ESP-IDF
+        id: cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/esp-idf
+            ~/.espressif
+          key: esp-idf-${{ steps.idf.outputs.version }}-esp32c3-arm64-py${{ steps.idf.outputs.python }}
+      - name: Install ESP-IDF
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          git clone -q --depth 1 --branch "${{ steps.idf.outputs.version }}" --recursive --shallow-submodules \
+            https://github.com/espressif/esp-idf "$IDF_PATH"
+          "$IDF_PATH/install.sh" esp32c3
+      - name: Build
+        run: |
+          . "$IDF_PATH/export.sh" > /dev/null
+          idf.py -C bridge -B "$PWD/build/bridge" build > bridge.log 2>&1 || { tail -60 bridge.log; exit 1; }
+          grep "ble_bridge.bin binary size" bridge.log
+          if grep -E "bridge/(main|test)/.*(warning|error)" bridge.log; then exit 1; fi

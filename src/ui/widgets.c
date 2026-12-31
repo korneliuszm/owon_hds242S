@@ -406,12 +406,13 @@ char *ui_fmt_fixed(char *out, int32_t v, uint8_t decimals) {
     return out;
 }
 
-static char *fmt_si(char *out, float v, const char *unit, bool trim);
+static char *fmt_si(char *out, float v, const char *unit, bool trim, int digits);
 
-char *ui_fmt_si(char *out, float v, const char *unit) { return fmt_si(out, v, unit, false); }
-char *ui_fmt_si_short(char *out, float v, const char *unit) { return fmt_si(out, v, unit, true); }
+char *ui_fmt_si(char *out, float v, const char *unit) { return fmt_si(out, v, unit, false, 4); }
+char *ui_fmt_si3(char *out, float v, const char *unit) { return fmt_si(out, v, unit, false, 3); }
+char *ui_fmt_si_short(char *out, float v, const char *unit) { return fmt_si(out, v, unit, true, 4); }
 
-static char *fmt_si(char *out, float v, const char *unit, bool trim) {
+static char *fmt_si(char *out, float v, const char *unit, bool trim, int digits) {
     static const char *const prefixes[] = {"p", "n", UI_MICRO, "m", "", "k", "M", "G"};
     char *o = out;
     float a = v < 0 ? -v : v;
@@ -432,7 +433,7 @@ static char *fmt_si(char *out, float v, const char *unit, bool trim) {
             p--;
         }
     }
-    uint32_t mant = (uint32_t)(a + 0.5f);
+    uint32_t mant = digits == 3 ? (uint32_t)(a / 10.0f + 0.5f) * 10U : (uint32_t)(a + 0.5f);
     if (mant >= 10000) {
         mant /= 10;
         p++;
@@ -449,7 +450,7 @@ static char *fmt_si(char *out, float v, const char *unit, bool trim) {
     }
     char d[4] = {(char)('0' + mant / 1000), (char)('0' + mant / 100 % 10), (char)('0' + mant / 10 % 10),
                  (char)('0' + mant % 10)};
-    int last = 3;  // last digit written
+    int last = digits - 1;  // last digit written
     while (trim && last >= ints && d[last] == '0') {
         last--;
     }

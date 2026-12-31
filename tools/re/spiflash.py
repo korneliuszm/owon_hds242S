@@ -15,6 +15,7 @@ with PA1 (power hold) driven high: RAM is overwritten, so the stock firmware can
 import argparse
 import hashlib
 import re
+import struct
 import subprocess
 import sys
 from pathlib import Path
@@ -39,6 +40,24 @@ mww 0x40010C04 [expr {($ctl1 & 0x0000FFFF) | 0xB4B30000}]
         restore="mww 0x40010C04 $ctl1\n",
     ),
 }
+
+# Its end is a reset, which needs a firmware to start: refused, before anything is touched, on a scope without one or halted
+# in an unfinished write. Halted in this tool's own code (cut short) it goes on, the FPGA's bus floating first
+START_OVER = """proc in_spi_code {{}} {{
+  set pc [core_reg 15]
+  if {{$pc < {code:#x} || $pc >= {end:#x}}} {{ return 0 }}
+  foreach have [read_memory {code:#x} 32 3] want {{{words}}} {{ if {{$have != $want}} {{ return 0 }} }}
+  return 1
+}}
+reading {{
+  if {{[rd32 $board_app] == 0xffffffff}} {{ error "refused: no firmware on the scope to start again afterwards; write-app or restore-app first" }}
+  if {{[core_halted]}} {{
+    if {{[in_spi_code]}} {{
+      mww 0x40010C04 [expr {{([rd32 0x40010C04] & 0xFFFF) | 0x44440000}}]
+    }} elseif {{![may_run]}} {{ error "refused: the scope is halted in an unfinished write; write-app or restore-app first" }}
+  }}
+}}
+"""
 
 PREAMBLE = """halt
 hold_power
@@ -68,8 +87,10 @@ if {{!$ok}} {{ error "no believable flash ID" }}
 
 def script(bus: dict, speed: int, body: str) -> str:
     """BODY between the set-up and the reset; a failure gives the bus back and resets the core as well."""
-    pre = PREAMBLE.format(setup=bus["setup"], binf=assemble(bus), code=CODE, txbuf=TXBUF, rxbuf=RXBUF)
-    return (mcuflash.connect(speed, more="cortex_m reset_config vectreset\n") + mcuflash.HOLD_POWER + f"""if {{[catch {{
+    binf = assemble(bus)
+    pre = PREAMBLE.format(setup=bus["setup"], binf=binf, code=CODE, txbuf=TXBUF, rxbuf=RXBUF)
+    start = START_OVER.format(code=CODE, end=TXBUF, words=" ".join(f"{w:#x}" for w in struct.unpack_from("<3I", binf.read_bytes())))
+    return (mcuflash.connect(speed, more="cortex_m reset_config vectreset\n") + mcuflash.HOLD_POWER + start + f"""if {{[catch {{
 {pre}{body}}} why]}} {{
   catch {{ {bus["restore"].strip()} }}
   if {{[catch {{ hold_power; reset run }}] && [catch {{ hold_power; reset run }} e]}} {{

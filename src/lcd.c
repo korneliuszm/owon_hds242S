@@ -1,6 +1,7 @@
 #include "lcd.h"
 
 #include "board.h"
+#include "boardmap.h"
 #include "cal.h"
 #include "fpga.h"
 #include "log.h"
@@ -35,11 +36,9 @@ static void panel_init(void) {
                    CAL_REC[0x7D]);
         return;
     }
-    uint8_t port = FPGA_PANEL;
-#ifdef BOARD_HDS242S_V12
-    // Our gateware (ID registers "FH", "DS") drives the panel's setup port at the V8 boards' index, not at V12's 0xFD
-    if (fpga_read(0x00) == 0x4648U && fpga_read(0x04) == 0x4453U) port = 0xFC;
-#endif
+    // Our gateware (ID registers "FH", "DS") has the panel's setup port at FPGA_PANEL on every board
+    uint8_t port = boardmap()->panel_port;
+    if (port != FPGA_PANEL && fpga_read(0x00) == 0x4648U && fpga_read(0x04) == 0x4453U) port = FPGA_PANEL;
     for (unsigned i = 0; i < sizeof panel_setup / sizeof panel_setup[0]; i++) {
         uint8_t reg = panel_setup[i][0], value = panel_setup[i][1];
         if (type == 1 && reg >= 0x11 && reg <= 0x16) {

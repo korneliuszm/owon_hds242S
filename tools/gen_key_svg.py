@@ -64,7 +64,8 @@ def wrap(s, width, size=FS):
 SCOPE = dict(
     title="Scope screen",
     notes=["Tap acts on press (Mode at its release). A 1 s hold first takes back what the tap did, then does its own work. "
-           "Arrow keys repeat after 0.4 s. F1-F4 pick the mode that owns the four arrows."],
+           "Arrow keys repeat after 0.4 s. F1-F4 pick the mode that owns the four arrows. "
+           "In the decode table Up and Down move a row, Left and Right a page."],
     keys={
         "f1": (["Scale mode; again: CH1 / CH2"], ["probe 1X, 10X, 100X, 1000X"]),
         "f2": (["Position mode; again: CH1 / CH2"], ["home view: trigger point and positions to 0"]),
@@ -73,7 +74,7 @@ SCOPE = dict(
         "mode": (["meter"], ["generator"]),
         "ch12": (["CH2 on / off"], []),
         "hor": (["next timebase"], []),
-        "back": (["closes Auto Setup, then cursors, then the toast"], []),
+        "back": (["closes Auto Setup, then the decode table, cursors, the toast"], []),
         "system": (["Settings menu"], []),
         "up": (["F1 V/div larger", "F2 position up", "F3 level up", "F4 V cursor up"], ["repeats, faster"]),
         "down": (["F1 V/div smaller", "F2 position down", "F3 level down", "F4 V cursor down"], ["repeats, faster"]),
@@ -82,7 +83,7 @@ SCOPE = dict(
         "measure": (["Measure menu"], []),
         "auto": (["Auto Setup; again: cancel"], []),
         "power": ([], ["off (1 s)"]),
-        "trig": (["trigger edge rising / falling"], []),
+        "trig": (["trigger edge: rising, falling, either (our FPGA image: Edge, Runt)"], []),
         "play": (["run / stop"], ["generator output on / off"]),
         "save": (["screenshot to flash (20 slots)"], []),
     },
@@ -97,14 +98,15 @@ METER = dict(
         "f1": (["DC V, then AC V, then Hz (05 on); again: DC V"], []),
         "f2": (["Ω, then continuity, diode, capacitance"], []),
         "f3": (["current: DC A, then AC A"], []),
-        "f4": (["DC mV, then AC mV", "from current: DC mA, then AC mA"], []),
+        "f4": (["DC mV, then AC mV", "from current: DC mA, AC mA, 4-20 mA loop"], []),
         "mode": (["scope"], ["generator"]),
         "back": (["clear Min, Max, Avg and the trend"], []),
         "system": (["Settings: Meter, System"], []),
-        "up": (["hide the trend (big view)"], []),
-        "down": (["show the trend"], []),
-        "left": (["trend span shorter"], []),
-        "right": (["trend span longer (10 s, 1 min, 10 min, 1 h)"], []),
+        "hor": (["trend view / big view"], []),
+        "up": (["next higher range (manual)"], []),
+        "down": (["next lower range (manual)"], []),
+        "left": (["trend view: span shorter"], []),
+        "right": (["trend view: span longer (10 s, 1 min, 10 min, 1 h)"], []),
         "measure": (["range step (manual)"], []),
         "auto": (["autorange"], []),
         "power": ([], ["off (1 s)"]),
@@ -116,13 +118,13 @@ METER = dict(
     jacks=[("A", "MAX 10A", "fused", "DC / AC A"),
            ("mA", "MAX 200mA", "fused", "DC / AC mA"),
            ("COM", "", "", "common, all functions"),
-           ("VΩ ▶| C", "600V", "CAT III", "V, mV, Ω, diode, F, Hz, °C")],
+           ("VΩ ▶| C", "600V", "CAT III", "V, mV, Ω, diode, F, Hz")],
 )
 
 GEN = dict(
     title="Generator screen",
-    notes=["Tap acts on press (Mode at its release). Only Mode and Power have a hold here. The Generator rows are Shape, Frequency, "
-           "Amplitude, Offset, Duty or Symmetry, Output."],
+    notes=["Tap acts on press (Mode at its release). Only Mode and Power have a hold here. The rows are Shape, Wave (Arb), Frequency "
+           "or sample rate, Amplitude, Offset, Load, Duty or Symmetry, Output, as the shape has them."],
     keys={
         "f1": (["next shape"], []),
         "f2": (["edit frequency"], []),
@@ -133,8 +135,8 @@ GEN = dict(
         "system": (["System page"], []),
         "up": (["select row above"], ["repeats"]),
         "down": (["select row below"], ["repeats"]),
-        "left": (["Shape row: previous shape"], []),
-        "right": (["Shape: next; Output: on / off; number: edit"], []),
+        "left": (["Shape, Wave: previous; Load: switch"], []),
+        "right": (["Shape, Wave: next; Load: switch; Output: on / off; number: edit"], []),
         "auto": (["output on / off"], []),
         "power": ([], ["off (1 s)"]),
         "play": (["output on / off"], []),
@@ -164,7 +166,7 @@ MENU = dict(
         "measure": (["switch to Measure"], []),
         "auto": (["Auto Setup; again: cancel"], []),
         "power": ([], ["off (1 s)"]),
-        "trig": (["trigger edge rising / falling"], []),
+        "trig": (["trigger edge: rising, falling, either (our FPGA image: Edge, Runt)"], []),
         "play": (["run / stop"], []),
         "save": (["screenshot to flash (20 slots)"], []),
     },

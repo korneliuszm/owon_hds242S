@@ -52,39 +52,6 @@ typedef struct {
     bool error;     // framing, parity or a missing ACK: drawn red
 } ui_dec_row_t;
 
-#ifdef BOARD_HDS242S_V12
-#define UI_FFT_COLS 300  // spectrum columns; the plot is that wide, 7 divisions (10 dB each) tall
-#define UI_FFT_H 175
-// The FFT view over the grid (the traces hidden): the spectrum as column heights from the plot's foot, the marker, labels
-typedef struct {
-    bool on;
-    uint8_t state;     // 0 reading, 1 spectrum, 2 timebase too slow, 3 channel off, 4 read failed
-    uint8_t ch;        // 1 or 2: the trace's colour
-    uint8_t manual;    // the marker is the cursor the arrows move (else the peak)
-    uint16_t cur;      // the marker's column
-    uint8_t h[UI_FFT_COLS];
-    char tag[20];      // "4096 Hann"
-    char marker[26];   // "1.002kHz -9.1dBV"
-    char top[10];      // the plot's top level, "+20dBV", "500mV"
-    char step[10];     // "10dB/div"
-    char axis[5][9];   // frequency labels, left to right
-} ui_fft_t;
-
-#define UI_XY_W 300  // the X-Y view's picture: the grid's 12 x 8 divisions, 1 bit a pixel, UI_XY_STRIDE bytes a row
-#define UI_XY_H 200
-#define UI_XY_STRIDE 38
-// The X-Y view and the component tester over the grid (the traces hidden): the picture, two lines over its top
-typedef struct {
-    bool on, tester;
-    uint8_t state;        // 0 reading, 1 ok, 2 timebase too slow, 3 a channel is off, 4 read failed
-    const uint8_t *bits;  // state 1
-    uint32_t seq;         // changes with the picture
-    char head[40];        // what is shown, and the tester's frequency and resistor
-    char value[32];       // the tester's finding
-    char scale[24];       // the tester's volts and amperes a division
-} ui_xy_t;
-#endif
-
 // Plain data, no pointers into itself, so views compare by their bytes (gfx_view_hash; clear it before filling)
 typedef struct {
     bool running;
@@ -149,16 +116,13 @@ typedef struct {
     uint8_t cur_ch;          // channel the voltage cursors read: 1 or 2
     int16_t cur_x[2];        // time cursors, 0-UI_CURSOR_COLS: grid line to grid line, 150 the centre
     int16_t cur_y[2];        // voltage cursors, counts above the centre, -100..100
+    int32_t cur_trig_x;      // the time cursors' zero: TRIG_X, not limited to near the screen
     float cur_s_per_col;     // seconds per column: timebase / 25
     float cur_v_per_count;   // volts per row of CUR_CH at the probe tip
     uint8_t refs;            // bit n: reference Rn+1 drawn (its points from the reader set by ui_scope_ref_reader)
     float ref_gain[4];       // a reference's counts c are drawn at ref_to + (c - ref_from) * ref_gain (Follow scale)
     int16_t ref_from[4], ref_to[4];
     uint32_t ref_sig;        // changes when a reference's points do: the view then differs
-#ifdef BOARD_HDS242S_V12
-    ui_fft_t fft;
-    ui_xy_t xy;
-#endif
     uint8_t ref_below;       // bit n: Rn+1's line is drawn below the frame (our gateware's slots): only its tag here,
     int16_t ref_tag_y[4];    // at this row (the middle of its last column; UI_REF_NO_TAG none)
 } ui_scope_view_t;

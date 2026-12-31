@@ -102,7 +102,8 @@ starts USB was found on its main path (open question 4).
 - After the sections, **on every install that passed the header checks**: the package version is copied into the
   RAM record (+0x14, `08005D8C`), then `0807D800`-`0807FFFF` is erased and the 10 KB rewritten from RAM
   (`08004C40`), then the param page (`08004C1C`).
-- A failed check beeps and returns before any flash write except the step-3 param write. No retry, no rollback.
+- A failed header check beeps and returns before any flash write except the param page's. A section whose CRC is wrong is skipped, but the record is
+  still erased and rewritten. Every outcome ends with +4 = 1, so stock's next start formats drive `1:`. No retry, no rollback (run in the emulator, 2026-12-28).
 
 ### Param word +0 is a firmware CRC, and stock acts on +4
 
@@ -118,8 +119,7 @@ starts USB was found on its main path (open question 4).
   4. Restores default settings.
   5. Stores the new combined CRC in +0 (`08037AF4`).
 - **So after any Owon install, stock's next boot formats drive `1:`.** An official update does the same, so stock
-  must cope with a missing `table.bin`. That makes it *likely* settings, not irreplaceable calibration (open
-  question 3).
+  must cope with a missing `table.bin`. It holds the settings and a copy of the record (open question 3).
 - The same factory reset sits in a menu with a confirm step (`08022354`, messages 6 and 7). Another menu item
   (`080116BE` → `0801BF04`) writes `1:/txt.bin` back into the per-unit record: stock's own TXT restore. Never put a
   `txt.bin` on the drive that didn't come from this unit.
@@ -139,8 +139,8 @@ Power-loss outcomes on the Owon path:
 
 - During the OS erase, or before chunk 0 is written: the SP word reads `FF`, the bootloader idles, the board
   switches off. **SWD needed.**
-- After chunk 0 is written: the bootloader jumps into a partial image. Only an image built to survive that (stage
-  0, below) recovers.
+- After chunk 0 is written: the bootloader jumps into a partial image. Only an image built to survive that recovers. With layout V3 stage 0 alone
+  doesn't: it halts until loader slot A is complete, 93 % into the image (corrected 2026-12-28).
 - During the record rewrite: **the per-unit record is lost**. On this unit it is the only copy (no `TXT.BIN` on
   drive `1:`).
 
@@ -307,7 +307,8 @@ between 4 and 5 boots stock with a non-`FF` last page. Stock never reads that pa
 ### What the Owon bootloader leaves in place after an install through (a)
 
 - Param page: flag 0, +4 = 1, +0 = CRC32 of the app range alone, +12 unchanged.
-- Record: byte-identical if the package version equals the unit's (otherwise the version string changes).
+- Record: its first `0x8B0` bytes are byte-identical if the package version equals the unit's (otherwise the version string changes); what lies above, past
+  the record itself, comes back as the bootloader's FatFs buffers, which overlap its RAM copy (corrected 2026-12-28).
 - FPGA flash: untouched without a section 0. `1:/Scope.upp`: deleted. The rest of drive `1:`: unchanged.
 - At the jump: PA1 high (upgrade path), watchdog running, SysTick running, VTOR still the bootloader's.
 
@@ -315,9 +316,9 @@ between 4 and 5 boots stock with a non-`FF` last page. Stock never reads that pa
 
 | # | Question | Cheapest way to settle |
 |---|---|---|
-| 1 | Does the package model above pass the bootloader? | **No hardware:** build locally from the owner's own app (never published) and run `08005760` under Unicorn (`tools/re/fpgaemu.py` base) with `f_read` stubbed; expect "upgrade OS finish" |
+| 1 | Does the package model above pass the bootloader? **Yes** (2026-12-28, in the emulator, with the bootloaders of a V7.1.1 and a V8.6.4 unit) | **No hardware:** build locally from the owner's own app (never published) and run `08005760` under Unicorn (`tools/re/fpgaemu.py` base) with `f_read` stubbed; expect "upgrade OS finish" |
 | 2 | Is this unit's page erase plus IRC40K fast enough for the unfed 225-page erase? | Time `mcuflash.py restore-app`'s erase (OpenOCD reports it); measure IRC40K from our image (RTC on IRC40K vs SysTick). Matters only for (a) |
-| 3 | Is `table.bin` calibration, or settings stock can rebuild? | Static: what `08037AA4` and later boots write; or on the owner's unit, back up drive `1:` (done), let stock factory-reset, diff the new `table.bin`. Hardware, reversible with `spiflash.py` |
+| 3 | Is `table.bin` calibration, or settings stock can rebuild? **Both** (from the code, 2026-12-28): the settings, then a full copy of the per-unit record | V8.8.0: record at `0x1C0`; V3.3.3: `0x8EC` bytes, record at `0x1B8`, `0x72C` long ([models.md](models.md#stock-firmware-that-read-protects-the-mcu)). To see on a unit: compare the file with the flash |
 | 4 | Does the bootloader ever start USB (HID downloader)? | Static: trace callers of `08006D14`/`080070B0` back to main; then plug USB in during install mode |
 | 5 | Does a mailbox at `0x2000FF00` survive a reset through the bootloader? | Phase 8.1 on the unit; static check of the bootloader's stack depth first |
 | 6 | Does Owon support supply `.upp` files on request? | Owner asks Owon (owner input) |
@@ -353,6 +354,9 @@ the host tests (`test_loader_update.c`), and the old loader always stays bootabl
 
 ### The one-time SWD step (the owner's unit; layout change, so the probe is needed once)
 
+On the newer HDS242S with a 1 MB MCU the same with `install-1mb.bin` (456,720 bytes), which goes to `0800D000`-`0807CFFF`
+([models.md](models.md#the-1-mb-boards)); `mcuflash.py` refuses either file on the other board.
+
 1. Backups are in `out/firmware/` already (`gd32f303-flash-a.bin`, `dataflash.bin`, `fpgaflash.bin`); check the
    SHA-256 in `docs/hardware/README.md` and that `0807D000`-`0807FFFF` is in the dump. Nothing in the step touches
    those pages or the bootloader.
@@ -362,7 +366,8 @@ the host tests (`test_loader_update.c`), and the old loader always stays bootabl
 3. Debugprobe on the MCU header, scope on, USB power, battery above half. From the repo root:
    `python tools/re/mcuflash.py write-app build/install.bin`.
    `write-app` first checks the image (stage 0 vectors, both slot headers and CRCs, the main image and its commit
-   record) and refuses anything else, including an old-layout `install.bin` or a bare loader or main image. Then it
+   record) and refuses anything else, including an old-layout `install.bin` or a bare loader or main image, then that there is
+   a backup of this scope (since 2026-12-28: `out/backup`, or `--backup out/firmware/gd32f303-flash-a.bin`; in an unfinished write without one, `backup.py` keeps the MCU's flash alone and prints the command that goes on with it). Then it
    does what it always did: freezes the watchdog, halts the core, drives PA1 high, resets the core only, **erases
    `0800C800`-`0807CFFF` in 16-page groups (225 pages, the watchdog fed between them)**, programs the image in
    32 KB chunks, reads the range back and compares it, resets the core. About a minute. It erases the old loader,

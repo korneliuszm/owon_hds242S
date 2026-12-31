@@ -10,7 +10,6 @@
 #include "meteralarm.h"
 #include "meterclamp.h"
 #include "meterloop.h"
-#include "scope.h"
 #include "timebase.h"
 #include "ui/fonts.h"
 #include "ui/gen_screen.h"
@@ -239,6 +238,9 @@ static void test_fmt(void) {
     CHECK(!strcmp(ui_fmt_si(s, 10000, "V"), "10.00kV") && !strcmp(ui_fmt_si(s, -40000, "V"), "-40.00kV"));  // 1000X probes
     CHECK(!strcmp(ui_fmt_si_short(s, 10000, "V"), "10kV") && !strcmp(ui_fmt_si_short(s, 2500, "V"), "2.5kV"));
     CHECK(!strcmp(ui_fmt_si(s, 2.5e-3, "s"), "2.500ms"));
+    CHECK(!strcmp(ui_fmt_si3(s, -3e-3f, "s"), "-3.00ms") && !strcmp(ui_fmt_si3(s, 250, "Hz"), "250Hz"));
+    CHECK(!strcmp(ui_fmt_si3(s, 888.8e-6f, "s"), "889" UI_MICRO "s") && !strcmp(ui_fmt_si3(s, 0, "V"), "0.00V"));
+    CHECK(!strcmp(ui_fmt_si3(s, 999.6f, "Hz"), "1.00kHz") && !strcmp(ui_fmt_si3(s, 11.96e-3f, "s"), "12.0ms"));
     CHECK(!strcmp(ui_fmt_si(s, 1e-6, "s"), "1.000" UI_MICRO "s"));
     CHECK(!strcmp(ui_fmt_si(s, 4e-7, "s"), "400.0ns"));
     CHECK(!strcmp(ui_fmt_si(s, 125e6, "S/s"), "125.0MS/s"));
@@ -430,6 +432,149 @@ static void test_meter_alarm(void) {
     for (int i = 0; i < 2; i++) CHECK(strlen(toasts[i]) < sizeof ((ui_meter_view_t *)0)->toast && gfx_text_width(toasts[i], &font_medium) < GFX_W - 16);
 }
 
+// Pixels of C in the state row (rows 21-36) from X0 on
+static int in_row(uint8_t c, int x0) {
+    int n = 0;
+    for (int y = 21; y < 37; y++) {
+        for (int x = x0; x < GFX_W; x++) n += gfx_get(x, y) == c;
+    }
+    return n;
+}
+
+// The state row: the tags in the current modes too, what is added only where it has room, never into the right-hand
+// items or past the margin
+static void test_meter_state_row(void) {
+    ui_meter_view_t v;
+    memset(&v, 0, sizeof v);
+    v.big = v.have = true;
+    v.battery = 72;
+    strcpy(v.reading, "0.512");
+    for (int mode = 0; mode < 3; mode++) {  // volts, A, mA
+        v.current = mode > 0;
+        v.jack = mode == 2 ? "mA jack" : mode ? "A jack" : 0;
+        ui_meter_draw(&v);
+        int red = in_row(UI_RED, 0), violet = in_row(UI_VIOLET, 0), text = in_row(UI_TEXT, 0), muted = in_row(UI_MUTED, 0);
+        v.autohold = true;  // armed
+        ui_meter_draw(&v);
+        CHECK(in_row(UI_MUTED, 0) > muted + 50 && in_row(UI_RED, 0) == red);
+        v.held = true;
+        ui_meter_draw(&v);
+        CHECK(in_row(UI_RED, 0) > red + 400 && in_row(UI_TEXT, 0) == text);
+        v.autohold = v.held = false, v.hold = true;
+        ui_meter_draw(&v);
+        CHECK(in_row(UI_RED, 0) > red + 200);
+        v.rel = true;
+        ui_meter_draw(&v);
+        CHECK(in_row(UI_VIOLET, 0) > violet + 150 && gfx_get(GFX_W - 1, 10) == (mode ? UI_RED : UI_BG));
+
+        // LIVE, muted, and its value beside every tag; REL's reference gives way
+        strcpy(v.live, "0.515");
+        strcpy(v.rel_ref, "888.888mV");
+        for (int tags = 0; tags < 4; tags++) {
+            v.hold = tags < 2, v.held = v.autohold = tags >= 2, v.rel = tags & 1;
+            CHECK(ui_meter_shows_live(&v));
+            ui_meter_draw(&v);
+            CHECK(in_row(UI_MUTED, 0) > muted + 20 && in_row(UI_TEXT, GFX_W - 8) == 0);
+        }
+        strcpy(v.live, "-188888.888mV");  // no room for the value: no word either, and the reference is back
+        CHECK(!mode || !ui_meter_shows_live(&v));
+        ui_meter_draw(&v);
+        CHECK(!mode || in_row(UI_MUTED, 0) == muted);
+        v.hold = v.held = v.autohold = v.rel = false;
+        v.live[0] = 0;
+        CHECK(!ui_meter_shows_live(&v));
+    }
+    // In mA with auto hold, the loop's widest text: nothing past the margin, its state always; a percentage leaves room for LIVE with Hold
+    v.autohold = v.held = true;
+    strcpy(v.loop, "-40.0" UI_DEGREE "C -5.0% FAULT LO");
+    ui_meter_draw(&v);
+    CHECK(in_row(UI_TEXT, GFX_W - 60) > 60 && in_row(UI_TEXT, GFX_W - 8) == 0);
+    v.held = v.autohold = false, v.hold = true;
+    strcpy(v.loop, "50.0%"), strcpy(v.live, "12.016");
+    CHECK(ui_meter_shows_live(&v));
+    v.live[0] = v.loop[0] = 0, v.hold = v.current = false, v.jack = 0;
+
+    // The limits with room, and without: the row as it is without them. In the alarm's colour
+    v.alarm = METERALARM_WATCH;
+    strcpy(v.dbm, "-88.8dBm 600" UI_OHM);
+    v.autohold = true;
+    ui_meter_draw(&v);
+    int text = in_row(UI_TEXT, 0);
+    strcpy(v.limits, "<90.125 >110.25V");
+    ui_meter_draw(&v);
+    CHECK(in_row(UI_TEXT, 0) == text);
+    v.dbm[0] = 0;
+    ui_meter_draw(&v);
+    CHECK(in_row(UI_TEXT, GFX_W / 2) > 100 && in_row(UI_ACCENT, 0) == 0);
+    v.alarm = METERALARM_HIGH;
+    ui_meter_draw(&v);
+    CHECK(in_row(UI_TEXT, 0) == 0 && in_row(UI_ACCENT, GFX_W / 2) > 100);
+    v.big = false;  // over the trend only alone: the colour runs
+    ui_meter_draw(&v);
+    CHECK(in_row(UI_ACCENT, GFX_W / 2) > 100);
+    v.rel = true;
+    ui_meter_draw(&v);
+    CHECK(in_row(UI_ACCENT, 0) == 0);
+}
+
+// The low battery on current's red bar: its red icon on the usual bar's colour, and only then
+static void test_meter_low_battery(void) {
+    ui_meter_view_t v;
+    memset(&v, 0, sizeof v);
+    v.current = true;
+    v.battery = 12;
+    for (int low = 0; low < 2; low++) {
+        v.battery_low = low;
+        ui_meter_draw(&v);
+        int ground = 0;
+        for (int y = 0; y < UI_STATUS_H - 1; y++) {
+            for (int x = GFX_W - 21; x < GFX_W; x++) ground += gfx_get(x, y) == UI_BG;
+        }
+        CHECK(low ? ground > 80 : ground == 0);
+        CHECK(!low || (gfx_get(GFX_W - 19, 5) == UI_RED && gfx_get(GFX_W - 20, 5) == UI_BG));  // the icon's corner
+    }
+}
+
+// Min, Avg, Max (and N over the trend) stand at the same places in the same font whatever the unit and the values, clear
+// of the unit, of each other and of the soft keys
+static void test_meter_stats(void) {
+    static const char *const units[] = {"V", "mV", "A", "mA", UI_OHM, "k" UI_OHM, "M" UI_OHM, "nF", UI_MICRO "F", "mF", "Hz", "kHz", "MHz", UI_DEGREE "F", "%RH", "psi"};
+    static const char *const values[] = {"-188.88", "0.00", "8.88MHz", "-880kHz", ("-88M" UI_OHM), "12.345", "----"};
+    static uint8_t first[240][GFX_W];
+    for (int big = 0; big < 2; big++) {
+        int top = big ? 190 : 116, rows = big ? 16 : 15;  // the row's text, descenders and all
+        for (unsigned i = 0; i < sizeof units / sizeof units[0]; i++) {
+            for (unsigned k = 0; k < sizeof values / sizeof values[0]; k++) {
+                ui_meter_view_t v;
+                memset(&v, 0, sizeof v);
+                v.big = big, v.have = true, v.current = i & 1;
+                strcpy(v.reading, "-188.88"), strcpy(v.unit, units[i]);
+                v.n = k & 1 ? 7 : 888888;
+                strcpy(v.min, values[k]), strcpy(v.avg, values[k]), strcpy(v.max, values[k]);
+                ui_meter_draw(&v);
+                int moved = 0, others = 0, gap = 0, least = GFX_W;
+                bool value = false;
+                for (int x = 0; x < GFX_W; x++) {
+                    bool label = false, text = false;
+                    for (int y = top; y < top + rows; y++) {
+                        uint8_t c = gfx_get(x, y);
+                        if (!i && !k) first[y][x] = c;
+                        moved += (c == UI_MUTED) != (first[y][x] == UI_MUTED);
+                        label |= c == UI_MUTED, text |= c == UI_TEXT;
+                        others += c == UI_RED;  // the unit's, in a current function
+                    }
+                    if (label && value && gap < least) least = gap;
+                    if (label) value = false;
+                    if (text) value = true;
+                    gap = label || text ? 0 : gap + 1;
+                }
+                CHECK(moved == 0 && others == 0 && least >= 5);
+                if (moved || others || least < 5) printf("  big %d %s %s: moved %d, unit %d, gap %d\n", big, units[i], values[k], moved, others, least);
+            }
+        }
+    }
+}
+
 static void test_meter_screen(void) {
     char b[16];
     ui_meter_text(b, sizeof b, "kOHM");
@@ -556,15 +701,6 @@ static void test_gen_screen(void) {
     CHECK(ui_gen_rows(&v, rows) == 7 && rows[4] == UI_GEN_ROW_DUTY && rows[5] == UI_GEN_ROW_LOAD);
     v.shape = UI_GEN_RAMP;
     CHECK(ui_gen_rows(&v, rows) == 7 && rows[4] == UI_GEN_ROW_SYM);
-    v.shape = UI_GEN_TIMED;  // the high and low time in the frequency's place
-    CHECK(ui_gen_rows(&v, rows) == 7 && rows[1] == UI_GEN_ROW_HIGH && rows[2] == UI_GEN_ROW_LOW && rows[3] == UI_GEN_ROW_AMP);
-    char t[16];
-    CHECK(!strcmp(ui_gen_time(t, (struct gentime){29000, GENTIME_S}), "29s") && !strcmp(ui_gen_time(t, (struct gentime){250, GENTIME_S}), "0.25s") &&
-          !strcmp(ui_gen_time(t, (struct gentime){GENTIME_MILLI_MAX, GENTIME_MS}), "9999.999ms") &&
-          !strcmp(ui_gen_time(t, (struct gentime){1000, GENTIME_US}), "1" UI_MICRO "s"));
-    CHECK(!strcmp(ui_gen_time(t, ui_gen_period((struct gentime){1000, GENTIME_S}, (struct gentime){29000, GENTIME_S})), "30s") &&
-          !strcmp(ui_gen_time(t, ui_gen_period((struct gentime){1000, GENTIME_MS}, (struct gentime){9000, GENTIME_MS})), "10ms") &&
-          !strcmp(ui_gen_time(t, ui_gen_period((struct gentime){GENTIME_MILLI_MAX, GENTIME_S}, (struct gentime){GENTIME_MILLI_MAX, GENTIME_S})), "19999.998s"));
     v.shape = UI_GEN_ARB;  // a library shape: its Wave row, its name in the status bar and on F1
     v.arb = 6;
     CHECK(ui_gen_rows(&v, rows) == 7 && rows[4] == UI_GEN_ROW_WAVE && !strcmp(ui_gen_shape_label(&v), "Sinc"));
@@ -696,6 +832,37 @@ static void test_dec_table_fit(void) {
     CHECK(sizeof ((ui_dec_row_t *)0)->data > strlen(widest[0]));
 }
 
+// The measurement and cursor strips: in the grid's rows they take, only black patches 14 rows tall lie over the trace
+// layer, their edges upright, the texts inside them, and right of the last text the trace shows
+static void test_strips_patches(void) {
+    static ui_scope_view_t v;
+    memset(&v, 0, sizeof v);
+    v.state = "STOP", v.trig_ch = v.meas_ch = v.cur_ch = 1, v.trig_hidden = true, v.readouts = true;
+    v.nmeas = 2;
+    for (int i = 0; i < 2; i++) v.meas_name[i] = "Pk-pk", strcpy(v.meas_value[i], "3.640 V");
+    for (int two = 0; two < 4; two++) {  // one strip, Source Both's two, the cursors' over them
+        v.meas_both = two & 1, v.cursors = two & 2;
+        for (int i = 0; i < 2; i++) strcpy(v.meas_value2[i], "1.000 V"), v.cur_x[i] = 0, v.cur_y[i] = 90;
+        ui_scope_draw(&v, NULL);
+        int rows = (two & 1 ? 2 : 1) + (two & 2 ? 2 : 0), top = UI_KEYS_Y - 1 - rows * UI_STRIP_H;
+        for (int r = 0; r < rows; r++) {
+            int y0 = top + r * UI_STRIP_H, black = 0, clear = 0, uneven = 0;
+            for (int x = UI_GRID_X + 2; x < UI_GRID_X + UI_GRID_W - 1; x++) {
+                bool c = gfx_get(x, y0) == UI_CLEAR;
+                black += gfx_get(x, y0) == UI_BLACK, clear += c;
+                for (int y = y0 + 1; y < y0 + UI_STRIP_H; y++) uneven += (gfx_get(x, y) == UI_CLEAR) != c;
+            }
+            CHECK(uneven == 0 && black > 60 && clear > 60 && black + clear == UI_GRID_W - 3);
+            CHECK(gfx_get(UI_GRID_X + UI_GRID_W - 2, y0 + 5) == UI_CLEAR);
+            if ((two & 2) && r < 2) {  // the cursors' third column: 1/dT, dV below
+                int third = 0;
+                for (int x = 215; x < UI_GRID_X + UI_GRID_W - 1; x++) third += gfx_get(x, y0) == UI_BLACK;
+                CHECK(third > 0);
+            }
+        }
+    }
+}
+
 // The decode strip: a frame that starts under the tag is drawn from the tag's edge on, open there, its text in what shows
 // of it; one that ends under it, or 2 px past it, is not; nothing of any lies on the tag
 static void test_decode_strip(void) {
@@ -819,8 +986,7 @@ static void test_softkey_fit(void) {
 
     // The generator's cards (ui_gen_draw): every shape and library shape, the frequency in its card's short form
     // (the exact one only when it fits), every amplitude in mV, the output
-    for (int i = 0; i < UI_GEN_SHAPES; i++) CHECK(i == UI_GEN_ARB || card_fits("Wave", ui_shape_names[i]));
-    CHECK(card_fits("High time", "9999s") && card_fits("Unit", "ms"));
+    for (int i = 0; i < UI_GEN_ARB; i++) CHECK(card_fits("Wave", ui_shape_names[i]));
     for (int i = 0; genwave_names[i]; i++) CHECK(card_fits("Wave", genwave_names[i]));
     static const float hz[] = {0.001f, 0.123f, 99.999f, 999.999f, 1234.567f, 99999.99f, 123456.7f, 999999.9f,
                                1234567.0f, 23456789.0f, 25e6f};
@@ -933,11 +1099,6 @@ static void test_menu(void) {
     CHECK(store[UI_CH1_VDIV] == 18);  // wraps to 10kV: the list runs to 10 V at 1000X
     char buf[24];
     CHECK(!strcmp(ui_menu_value(&m, ui_menu_item(&m), buf), "10kV"));
-    store[UI_CH1_VDIV] = UI_CHOICE_CUSTOM;
-    CHECK(!strcmp(ui_menu_value(&m, ui_menu_item(&m), buf), "Custom"));
-    ui_menu_key(&m, KEY_LEFT);
-    CHECK(store[UI_CH1_VDIV] == 18);
-    store[UI_CH1_VDIV] = UI_CHOICE_CUSTOM;
     CHECK(!strcmp(ui_vdiv_names[5 + 3], "5V") && !strcmp(ui_vdiv_names[9 + 6], "1kV"));  // 500 mV at 10X, 10 V at 100X
     CHECK(!strcmp(ui_vdiv_names[0 + 9], "10V") && !strcmp(ui_vdiv_names[9 + 9], "10kV") && !ui_vdiv_names[19]);  // 1000X
     CHECK(!strcmp(ui_probe_names[3], "1000X") && !ui_probe_names[4]);
@@ -1215,7 +1376,7 @@ static void test_menu_jump(void) {
     CHECK(ui_trigger_menu.items[7].kind == UI_ITEM_TOGGLE && ui_trigger_menu.items[7].id == UI_TRIG_SAVE);
     CHECK(ui_trigger_menu.items[3].kind == UI_ITEM_ACTION && ui_trigger_menu.items[3].id == UI_AN_LEVEL50);
     // Our gateware: Type first, each kind's rows, Holdoff; stock's eight again without it, whatever the kind
-    static const unsigned rows[UI_TRIG_KINDS] = {11, 14, 12, 12, 15, 12, 13, 15};
+    static const unsigned rows[UI_TRIG_KINDS] = {11, 14, 12, 12, 15, 12, 13, 15, 17};
     for (unsigned k = 0; k < UI_TRIG_KINDS; k++) {
         CHECK(ui_trig_rows(true, k) == rows[k] && ui_trigger_menu.items[0].id == UI_TRIG_KIND, "kind %u rows", k);
         bool hold = false, level2 = false, noise = false;
@@ -1245,9 +1406,25 @@ static void test_menu_jump(void) {
     CHECK(ui_trig_rows(true, 7) == 16 && !strcmp(ui_trigger_menu.items[15].name, "Trigger out"), "UART's sixteen rows");
     const char *const *types = ui_trigger_menu.items[0].ref;
     CHECK(!strcmp(types[6], "Nth edge") && !types[7], "UART not offered");
-    ui_serial_offer(true);
+    ui_serial_offer(true, false);
     CHECK(!strcmp(types[7], "UART") && !types[8], "UART offered");
-    ui_serial_offer(false);
+    ui_serial_offer(true, true);
+    CHECK(!strcmp(types[8], "I2C") && !types[9], "I2C offered");
+    ui_serial_offer(false, false);
+    CHECK(!types[7], "neither");
+    // I2C: its eighteen rows, no Coupling, one Source (Level of), Address with any past 7F
+    CHECK(ui_trig_rows(true, 8) == 18 && !strcmp(ui_trigger_menu.items[17].name, "Trigger out"), "I2C's eighteen rows");
+    unsigned sources_n = 0, coupled = 0;
+    for (unsigned i = 0; i < ui_trigger_menu.count; i++) {
+        const ui_item_t *it = &ui_trigger_menu.items[i];
+        sources_n += it->id == UI_TRIG_SOURCE;
+        coupled += it->id == UI_TRIG_COUPLING || it->id == UI_TRIG_EDGE || (it->id >= UI_SER_EVENT && it->id <= UI_SER_IDLE);
+        if (it->id == UI_I2C_ADDR) {
+            const ui_num_t *a = it->ref;
+            CHECK(a->min == 0 && a->max == UI_I2C_ADDR_ANY && a->decimals == UI_NUM_HEX && a->digits == 2, "Address");
+        }
+    }
+    CHECK(sources_n == 1 && !coupled, "I2C's rows");
     ui_trigout_offer(false);
     bool coupling = false;
     const ui_num_t *value = 0;
@@ -1302,40 +1479,6 @@ static void test_prof(void) {
     CHECK(fake_ticks == before);
 }
 
-// The scope's settings by id: two rows with one id read and set each other's (Trigger > UART's and FFT's did, 2026-12-24)
-static const char *by_id[0x200];  // their names: Trigger's rows are rebuilt in place
-static unsigned ids;
-static void walk_ids(const ui_page_t *p) {
-    for (int i = 0; i < p->count; i++) {
-        const ui_item_t *it = &p->items[i];
-        if (it->kind == UI_ITEM_MENU) {
-            walk_ids(it->ref);
-            continue;
-        }
-        CHECK(it->id && it->id < 0x200);
-        if (!it->id || it->id >= 0x200) continue;
-        const char *was = by_id[it->id];
-        if (was && strcmp(was, it->name)) printf("id 0x%X: %s and %s\n", it->id, was, it->name);
-        CHECK(!was || !strcmp(was, it->name));
-        by_id[it->id] = it->name;
-        ids += !was;
-    }
-}
-static void test_ids(void) {
-    ui_acq_offer(true, true, true);
-    ui_disp_offer(true);
-    ui_trigout_offer(true);
-    ui_serial_offer(true);
-    for (unsigned k = 0; k < UI_TRIG_KINDS; k++) {
-        ui_trig_rows(true, k);  // a kind gives its rows names of its own
-        memset(by_id, 0, sizeof by_id);
-        ids = 0;
-        walk_ids(&ui_settings_menu);
-        walk_ids(&ui_analyze_menu);
-        CHECK(ids > 80 && by_id[UI_TRGOUT] && !by_id[UI_SER_EVENT] == (k != SCOPE_TK_SERIAL));
-    }
-}
-
 int main(void) {
     gfx_init(frame);
     test_prof();
@@ -1353,10 +1496,14 @@ int main(void) {
     test_meter_units();
     test_meter_screen();
     test_meter_alarm();
+    test_meter_low_battery();
+    test_meter_state_row();
+    test_meter_stats();
     test_gen_screen();
     test_softkey_fit();
     test_readout_fit();
     test_dec_table_fit();
+    test_strips_patches();
     test_decode_strip();
     test_record_map();
     test_scope_cursors();
@@ -1367,7 +1514,6 @@ int main(void) {
     test_grid();
     test_menu_jump();
     test_progress();
-    test_ids();
     if (failures) {
         printf("%d failures\n", failures);
         return 1;

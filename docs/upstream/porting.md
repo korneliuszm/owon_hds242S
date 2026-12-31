@@ -26,7 +26,8 @@ A report that proposes a decided item again was written without reading this fil
   ESP32's Wi-Fi and network firmware (our bridge is BLE only), LVGL and display-driver details, their FPGA.
 - **Anything an AGENTS.md rule forbids**: selecting a current path unasked, new bytes to U15, relay changes outside
   `scope.c`, factory commands, a bridge that answers commands itself, settings that break the record's growth rules.
-- **Translations and language rows**: FreeHDS is English only (P4 in openosc-compare.md).
+- **Translations and language rows**: our releases are English only (P4 in openosc-compare.md); Chinese may come as a build
+  option from a contributor (Decided, 2026-12-30).
 - **Release bookkeeping**: version bumps, changelog-only and CI-only commits.
 
 ## Ask the owner first ("needs your call")
@@ -47,7 +48,8 @@ only in the parts that leave the decision standing.
 |---|---|---|
 | 2026-11-30 | Probe presets 1X, 10X, 100X, 1000X only (no 20:1, 200:1) | Owner's choice; openosc-compare.md |
 | 2026-11-30 | The generator's output starts off; no restore-last | Safety: nothing driven at power-on |
-| 2026-12-03 | Meter trend: Down/Up show and hide it, Left/Right set its span; no CH1/CH2 trend, no key hint line | Owner's layout |
+| 2026-12-03, 2026-12-29 | Meter trend: HOR shows and hides it (Down/Up until 2026-12-29, now the range), Left/Right set its span in its view; no CH1/CH2 trend, no key hint line | Owner's layout |
+| 2026-12-03, 2026-12-30 | No bar graph on the meter screen, nor one with marks for Min, Avg and Max | Owner: U15 converts about twice a second, so a bar is no faster than the digits; the trend view shows how far a reading wandered |
 | 2026-12-05 | Meter keys F1-F4: V, Res/Cap, A, mV or mA; current only from a deliberate key, never on F3 directly | Safety rule; OpenOSC's groups otherwise |
 | 2026-12-05 | Meter reading in seven-segment digits only, unit in Plex; no digit-font setting | Owner: readable big view, no switch |
 | 2026-12-05 | Meter cards show static group values (`DC/AC/Hz`); only the top bar names the function | Owner: cards that change with the top bar read twice |
@@ -83,6 +85,19 @@ only in the parts that leave the decision standing.
 | 2026-12-22 | Waveform clone (a captured signal into the arbitrary generator) is not taken on the scope | Owner, PR #6: the panel's Arbitrary page makes a table from the trace on the screen |
 | 2026-12-24 | The fork takes panel 0.56.0 at once and hides the decoders FreeHDS doesn't have (DMX512, the drone ones, DCF77, SDI-12, SMBus, SWD, cJTAG, I3C) | Owner, PR #9: 0.56.0 offers every protocol to every device and blames an old OpenOSC when one is refused |
 | 2026-12-24 | FreeHDS stays on the fork, not on upstream's device contract (panel 0.55.2, its `COMMANDS.md`), which takes other firmware under its own identity. Look again when the contract is no longer a draft and has decoders | Owner, PR #9: it needs more `SYST:CAP?` fields and a longer `WAV:FRAM?` header, and has no decoders, arbitrary waveform, `WAV:VIEW?`, vernier or files |
+| 2026-12-25 | The serial triggers are `TRIG:MODE UART` and `I2C` with `TRIG:UART:*` and `TRIG:I2C:*`, as `DEC:UART` and `DEC:I2C`; Keysight's `SBUS1` (0.24.0, 0.25.0) is gone, no alias kept | Owner: there is one bus only, and SBUS is a radio-control protocol's name in the panel |
+| 2026-12-26 | Min/Avg/Max in one font at the same places in every meter function | Owner: the row shrank in mA against A |
+| 2026-12-26 | The meter's current clamp (OpenOSC 9fe22c87): FreeHDS has had one since 0.22.0, which the 2026-12-26 review missed. Its `CLAMP` values and replies in amperes are OpenOSC's now; ours stay: any factor (`4` Custom, `CLAMPFACTOR`), our menu, and off at power-on | Owner, PR #13: one command set. Volts must not read as amperes after a power-off |
+| 2026-12-28 | The panel's decoder log to pcapng (panel 0.58.0) is hidden in the fork when it takes 0.58 (on 0.56.0 it has none); `DEC:RES?` and `DEC:DATA?` keep their forms, `SYST:PERF?` stays `NAN` | Owner, PR #14: the log needs both replies in OpenOSC's form, which existing hosts read in ours |
+| 2026-12-28 | No current probes on the scope channels: `CHAN<n>:UNIT` stays `VOLT` | Owner, PR #14: no clamp to test with, and the meter has one |
+| 2026-12-28 | OpenOSC's dBm reference list (4 to 600 Ω, Custom; `DBMREF`, `DBMCUSTOM`) is not taken: Off, 50, 600 Ω stay | Owner, PR #14: they cover the common cases |
+| 2026-12-28 | No platinum RTD temperature and no temperature offset (`SYST:DMM:TEMP:*`) | Owner, PR #14: the temperature function was removed 2026-12-01 |
+| 2026-12-28 | Trigger holdoff stays 0 to 1 s; OpenOSC's 10 s is not taken | Owner, PR #14: a longer one changes the settings record, for no known need |
+| 2026-12-28 | Taken from OpenOSC a84db4ca: the time cursors' times from the trigger, in the cursor strip's free place, so one at a time: the line the arrows move | Owner, PR #14: if it fits the strip; all four times don't fit on its row, even at three digits, which all cursor values have now |
+| 2026-12-30 | Chinese may be taken as a build option, off by default, without a font pack in the data flash: CI compiles it, its contributor keeps the translations and publishes the build. Releases stay English only | Owner, issue #17: about 14 KB of flash, and a second release file and its upkeep aren't ours |
+| 2026-12-30 | FreeHDS supports the scopes' original MCUs only, no swapped ones (AT32F403A, GD32F403) | Owner, issue #17 |
+| 2026-12-30 | No mask or pulse tests on the scope | Owner, issue #17: they check occasional captures, so they can miss the fault looked for |
+| 2026-12-30 | A Bode plot comes as a host tool first; on the scope (4 to 5 KB, *estimate*) only after that | Owner, issue #17 |
 
 ## The OpenOSC Panel (Fyfar/openosc-panel)
 

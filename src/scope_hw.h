@@ -52,7 +52,6 @@ struct scope_hw {
     void (*poll)(struct scope_hw_status *s);  // every main-loop pass: status, and what the gateware needs each pass
     void (*relay_poll)(void);       // ends an attenuator relay pulse when its time is up
     void (*relay_release)(void);    // ends it now
-    bool (*relay_pulsing)(void);    // the coils are driven
     void (*channel)(int ch);        // a channel's whole front end and its trigger levels (range, gain, position)
     void (*rescale)(void);          // running, a V/div changed within its range: the display gain alone (with `fine`)
     void (*position)(int ch);       // a channel's position, then its trigger levels
@@ -79,6 +78,7 @@ struct scope_hw {
     bool (*reads_on)(void);
     const struct scope_hw_trgout *trgout;  // NULL: none (stock's)
     bool (*can_serial)(void);       // the UART trigger (SCOPE_TK_SERIAL); NULL: never (stock's)
+    bool (*can_i2c)(void);          // the I2C trigger; NULL: never (stock's)
     const struct scope_hw_seg *seg;  // the record memory in segments; NULL: never (stock's)
     bool (*can_persist)(void);      // scope_can_persist, and its setting; NULL: never (stock's)
     void (*persist)(bool on);
@@ -139,7 +139,9 @@ extern const struct scope_hw *scope_hw;       // the one in use; stock's until s
 #define SCOPE_HW_F_INTERP 512U       // DD, the sin(x)/x curve
 #define SCOPE_HW_F_SERIAL 1024U      // 3F, trigger kind 7: UART
 #define SCOPE_HW_F_THIN 2048U        // DD bit 1, a pen of one pixel
-#define SCOPE_HW_FEATURES_USED 4095U  // this build's: the log names an image that lacks one
+#define SCOPE_HW_F_I2C 8192U         // 3F bit 15: I2C (bit 12 says HDS2202S's image)
+#define SCOPE_HW_F_CIC2 16384U       // 18 bits 9:8, high resolution's second filter
+#define SCOPE_HW_FEATURES_USED 28671U  // this build's: the log names an image that lacks one
 bool scope_hw_ours(uint16_t id0, uint16_t id1, uint16_t ready);
 bool scope_hw_read_ours(void);  // reads the three in that order; gateware.c's check too
 void scope_hw_choose(void);     // once, at scope_init

@@ -14,6 +14,7 @@
 #include "res.h"
 #include "scope.h"
 #include "scpi.h"
+#include "sertrig.h"
 #include "timebase.h"
 #include "vdiv.h"
 #include "trigout.h"
@@ -414,6 +415,22 @@ SLOW static int s_prob(const scpi_req_t *req) {
     return scope_set_probe(ch, (int)v) ? SCPI_OK : ERR_STATE;
 }
 
+// OpenOSC's probe type (c7c0159a): VOLTage only, the scope has no current probe (AMPere -241)
+static int q_unit(const scpi_req_t *req, scpi_out_t *out) {
+    if (!chan(req)) return SCPI_ERR_ILLEGAL_VALUE;
+    scpi_out_str(out, "VOLT");
+    return SCPI_OK;
+}
+
+SLOW static int s_unit(const scpi_req_t *req) {
+    static const char *const units[] = {"VOLTage", "AMPere", NULL};
+    if (!chan(req)) return SCPI_ERR_ILLEGAL_VALUE;
+    if (!req->params[0]) return SCPI_ERR_MISSING_PARAM;
+    int u = scpi_param_choice(req->params, units);
+    if (u < 0) return SCPI_ERR_ILLEGAL_VALUE;
+    return u ? ERR_HARDWARE : SCPI_OK;
+}
+
 // OpenOSC's DC and AC, and GND (the front end has it: reg 29 code 2)
 static const char *const couplings[] = {"DC", "AC", "GND", NULL};
 
@@ -498,12 +515,11 @@ static int q_tslop(const scpi_req_t *req, scpi_out_t *out) {
     return SCPI_OK;
 }
 
-// OpenOSC's trigger types (EDGE, PULSe, RUNT, SLOPe) and ours where it has none (Rigol's WINDow, TIMeout, NEDGe;
-// Keysight's SBUS1, the UART trigger: sertrig.c), in
-// enum scope_trig_kind's order; VIDeo is none here. Stock's gateware: EDGE only, the others -241
+// OpenOSC's trigger types (EDGE, PULSe, RUNT, SLOPe) and ours where it has none (Rigol's WINDow, TIMeout, NEDGe; UART,
+// I2C: sertrig.c), in enum scope_trig_kind's order; VIDeo is none here. Stock's gateware: EDGE only, the others -241
 static const char *const tmode_words[] = {"EDGE",    "PULSe", "RUNT",  "WINDow", "SLOPe",
-                                          "TIMeout", "NEDGe", "SBUS1", "VIDeo", NULL};
-static const char *const tmode_replies[] = {"EDGE", "PULS", "RUNT", "WIND", "SLOP", "TIM", "NEDG", "SBUS1"};
+                                          "TIMeout", "NEDGe", "UART",  "I2C",    "VIDeo", NULL};
+static const char *const tmode_replies[] = {"EDGE", "PULS", "RUNT", "WIND", "SLOP", "TIM", "NEDG", "UART", "I2C"};
 _Static_assert(sizeof tmode_replies / sizeof tmode_replies[0] == SCOPE_TK_COUNT, "a reply per kind");
 
 SLOW static int q_tmode(const scpi_req_t *req, scpi_out_t *out) {
@@ -517,6 +533,8 @@ SLOW static int q_tmode(const scpi_req_t *req, scpi_out_t *out) {
 SLOW static int s_tmode(const scpi_req_t *req) {
     int c = scpi_param_choice(req->params, tmode_words);
     if (c < 0) return req->params[0] ? SCPI_ERR_ILLEGAL_VALUE : SCPI_ERR_MISSING_PARAM;
+    if (c == (int)SCOPE_TK_SERIAL || c == (int)SCOPE_TK_I2C) sertrig_poll();  // a DEC:* of this line counts
+    if (c == (int)SCOPE_TK_I2C && scope_can_i2c()) return scope_pick_i2c() ? SCPI_OK : ERR_STATE;
     return c < (int)SCOPE_TK_COUNT && scope_set_trig_kind((enum scope_trig_kind)c) ? SCPI_OK : ERR_HARDWARE;
 }
 
@@ -569,7 +587,8 @@ SLOW static int s_ttime(const scpi_req_t *req) {
     return scope_set_trig_time(req->ctx != NULL, (uint32_t)ns) ? SCPI_OK : ERR_HARDWARE;
 }
 
-// Rigol's :TRIGger:HOLDoff (OpenOSC has none): 0 (off) to 1 s; stock's gateware takes only 0
+// OpenOSC's :TRIGger:HOLDoff (bfae637a; ours first, under Rigol's name): 0 (off) to 1 s, in the trigger's samples, where
+// OpenOSC takes 100 us to 10 s; stock's gateware takes only 0
 SLOW static int q_thold(const scpi_req_t *req, scpi_out_t *out) {
     (void)req;
     struct scope_trigger t;
@@ -1372,6 +1391,7 @@ static const struct field sett_fields[] = {
     {q_mdep, 0, 0},  {q_roll, 0, 0},  {q_interleave, 0, 0}, {q_disp, 1, 0},  {q_coup, 1, 0},  {q_prob, 1, 0},  {q_scal, 1, 0},
     {q_offs, 1, 0},  {q_disp, 2, 0},  {q_coup, 2, 0},  {q_prob, 2, 0},  {q_scal, 2, 0},  {q_offs, 2, 0},  {q_tmode, 0, 0},
     {q_twhen, 0, 0}, {q_ttime, 0, 0}, {q_ttime, 0, 1}, {q_tband, 0, 0}, {q_tband, 0, 1},
+    {q_unit, 1, 0},  {q_unit, 2, 0},  // last: hosts that split by position keep their fields
 };
 
 SLOW static int q_group(const scpi_req_t *req, scpi_out_t *out) {
@@ -1451,6 +1471,7 @@ static const scpi_cmd_t cmds[] = {
     {":CHANnel#:PROBe", s_prob, q_prob, NULL},
     {":CHANnel#:SCALe", s_scal, q_scal, NULL},
     {":CHANnel#:OFFSet", s_offs, q_offs, NULL},
+    {":CHANnel#:UNITs", s_unit, q_unit, NULL},
     {":ACQuire:SRATe", NULL, q_srat, NULL},
     {":ACQuire:MDEPth", s_mdep, q_mdep, NULL},
     {":ACQuire:ROLL", s_roll, q_roll, NULL},

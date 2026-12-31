@@ -98,6 +98,30 @@ class Main(unittest.TestCase):
         self.assertTrue(code)
         self.assertEqual(len(seen), 1)
 
+    def test_only_the_normal_form_is_loadable(self):
+        regs = (gw_build.GW / "rtl/fh_regs.vh").read_text()
+        own = [int(re.search(rf"^`define {n} \d'd(\d)$", regs[regs.index("`ifndef " + n):], re.M)[1])
+               for n in ("FH_HIRES_ORDERS", "FH_I2C")]
+        self.assertEqual(tuple(own), gw_build.NORMAL)
+        seen = []
+
+        def fake_td(work, host, folder):
+            seen.append((re.search(r"^set loadable (\d)$", (work / "sources.tcl").read_text(), re.M)[1],
+                         (work / "rtl/fh_regs.vh").read_text().removesuffix(regs)))
+            return "failed", None
+        bench = dict(gw_build.TOPS, fh_bench_top=dict(gw_build.TOPS["fh_bench_top"], pulls=False))
+        for args in ((), ("--orders", "1"), ("--i2c", "1"), ("--orders", "1", "--i2c", "0")):
+            with tempfile.TemporaryDirectory() as tmp, mock.patch.object(gw_build, "BUILD", Path(tmp)), \
+                    mock.patch.object(gw_build, "TOPS", bench), mock.patch.object(gw_build, "td", fake_td), \
+                    mock.patch.object(gw_build, "yosys", lambda work, files: True), \
+                    mock.patch.dict(os.environ, {"FREEHDS_TD_HOST": "localhost", "FREEHDS_TD_DIR": "/nowhere"}), \
+                    mock.patch.object(sys, "argv", ["gw_build.py", "--commit", "abcdef1", "--top", "fh_bench_top", *args]), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                gw_build.main()
+        orders = "`define FH_HIRES_ORDERS 3'd"
+        self.assertEqual(seen, [("1", ""), ("0", orders + "1\n`define FH_I2C 2'd2\n"),
+                                ("0", orders + "3\n`define FH_I2C 2'd1\n"), ("0", orders + "1\n`define FH_NO_I2C\n")])
+
     def test_bus_top_sweeps_too(self):
         with mock.patch.object(gw_build, "TOPS", dict(gw_build.TOPS, fh_bus_top=dict(gw_build.TOPS["fh_bus_top"],
                                                                                     pulls=False))):

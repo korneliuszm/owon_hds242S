@@ -23,7 +23,7 @@ struct lu_blob {
 };
 
 struct lu_flash {
-    const uint8_t *mem;  // flash as the CPU reads it from STAGE0_BASE (SLOTS_MEM)
+    const uint8_t *mem;  // flash as the CPU reads it from OURS_BASE (SLOTS_MEM)
     bool (*erase)(uint32_t addr);
     bool (*program)(uint32_t addr, const void *data, size_t n);
     void (*arm)(int slot);  // flash.c's slot guard: the one slot being written; -1 when done. May be NULL

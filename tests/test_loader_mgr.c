@@ -9,6 +9,7 @@
 #include "slot_fixtures.h"
 
 static uint8_t mem[FLASH_BYTES];
+static uint32_t on, need;  // the board under test: its stage 0 and the version slots need
 #define BLOB_VERSION 5U  // make_fake_blobs.py: 3000 bytes, two pages
 
 // ---- fakes of what loader_mgr.c calls ----
@@ -29,13 +30,13 @@ void beep_stop(void) {  // the write holds the main loop: the buzzer must be off
 void flash_arm_slot(int slot) { armed = slot; }
 bool flash_erase_page(uint32_t addr) {
     if (!flash_policy_app(addr, FLASH_PAGE, armed)) return violations++, false;
-    memset(mem + (addr - STAGE0_BASE), 0xFF, FLASH_PAGE);
+    memset(mem + (addr - OURS_BASE), 0xFF, FLASH_PAGE);
     writes++;
     return true;
 }
 bool flash_program(uint32_t addr, const void *data, size_t n) {
     if (!flash_policy_app(addr, n, armed)) return violations++, false;
-    uint8_t *p = mem + (addr - STAGE0_BASE);
+    uint8_t *p = mem + (addr - OURS_BASE);
     for (size_t i = 0; i < n; i++) p[i] &= ((const uint8_t *)data)[i];
     writes++;
     return memcmp(p, data, n) == 0;
@@ -56,7 +57,7 @@ static void run(const char *line) {
 // Slots at versions VA and VB (0: erased), no main image, a stage 0 of this layout
 static void state(uint32_t va, uint32_t vb) {
     memset(mem, 0xFF, sizeof mem);
-    put_stage0_tag(mem, STAGE0_VERSION);
+    put_stage0_tag(mem, on, need);
     uint8_t img[3000];
     if (va) make_loader(img, 3000, 0, va), put_slot(mem, 0, img, 3000, va);
     if (vb) make_loader(img, 3000, 1, vb), put_slot(mem, 1, img, 3000, vb);
@@ -78,8 +79,12 @@ static void settle(uint32_t from, int mv, bool usb) {
     for (uint32_t t = from; t < from + 20000; t += 100) loader_mgr_poll(t, true, mv, usb);
 }
 
-int main(void) {
-    loader_mgr_mem = mem;
+static void all(bool is_1m) {
+    memset(mem, 0xFF, sizeof mem);
+    if (is_1m) put_stage0_tag(mem, STAGE0_BASE_1M, STAGE0_VERSION_1M);
+    boardmap_init(mem);  // once, as at a start: the older stage 0 further down stays on this board
+    CHECK(boardmap()->is_1m == is_1m);
+    on = boardmap()->stage0_base, need = boardmap()->stage0_version;
     scpi_init("SER", "0.1");
     loader_mgr_register();
 
@@ -110,7 +115,7 @@ int main(void) {
     FILE *fb = fopen(FAKE_B_BIN, "rb");
     CHECK(fb && fread(want_b, 1, sizeof want_b, fb) == sizeof want_b);
     if (fb) fclose(fb);
-    CHECK(memcmp(mem + (SLOT_B_BASE - STAGE0_BASE), want_b, sizeof want_b) == 0);
+    CHECK(memcmp(mem + (SLOT_B_BASE - OURS_BASE), want_b, sizeof want_b) == 0);
     int w = writes;
     settle(7000, 4000, false);
     CHECK(writes == w);  // once only
@@ -201,12 +206,12 @@ int main(void) {
     settle(6000, 4000, true);
     slots_query("A,5,4,5,CURRENT,DONE,B");
 
-    // Under an older stage 0 (V2's tag, or none) no slot is ever written: it would overwrite the loaders that stage 0
+    // Under an older stage 0 (V2's tag, or none; on 1 MB PR #11's 3) no slot is ever written: it would overwrite the loaders that stage 0
     // starts. SLOTs? says STAGE0, UPDate is refused, and :SYSTem:LOADer may still go to stage 0 (its own judgement)
-    for (uint32_t tag = 0; tag < STAGE0_VERSION; tag++) {
+    for (uint32_t tag = 0; tag < need; tag++) {
         state(0, 0);
-        if (tag) put_stage0_tag(mem, tag);
-        else memset(mem + STAGE0_TAG_OFF, 0xFF, 8);  // untagged: version 1
+        if (tag) put_stage0_tag(mem, on, tag);
+        else memset(mem + (on - OURS_BASE) + STAGE0_TAG_OFF, 0xFF, 8);  // untagged: version 1
         CHECK(!loader_mgr_stage0_ok() && loader_mgr_ready());
         slots_query("NONE,0,0,5,STAGE0,NONE,?");
         while (scpi_error_pop()) {
@@ -216,17 +221,23 @@ int main(void) {
         settle(0, 4000, true);
         CHECK(writes == 0 && toasts == 0 && violations == 0);
         state(4, 0);
-        put_stage0_tag(mem, tag ? tag : 1);
+        put_stage0_tag(mem, on, tag ? tag : 1);
         slots_query("A,4,0,5,STAGE0,NONE,?");
         settle(0, 4000, true);
         CHECK(writes == 0 && toasts == 0);
     }
     state(0, 0);
-    put_stage0_tag(mem, STAGE0_VERSION + 1);  // a newer stage 0 keeps this layout's slots
+    put_stage0_tag(mem, on, need + 1);  // a newer stage 0 keeps this layout's slots
     CHECK(loader_mgr_stage0_ok());
     settle(0, 4000, true);
     slots_query("A,5,5,5,CURRENT,DONE,?");
 
+}
+
+int main(void) {
+    loader_mgr_mem = mem;
+    all(false);
+    all(true);
     printf("%s\n", fails ? "loader_mgr: FAILED" : "loader_mgr: OK");
     return fails != 0;
 }

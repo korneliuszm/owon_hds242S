@@ -55,7 +55,7 @@ static void number(struct out *o, uint32_t v, uint32_t base, bool upper, bool ne
     field(o, s, n, width, left, fill);
 }
 
-size_t log_vformat(char *buf, size_t cap, const char *f, va_list ap) {
+static size_t format(char *buf, size_t cap, const char *f, va_list ap) {
     struct out o = {buf, 0, cap};
     for (; *f; f++) {
         if (*f != '%') {
@@ -107,10 +107,11 @@ size_t log_vformat(char *buf, size_t cap, const char *f, va_list ap) {
     return o.n;
 }
 
-size_t log_format(char *buf, size_t cap, const char *f, ...) {
+static size_t format_to(char *buf, size_t cap, const char *f, ...) __attribute__((format(printf, 3, 4)));
+static size_t format_to(char *buf, size_t cap, const char *f, ...) {
     va_list ap;
     va_start(ap, f);
-    size_t n = log_vformat(buf, cap, f, ap);
+    size_t n = format(buf, cap, f, ap);
     va_end(ap);
     return n;
 }
@@ -119,10 +120,10 @@ size_t log_format(char *buf, size_t cap, const char *f, ...) {
 
 void log_printf(const char *fmt, ...) {
     char line[LINE_MAX + 2];
-    size_t n = log_format(line, LINE_MAX, "%lu ", (unsigned long)board_millis());
+    size_t n = format_to(line, LINE_MAX, "%lu ", (unsigned long)board_millis());
     va_list ap;
     va_start(ap, fmt);
-    n += log_vformat(line + n, LINE_MAX - n, fmt, ap);
+    n += format(line + n, LINE_MAX - n, fmt, ap);
     va_end(ap);
     line[n++] = '\r';
     line[n++] = '\n';
@@ -154,7 +155,7 @@ size_t log_dump_read(uint8_t *dst, size_t cap) {
 }
 
 size_t log_dump_trailer(char *dst, size_t cap) {
-    size_t n = log_format(dst, cap, "LOG END %lu %lu", (unsigned long)(dump_end - dump_start),
+    size_t n = format_to(dst, cap, "LOG END %lu %lu", (unsigned long)(dump_end - dump_start),
                          (unsigned long)(dropped - reported));
     reported = dropped;
     return n;

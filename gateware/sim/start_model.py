@@ -40,6 +40,9 @@ def _indexes(cell):
     return out
 
 
+FEATURES_LESS = 0           # the doc's bits a trial form lacks (run.py --i2c, --orders)
+
+
 def _value(text):
     text = text.strip()
     if m := re.fullmatch(r"`([0-9A-Fa-f]{1,8})`", text):
@@ -96,6 +99,8 @@ def plan(doc=None, vh=None):
 def check_regs(lines, doc=None):
     """(faults, text) of tb_start's "reg II VVVV" lines against the doc."""
     starts = doc_starts(doc)
+    if FEATURES_LESS and 0x0F in starts:
+        starts[0x0F] = (starts[0x0F][0], starts[0x0F][1] & ~FEATURES_LESS)
     got = {int(i, 16): v for i, v in re.findall(r"^reg ([0-9a-f]{2}) (\S{4})$", "\n".join(lines), re.M)}
     bad = [f"{i:02X} {n}: not read" for i, (n, _) in sorted(starts.items()) if i not in got]
     for i, (n, want) in sorted(starts.items()):

@@ -316,7 +316,7 @@ static void zoom(void) {
     scope_set_depth(65536);
 }
 
-// Trig point at 10 %: a stopped zoom keeps the screen's middle (owner), a running timebase change the trigger's place
+// Trig point Left: a stopped zoom keeps the screen's middle (owner), a running timebase change the trigger's place
 static void tref(void) {
     scope_set_timebase(TB_5US);
     scope_set_tref(SCOPE_TREF_LEFT);
@@ -324,9 +324,9 @@ static void tref(void) {
     single();
     read_record();
     double mid = w.trig + SCOPE_TREF_COLUMNS * 50.0;
-    CHECK(shown(TB_5US, 50, mid, 1, 0, 0, "10 % at 5 us/div") == 299);
+    CHECK(shown(TB_5US, 50, mid, 1, 0, 0, "Left at 5 us/div") == 299);
     CHECK(scope_set_timebase(TB_1US) && scope_hoff() == 5 * SCOPE_TREF_COLUMNS && !scope_hoff_pending());
-    CHECK(shown(TB_1US, 10, mid, 1, 0, 0, "10 %, zoomed to 1 us/div") == 299);
+    CHECK(shown(TB_1US, 10, mid, 1, 0, 0, "Left, zoomed to 1 us/div") == 299);
     CHECK(scope_set_timebase(TB_5US) && scope_hoff() == SCOPE_TREF_COLUMNS);  // back: as it was
     scope_run(true);
     CHECK(scope_set_timebase(TB_1US) && scope_hoff() == SCOPE_TREF_COLUMNS);

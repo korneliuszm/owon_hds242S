@@ -27,7 +27,7 @@ Scripts in `tools/re/`; bulk output goes to `out/firmware/` (git-ignored).
 | `0800C800`-`0807B75F` | **Application** ("OS"), about 452 KB. Vector table at `0800C800` (SP `2000FD58`, reset `0800C945`); RO to `0807B484`, then compressed RW init data |
 | `0807B760`-`0807CFFF` | Erased |
 | `0807D000`-`0807D7FF` | 2 KB page: upgrade parameters (12 bytes used: `135FC55C 00000000 00000000`) |
-| `0807D800`-`0807DE73` | 2 KB pages: the "TXT" record, 0x674 bytes (model, serial, vendor, then tables, *likely* calibration; see Storage) |
+| `0807D800`-`0807DE73` | 2 KB pages: the "TXT" record, 0x674 bytes in V8 (0x72C in V3.3.3, V6.1.0 and V7.1.1) (model, serial, vendor, then tables, *likely* calibration; see Storage) |
 | `0807DE74`-`0807FFFF` | RAM spill (review, 2026-11-29): the calibration save `0803F868` programs 10 KB from RAM up to `0x08080000`. From `0807E55A` it holds the top 42 rows of the stock frame buffer (`20002B8A`, 320 px wide, 4 bpp, 160 bytes per row). Keep it: it is rewritten with the record |
 
 Boot flow:
@@ -168,7 +168,7 @@ TMS to 72, TCK to 76. Then read `AFIO_PCF0` (`0x40010004`, SWJ_CFG bits 26:24) o
 | Internal `0807D000` | Upgrade parameters | `updata_flag`, legacy serial. Written by the app before an upgrade restart |
 | Internal `0807D800`, 0x674 bytes | **"TXT" record**: `HDS200`, `F3A41-V8.8.0`, the serial, `HDS2-25-2S_1`, `HDS25S`, `OWON`, flags, then 16-bit tables (pairs near `0x3B00`, rows near `0x03B0`, a 1-2-5 step list 5…4000, small signed offsets) | **Treat as calibration and identity.** Written by `0803F7D4` (FMC erase + program) |
 | `1:/txt.bin` | Copy of the TXT record. **Not present on the owner's unit** (no `TXT.BIN` entry in `dataflash.bin`), so the internal record is the only copy | `0801BF04` reads it into RAM `20001E30` and writes it to `0807D800`. Also `DOWNload:TXT`, the bootloader's "upgrade TXT". `PRACTISE:TXT?` sends the record through `1:/<serial>.bin`, after rewriting it in flash ([install-recovery.md](../install-recovery.md), section 2) |
-| `1:/system/table.bin` (0x83C bytes: 0x838 of content, then its checksum) | *Likely* the scope's per-range ADC/offset calibration table | `0803F270`, `080463E4`; "save table" string in the factory menu |
+| `1:/system/table.bin` (0x83C bytes: 0x838 of content, then its checksum) | The settings, then at `0x1C0` a copy of the TXT record (*likely* calibration included) | `0803F270`, `080463E4`; "save table" string in the factory menu |
 | `1:/system/R%d.bin`, `1:/system/%s.bin` | Saved setups and reference waveforms (R1-R4, S1-S8, wave1-8) | User data |
 | `1:/image%d.bmp`, `1:/HDS2XX.bmp`, `1:/%s.csv` | Screenshots, CSV export | |
 | `1:/HDS200.upp` (app), `1:/Scope.upp` (bootloader) | Upgrade package | Two different names; which one a user copies is not settled |
@@ -215,7 +215,7 @@ lists give the arguments. Bold rows are **not documented** in the owner's bench 
 | **`:AUToseton`** | S | autoset |
 | **`:Selfcorrec`**, **`:AUTocalibration`** | S | self-calibration: **rewrites calibration data** |
 | **`:SHUTdown:TIMe`** | S Q | auto power-off time |
-| **`:SECurity OFF\|ON`** | S | **Writes the option bytes. ON sets SPC to 0xFF (read protection: SWD loses flash access); clearing it later mass-erases the flash.** Never send |
+| **`:SECurity OFF\|ON`** | S | **Writes the option bytes. ON sets SPC to 0xFF (read protection: SWD loses flash access); clearing it later mass-erases the flash.** Never send. V3.3.3 to V5.7.1 do ON by themselves at every start ([models.md](../models.md#stock-firmware-that-read-protects-the-mcu)) |
 | **`:DISPlay:BRIGhtness\|BACKlighttime\|MENutime`** | S Q | |
 | `:DMM`, `:DMM:CONFigure`, `:CONFigure:VOLTage\|CURRent`, `:REL`, `:RANGe`, `:AUTo`, `:MEAS?` | S Q | documented |
 | **`:DMM:HOLD`** | S Q | reading hold |

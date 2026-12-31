@@ -40,14 +40,8 @@
 
 // The meter logs (src/mlog.c): a ring of sectors shared by up to 20 logs, each sector tagged first
 #define DF_MLOG_BASE 0x200000U
-#define DF_MLOG_SECTORS 1031U
-#define DF_MLOG_END (DF_MLOG_BASE + DF_MLOG_SECTORS * DF_SECTOR)  // 0x607000: the decode logs follow
-
-// The decode logs (src/dlog.c): frames of a serial decoder (Modbus RTU first) kept for later analysis, a ring of sectors
-// taken from the end of the meter logs' room. Until 2026-12-23 at 0x170000, where our gateware's image now goes.
-#define DF_DLOG_BASE DF_MLOG_END
-#define DF_DLOG_SECTORS 144U
-#define DF_DLOG_END (DF_DLOG_BASE + DF_DLOG_SECTORS * DF_SECTOR)  // 0x697000
+#define DF_MLOG_SECTORS 1175U
+#define DF_MLOG_END (DF_MLOG_BASE + DF_MLOG_SECTORS * DF_SECTOR)  // 0x697000
 
 // Waveform records saved with the screenshots (src/waves.c): 21 slots of 5 sectors, the 21st the one recycled
 #define DF_WAVE_BASE 0x697000U

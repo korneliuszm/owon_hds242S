@@ -66,12 +66,29 @@ DEFAULTS = {
     "DEC:UART:STOP": "2",
     "DEC:UART:POL": "INV",
     "DEC:UART:SOUR": "CHAN2",
-    "SBUS1:UART:TRIG:TYPE": "RSTO",
-    "SBUS1:UART:TRIG:QUAL": "LESS",
-    "SBUS1:UART:TRIG:DATA": "17",
-    "SBUS1:UART:TRIG:BURS": "4",
-    "SBUS1:UART:TRIG:IDLE": "1.0000000e-03",
+    "TRIG:UART:TYPE": "RSTO",
+    "TRIG:UART:QUAL": "LESS",
+    "TRIG:UART:DATA": "17",
+    "TRIG:UART:BURS": "4",
+    "TRIG:UART:IDLE": "1.0000000e-03",
+    "DEC:I2C:SDA": "CHAN2",
+    "TRIG:I2C:TYPE": "DATA",
+    "TRIG:I2C:DIR": "READ",
+    "TRIG:I2C:QUAL": "NOT",
+    "TRIG:I2C:BYTE": "7",
+    "TRIG:I2C:ACKN": "NACK",
+    "TRIG:I2C:PATT:ADDR": "80",
+    "TRIG:I2C:PATT:DATA": "16",
+    "TRIG:I2C:PATT:DAT2": "-1",
+    "TRIG:I2C:PATT:ADDR:MASK": "112",
+    "TRIG:I2C:PATT:DATA:MASK": "255",
+    "TRIG:I2C:PATT:DAT2:MASK": "0",
+    "CHAN2:PROB": "1",
+    "CHAN2:OFFS": "0.5",
+    "CHAN2:COUP": "AC",
+    "CHAN2:BWL": "1",
 }
+I2C = "TRIG:I2C:"
 RATES = {2e-7: 250e6, 1e-6: 250e6, 1e-5: 62.5e6, 2e-5: 25e6, 5e-5: 12.5e6, 1e-3: 5e5, 1e-2: 5e4, 2e-2: 2.5e4, 2e-4: 2.5e6}
 # The whole memory's rates: (s/div, channels, Single), from docs/gateware-firmware.md's table
 WHOLE = {
@@ -108,11 +125,13 @@ def crossings(t, v, level, hyst):
 class Scope(hds25s.HDS25S):
     """Under our gateware, Gen Out on CH1. BROKEN names what doesn't work."""
 
-    def __init__(self, broken="", noise=0.8, held=0):
+    def __init__(self, broken="", noise=0.8, held=0, tee=False):
+        self.tee, self.level2 = tee, 0.25  # Gen Out on CH2 too; its own trigger level
         self.forced, self.pauses = 0, 0
         self.k, self.second, self.codes = dict(DEFAULTS), -2.0, np.array([7, 4000])
         self.broken, self.noise, self.rng = broken, noise, np.random.default_rng(1)
         self.running, self.errors, self.sent, self.held, self.shown = True, [], [], held, 0
+        self.scratch = 0
         self.refs, self.now, self.count, self.frozen = {}, 0.0, 0.0, None
         self.told, self.cache = 0, {}
         self.persist, self.band = False, None
@@ -225,7 +244,10 @@ class Scope(hds25s.HDS25S):
         elif k == "ACQ:SEGM:ANAL":
             self.together()
         elif k == ":DEBug:FPGA":
-            raise AssertionError(f"{cmd}: the firmware writes its own back")
+            reg, _, v = a.partition(",")
+            if int(reg) != fc.SCRATCH:
+                raise AssertionError(f"{cmd}: the firmware writes its own back")
+            self.scratch = int(v)
         elif cmd == "DISP:CONT CLEAR":
             self.band = self.band if self.broken == "clear" else None
             self.averaged = 0.0
@@ -247,6 +269,13 @@ class Scope(hds25s.HDS25S):
                 self.second = float(a)
             else:
                 self.k["TRIG:EDGE:LEV"] = a
+        elif k == "TRIG:EDGE:LEV" and self.k["TRIG:EDGE:SOUR"] == "CHAN2" and self.k["TRIG:MODE"] == "I2C":
+            self.level2 = float(a)
+        elif k == "TRIG:MODE" and a == "I2C" and self.k["CHAN2:DISP"] == "0":
+            if self.broken != "onechan":
+                self.errors.append('-221,"Settings conflict"')
+        elif k.startswith(I2C + "PATT") and "MASK" not in k:
+            self.k[k], self.k[f"{k}:MASK"] = a, "0" if a == "-1" else "127" if k.endswith("ADDR") else "255"
         elif k == "TRIG:EDGE:LEV":
             top = 4 * float(self.k["CHAN1:SCAL"])
             self.k[k] = f"{min(max(float(a), -top), top):g}"
@@ -266,7 +295,9 @@ class Scope(hds25s.HDS25S):
         ):
             self.errors.append('-221,"Settings conflict"')
         elif k in self.k:
-            self.k[k] = a if k in ("TRIG:OUTP", "SBUS1:UART:TRIG:BURS") else {"OFF": "0", "ON": "1", "FORC": "1"}.get(a, a)
+            if cmd == "TRIG:MODE I2C" and self.broken != "levels":
+                self.k["TRIG:EDGE:LEV"], self.level2 = "0.02", -0.02
+            self.k[k] = a if k in ("TRIG:OUTP", "TRIG:UART:BURS") else {"OFF": "0", "ON": "1", "FORC": "1"}.get(a, a)
             if k in ("TIM:SCAL", "TIM:OFFS", "CHAN1:SCAL", "CHAN1:OFFS"):
                 self.band = None
                 if self.frozen and self.broken != "stays":
@@ -301,7 +332,9 @@ class Scope(hds25s.HDS25S):
         if cmd == ":DEBug:FPGA? 25":
             return str(int(self.count) & 0xFFFF)
         if cmd == ":DEBug:FPGA? 15":
-            return "31" if self.broken == "oldest" else "63" if self.broken == "older" else "2047"
+            return "31" if self.broken == "oldest" else "63" if self.broken == "older" else "2047" if self.broken == "noi2c" else "12287" if self.broken == "nocic" else "28671"
+        if cmd == ":DEBug:FPGA? 24":
+            return "264" if self.k["ACQ:TYPE"] == "HRES" and self.cic() else "8"
         if cmd == ":DEBug:FPGA? 41":
             return str(min(int(self.averaged), 65535))
         if cmd == ":DEBug:FPGA? 62":
@@ -329,7 +362,11 @@ class Scope(hds25s.HDS25S):
             return self.capture()
         if cmd == "ACQ:MDEP?":
             return str(self.length())
-        if cmd == "SBUS1:UART:TRIG:STAT?":
+        if cmd == I2C + "STAT?":
+            return ("OK" if self.k["CHAN2:DISP"] == "1" else "ONECHAN") + "," + self.k["DEC:I2C:SDA"]
+        if cmd == "TRIG:EDGE:LEV?" and self.k["TRIG:EDGE:SOUR"] == "CHAN2" and self.k["TRIG:MODE"] == "I2C":
+            return f"{self.level2:g}"
+        if cmd == "TRIG:UART:STAT?":
             old = 0 < self.forced <= self.pauses  # those records fell in the pause
             return "NOBAUD,0" if self.broken == "noauto" else f"OK,{self.baud() * (2 if old else 1):.0f}"
         return self.k[k]
@@ -341,9 +378,9 @@ class Scope(hds25s.HDS25S):
 
     def frames(self, t, v, up, down):
         """The UART trigger's moments: a receiver on the wave (docs/gateware-registers.md "Serial triggers")."""
-        get = {x: self.k[f"SBUS1:UART:TRIG:{x}"] for x in ("TYPE", "QUAL", "DATA", "BURS", "IDLE")}
+        get = {x: self.k[f"TRIG:UART:{x}"] for x in ("TYPE", "QUAL", "DATA", "BURS", "IDLE")}
         bit, par, odd = 1 / self.baud(), self.k["DEC:UART:PAR"] != "NONE", self.k["DEC:UART:PAR"] == "ODD"
-        n, want, idle, late = 9 + par, int(get["DATA"]), float(get["IDLE"]), 56e-9
+        n, want, idle, late = 9 + par, int(get["DATA"]), float(get["IDLE"]), 0.0
         late += 0.3 * bit if self.broken == "late" else 0
         ev, now, end, good, count = [], 0.0, 0.0, 0, 0
         while True:
@@ -367,6 +404,45 @@ class Scope(hds25s.HDS25S):
             if not stop:  # the line must rise first
                 k = np.searchsorted(up, end)
                 now = end = up[k] if k < len(up) else t[-1]
+
+    def bus(self, t, v):
+        """The I2C trigger's moments, SDA on CH1 (docs/gateware-registers.md "Serial triggers"); an open CH2 is 0 V."""
+        get = {x: self.k[I2C + x] for x in ("TYPE", "DIR", "QUAL", "BYTE", "ACKN", "PATT:ADDR", "PATT:DATA", "PATT:DAT2")}
+        sda, scl = v > float(self.k["TRIG:EDGE:LEV"]), (v if self.tee else 0 * v) > self.level2
+        if self.broken == "swapped":
+            sda, scl = scl, sda
+        d, c = np.diff(sda.astype(int)), np.diff(scl.astype(int))
+        ev, bits, got = [], None, []  # got: the transaction's bytes
+
+        def fits(x):
+            want = int(get["PATT:DATA"])
+            return want < 0 or {"EQU": x == want, "NOT": x != want, "GRE": x > want, "LESS": x < want}[get["QUAL"]]
+
+        for i in np.flatnonzero((c > 0) | ((d != 0) & (c == 0) & scl[1:])):
+            now = t[i + 1] + (0.4e-6 if self.broken == "early" else 0)
+            if c[i] <= 0:  # SDA moves while SCL is high
+                if self.broken == "any" or get["TYPE"] == ("STOP" if d[i] > 0 else "REST" if bits is not None else "STAR"):
+                    ev.append(now)
+                bits, got = None if d[i] > 0 else [], []
+            elif bits is not None:
+                bits.append(int(sda[i + 1]))
+                if len(bits) < 9:
+                    continue
+                x, nack, bits = int("".join(map(str, bits[:8])), 2), bool(bits[8]), []
+                got.append(x)
+                ack = get["ACKN"] in ("ANY", "NACK" if nack else "ACK")
+                n, second = len(got) - 1, int(get["PATT:DAT2"])
+                if get["TYPE"] == "ADDR":
+                    hit = n == 0 and int(get["PATT:ADDR"]) in (-1, x >> 1) and get["DIR"] in ("EITH", "READ" if x & 1 else "WRIT")
+                elif get["TYPE"] == "DATA":
+                    two = second >= 0
+                    hit = n > two and fits(got[-1 - two]) and (not two or x == second)
+                    hit = hit and get["BYTE"] in ("ANY", str(n - two)) or self.broken == "nth" and n > 0
+                else:
+                    hit, ack = get["TYPE"] == "NACK" and nack, True
+                if hit and ack or self.broken == "any":
+                    ev.append(now)
+        return ev
 
     def measured(self, item):
         """Of the picture's captures; Amplitude of one, from the two levels it is at most."""
@@ -406,7 +482,7 @@ class Scope(hds25s.HDS25S):
 
     def events(self):
         """The trigger moments of 12 periods, by the kind set (docs/gateware-registers.md "Trigger kinds")."""
-        now = (*self.k.values(), self.second, self.lag, self.codes.tobytes())
+        now = (*self.k.values(), self.second, self.level2, self.lag, self.codes.tobytes())
         if self.cache.get("at") != now:
             self.cache = {"at": now, "events": self.find()}
         return self.cache["events"]
@@ -438,7 +514,9 @@ class Scope(hds25s.HDS25S):
 
         first, last = (up, down) if pos else (down, up)
         ev = []
-        if kind == "SBUS1":
+        if kind == "I2C":
+            ev = [per * 5] if self.broken == "open" else [] if self.broken == "dead" else self.bus(t, v)
+        elif kind == "UART":
             low = self.k["DEC:UART:POL"] == "INV" and self.broken != "polarity"
             ev = self.frames(t, -(v - lev) if low else v - lev, *((down, up) if low else (up, down)))
         elif kind == "EDGE":
@@ -484,10 +562,22 @@ class Scope(hds25s.HDS25S):
         at = ev[ev >= arm][0] if np.any(ev >= arm) else ev[-1]
         return at + (self.rng.integers(4) * 8e-9 if self.broken == "jitter" else 0)
 
+    def cic(self):
+        return self.scratch != fc.HRES_MEAN and self.broken not in ("meanonly", "nocic")
+
+    def summed(self, t):
+        """High resolution: the wave through CIC2, centred on a value's first sample, or its window's mean."""
+        step, n = t[1] - t[0], 50
+        cic = self.cic() and self.broken != "weak"
+        j = np.arange(1 - n, n) if cic else np.arange(n) + 0.5
+        w = (n - np.abs(j)) / n**2 if cic else np.full(n, 1 / n)
+        late = 0.5 if self.broken == "late" else 0
+        return sum(b * self.wave(t + (a / n + late) * step) for a, b in zip(j, w))
+
     def samples(self, t, ch=1):
         vdiv = float(self.k["CHAN1:SCAL"])
         n = self.noise * (0.3 if self.k["ACQ:TYPE"] == "HRES" and self.broken != "hires" else 1)
-        v = self.wave(t) if ch == 1 else 0 * t
+        v = 0 * t if ch != 1 and not self.tee else self.wave(t) if self.k["ACQ:TYPE"] != "HRES" else self.summed(t)
         if self.k["ACQ:TYPE"] == "AVER":
             n /= {"2": 2**0.5, "32": 5.4}[self.k["ACQ:COUN"]] if self.broken != "noisy" else 1
             if self.broken == "smear":  # laid on its trigger three samples out, either way
@@ -666,7 +756,7 @@ class FeatCheck(unittest.TestCase):
         self.assertEqual(list(s.codes), [7, 4000])
         self.assertEqual(s.errors, [])
         outp = [c for c in s.sent if c.startswith("OUTP ")]
-        self.assertEqual(outp[-1], "OUTP OFF")
+        self.assertEqual((outp[-1], s.scratch), ("OUTP OFF", 0))
 
     def test_whole_memory_returns(self):
         """From high resolution or two channels, where a running record of it is as long as a shorter length set."""
@@ -702,7 +792,7 @@ class FeatCheck(unittest.TestCase):
             ("kinds", kinds),
             ("never", (*kinds, "holdoff", "record")),
             ("holdoff", ("holdoff",)),
-            ("hires", ("hires",)),
+            *((x, ("hires",)) for x in ("hires", "meanonly", "weak", "late")),
             ("peak", ("peak",)),
             ("roll", ("roll",)),
             ("ref", ("ref",)),
@@ -731,18 +821,23 @@ class FeatCheck(unittest.TestCase):
             *((x, ("segments",)) for x in ("stamp", "skips", "few", "place", "alone", "ring")),
             *((x, ("wgen",)) for x in ("jitter", "line", "never")),
             *((x, ("serial",)) for x in ("any", "burst", "late", "polarity", "noauto", "kinds", "never")),
+            *((x, ("i2c",)) for x in ("any", "swapped", "early", "nth", "levels", "onechan", "kinds", "never")),
         ):
             for name in names:
                 with self.subTest(broken=broken, check=name):
-                    v, out = run(Scope(broken), name)
+                    v, out = run(Scope(broken, tee=name == "i2c"), name)
                     self.assertEqual(v, fc.STOP, out)
                     self.assertIn("FAIL", out)
 
     def test_an_image_without(self):
-        v, out = run(Scope("older"), "average", "wgen", "serial")
+        v, out = run(Scope("older"), "average", "wgen", "serial", "i2c")
         self.assertEqual(v, fc.ASK, out)
-        self.assertEqual(out.count("has none"), 3)
+        self.assertEqual(out.count("has none"), 4)
+        v, out = run(Scope("noi2c"), "serial", "i2c")
+        self.assertEqual((v, out.count("has none")), (fc.ASK, 1), out)
         self.assertEqual(run(Scope("oldest"), "segments", "dim")[0], fc.ASK)
+        v, out = run(Scope("nocic"), "hires")
+        self.assertEqual((v, out.count("has none")), (fc.ASK, 1), out)
 
     def test_generator_delay(self):
         """The firmware's delay is judged, never written: 171 ns of way in clocks of 8."""
@@ -767,6 +862,15 @@ class FeatCheck(unittest.TestCase):
             s.pauses = pauses
             v, out = run(s, "serial")
             self.assertEqual((v, s.forced), (want, min(pauses + 1, 6)), out)
+
+    def test_i2c_without_the_second_cable(self):
+        """Refusals and what must not trigger, with CH2 open; the settings as they were either way."""
+        for tee, broken, want in ((True, "", fc.SAME), (False, "", fc.SAME), (False, "open", fc.STOP), (False, "dead", fc.STOP), (False, "onechan", fc.STOP)):
+            with self.subTest(tee=tee, broken=broken):
+                s = Scope(broken, tee=tee)
+                v, out = run(s, "i2c")
+                self.assertEqual((v, "only a START tried" in out), (want, not tee), out)
+                self.assertEqual({k: s.k[k] for k in DEFAULTS if not hds25s._same(s.k[k], DEFAULTS[k])}, {})
 
     def test_segments_return(self):
         """Segments and trigger out that were on are out of the way meanwhile, and on again."""

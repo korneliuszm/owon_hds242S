@@ -31,6 +31,10 @@ static bool has_ls(const uint8_t *r) {  // "_LS" after position 3
 static bool is_20(const uint8_t *r) { return r[0x40] == '2' && r[0x41] == '0'; }
 static bool is_10(const uint8_t *r) { return r[0x40] == '1' && r[0x41] == '0'; }
 
+// The second ADC half's trim with one channel on: reg 5A = 59 + this. Stock (V3.3.3 to V8) takes it only where +0x1E6 is 55,
+// else both halves get 59; without the byte the word can be anything (0xF70F on an HDS272S, issue #15)
+int16_t cal_half_trim(const uint8_t *r) { return r[0x1E6] == 0x55 ? s16(r, 0x668) : 0; }
+
 // Front end (fpga-registers.md, "Calibration record"): 2 bytes per range, range 0 = 10 mV ... 9 = 10 V
 static bool front_ok(const uint8_t *r) {
     for (uint32_t k = 0; k < 10; k++) {
@@ -40,7 +44,7 @@ static bool front_ok(const uint8_t *r) {
         if (!in(a1, 0x2000, 0x6000) || !in(b1, 0x2000, 0x6000) || a1 <= b1) return false;
         if (!in(a2, 0x2000, 0x6000) || !in(b2, 0x2000, 0x6000) || a2 <= b2) return false;
     }
-    return in(s16(r, 0x668), -64, 64) && in(s16(r, 0x4B0), -64, 64) && in(s16(r, 0x4B8), -64, 64) &&
+    return in(cal_half_trim(r), -64, 64) && in(s16(r, 0x4B0), -64, 64) && in(s16(r, 0x4B8), -64, 64) &&
            r[0x1EA] != 0xFF;
 }
 

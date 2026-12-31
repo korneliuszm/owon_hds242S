@@ -428,7 +428,9 @@ offset):
 
 | Record offset | Register | |
 |---|---|---|
+| `1E6` | (`5A`) | `55`: +0x668 is valid (V3.3.3 to V8; else it can hold anything) |
 | `1EA` | `D0` | one byte, `0x12` |
+| `668` | `5A` | signed: the second ADC half's trim less the first's, one channel on |
 | `200`-`21F`, `240`-`25F` | `50` | CH1 position DAC: two tables (*likely* zero and gain) |
 | `220`-`23F`, `260`-`27F` | `51` | CH2 |
 | `280`-`29F` | `59` | CH1 per-range trim, value used as stored |

@@ -10,6 +10,7 @@ export const RAM_BASE = 0x20000000;
 export const MAILBOX_ADDR = 0x2000fff0;
 export const GPIOB_CTL1 = 0x40010c04;
 export const STAGE0_BASE = 0x0800c800;
+export const STAGE0_BASE_1M = 0x0800d000; // only to start a stopped core again there
 export const STAGE0_SIZE = 0x800;
 export const COMMIT_PAGE = 0x0807c800;
 export const SLOT_SIZE = 0x8000;
@@ -39,8 +40,9 @@ const PARAM = 0x0807d000, REC_VERSION = 0x0807d814, REC_MODEL = 0x0807d83c, REC_
 // The boards FreeHDS runs on, by the model string in the unit's record: as tools/re/mcuflash.py and src/model.c
 export const MODEL_RE = "^HDS2(-25-2|-25|42|52|72)S?_1$";
 const RCU_APB2EN = 0x40021018, GPIOA_CTL0 = 0x40010800, GPIOA_BOP = 0x40010810, FWDGT_CTL = 0x40003000;
-const FMC_KEY0 = 0x40022004, FMC_STAT0 = 0x4002200c, FMC_CTL0 = 0x40022010, FMC_ADDR0 = 0x40022014;
+const FMC_KEY0 = 0x40022004, FMC_STAT0 = 0x4002200c, FMC_CTL0 = 0x40022010, FMC_ADDR0 = 0x40022014, FMC_OBSTAT = 0x4002201c;
 const KEY1 = 0x45670123, KEY2 = 0xcdef89ab;
+const SPC = 0x2; // OBSTAT: read protection on
 const PG = 0x1, PER = 0x2, START = 0x40, LOCK = 0x80, BUSY = 0x1, ERRORS = 0x14, CLEAR = 0x34;
 const ERASE_MS = 800; // per page
 const ERASE_GROUP = 16; // pages between watchdog feeds, as mcuflash
@@ -172,12 +174,22 @@ export async function holdWatchdog(sw: Swd) {
 
 const bootEntry = async (sw: Swd) => ((await sw.read32(FLASH + 4)) & ~1) >>> 0;
 
-// May a core found halted run on? Not in an unfinished write (our session: the bootloader's entry with interrupts masked),
+// Device ID and flash size, both as read on a unit; only the two together name a board (swd_guard.tcl chip_board).
+// Nothing here installs on the newer HDS242S's 1 MB MCU, but a core the probe stopped there must run on
+const chipOf = async (sw: Swd) => ({ id: (await sw.read32(DBGMCU_IDCODE)) & 0xfff, kb: (await sw.read32(FLASH_KB)) & 0xffff });
+const is512K = (c: { id: number; kb: number }) => c.id === 0x414 && c.kb === 512;
+const is1M = (c: { id: number; kb: number }) => c.id === 0x430 && c.kb === 1024;
+
+// May a core found halted run on? On an MCU of no board of ours: nothing of ours was ever there. Else not in an unfinished write (our session: the bootloader's entry with interrupts masked),
 // not in a tool's code in RAM, not without an app: the bootloader would drop the power hold
 export async function mayRun(sw: Swd) {
+  let chip = await chipOf(sw);
+  if (!is512K(chip) && !is1M(chip)) chip = await chipOf(sw); // one garbled read must not start an unfinished write
+  if (!is512K(chip) && !is1M(chip)) return true;
+  const [app, size] = is1M(chip) ? [STAGE0_BASE_1M, 2 * FLASH_SIZE] : [STAGE0_BASE, FLASH_SIZE];
   const pc = await sw.readCoreReg(REG_PC), primask = (await sw.readCoreReg(REG_SPECIAL)) & 1;
-  if (pc < FLASH || pc >= FLASH + FLASH_SIZE || (primask && pc === await bootEntry(sw))) return false;
-  return (await sw.read32(STAGE0_BASE)) !== 0xffffffff;
+  if (pc < FLASH || pc >= FLASH + size || (primask && pc === await bootEntry(sw))) return false;
+  return (await sw.read32(app)) !== 0xffffffff;
 }
 
 // Halted in the full backup's code (spiflash.ts): its page was closed or the probe pulled out
@@ -187,12 +199,24 @@ async function inSpiRead(sw: Swd) {
   const ram = await sw.readBlock(SPI_CODE, n);
   // At its entry it may have been cut short while the code was written, first word first
   const ours = ({ code }: { code: Uint8Array }) => same(ram, code) || (pc === SPI_CODE && same(ram.subarray(0, 4), code.subarray(0, 4)));
-  return (ours(DATA_FLASH) || ours(FPGA_FLASH)) && (await sw.read32(STAGE0_BASE)) !== 0xffffffff;
+  return (ours(DATA_FLASH) || ours(FPGA_FLASH)) && (await sw.read32(is1M(await chipOf(sw)) ? STAGE0_BASE_1M : STAGE0_BASE)) !== 0xffffffff;
+}
+
+// Every flash read then ends in a FAULT, and taking the protection off erases the whole MCU: nothing here may go on.
+// Two reads must agree, as one garbled one must not start an unfinished write. Nothing of ours is on it: a core the probe
+// stopped runs on, as with swd_guard.tcl, or the held watchdog would keep the scope on and frozen
+async function refuseProtected(sw: Swd) {
+  if (!((await sw.read32(FMC_OBSTAT)) & (await sw.read32(FMC_OBSTAT)) & SPC)) return;
+  if (await sw.halted().catch(() => false)) await sw.resume().catch(() => {}); // the refusal says what to do if it stays frozen
+  throw new Refused("this MCU is read-protected: its flash can't be read, so it can't be backed up and FreeHDS can't be installed. Nothing was written. "
+    + "Don't let any tool unlock it or remove the protection: that erases the whole MCU, with the only copy of the scope's calibration. "
+    + 'Unplug the probe, then switch the scope off and on; if it stays frozen, unplug its USB cable and disconnect the battery briefly');
 }
 
 // Right after connecting. A probe may stop the core by itself (yapicoprobe, 2026-12-19): it is started again where safe
 export async function contact(sw: Swd, r: Report): Promise<'running' | 'resumed' | 'halted'> {
   await holdWatchdog(sw);
+  await refuseProtected(sw); // before any look at the flash
   if (!(await sw.halted())) return 'running';
   if (await inSpiRead(sw)) {
     await holdPower(sw);

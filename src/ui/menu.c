@@ -52,7 +52,6 @@ const char *ui_menu_value(const ui_menu_t *m, const ui_item_t *it, char *buf) {
         const char *t = m->ops->text ? m->ops->text(it->id) : 0;
         if (t) return t;
         int n = choice_count(it);
-        if (v == UI_CHOICE_CUSTOM) return "Custom";
         return ((const char *const *)it->ref)[v >= 0 && v < n ? v : 0];
     }
     case UI_ITEM_TOGGLE:
@@ -88,7 +87,6 @@ static void step(ui_menu_t *m, const ui_item_t *it, int dir) {
         m->ops->set(it->id, !v);
     } else {
         int n = choice_count(it);
-        if (v == UI_CHOICE_CUSTOM && dir < 0) v = 0;
         m->ops->set(it->id, (v + dir + n) % n);
     }
 }

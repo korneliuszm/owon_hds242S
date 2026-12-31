@@ -146,6 +146,7 @@ char *ui_fmt_fixed(char *out, int32_t v, uint8_t decimals);
 // 4 significant digits with an SI prefix (p n µ m k M G) and UNIT: 0.48 "V" -> "480.0mV"; no printf.
 // OUT holds at least 12 bytes plus the unit. Returns OUT.
 char *ui_fmt_si(char *out, float v, const char *unit);
+char *ui_fmt_si3(char *out, float v, const char *unit);  // three digits: the cursors', whose steps are 1/300 of the screen
 char *ui_fmt_si_short(char *out, float v, const char *unit);  // trailing zeros dropped: "500kS/s", "12.5MHz"
 
 #endif

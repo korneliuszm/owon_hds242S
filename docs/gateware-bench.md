@@ -443,12 +443,54 @@ Goes on when the bit order is right and there's no jump in 10 million samples ov
 Report the phase and edges: the build host makes them the firmware's own before stage 5, which would otherwise run at phase 0.
 After stage 7: Gen Out looped to CH1 and CH2, a sine at the highest rate, the same counts; a cross-check, not a gate.
 
+### A unit's ADC timing
+
+The phase and edges stage 4 chose on one HDS242S are fixed in the firmware. `tools/host/adctiming.py` tells whether they suit another unit: any HDS25, HDS242 or
+HDS272 with FreeHDS (0.25.0 or later) and our FPGA image, over USB, **nothing connected to CH1 and CH2**, no hands needed. It only reports.
+
+    .venv/bin/python tools/host/adctiming.py --note "cold"      # about 2.5 minutes (143 and 152 s on an HDS242S)
+
+- **How.** At the edges the firmware uses, it steps ADC_PHASE through all 64 places, first with two channels (each half of the ADC on its own channel), then
+  with CH1 alone interleaved (half B's clock late, both rising). The position DAC holds the level on the step from one code to the next, where the input's own noise changes many
+  bits at once: codes -1/0 (all eight), 31/32, -33/-32, 63/64 and -65/-64. Each half sees each of the 64 phases ten times, 4,000 samples each,
+  and the fixed phase and those 1,000 ps either side 30 times or so. A record that doesn't show its step is taken again. A sample further from the level than noise reaches (`limit` of each level under `at_code` in the file) is a wrong one.
+- **Setting the level.** With an input as quiet as the HDS242S's (2026-12-25: standard deviation 0.02-0.07 of a code between steps, 0.5 on one) the mean against the DAC is a staircase
+  of 30-35 DAC values a step, and the level wanders by up to half a code within minutes. So the tool brackets each step and halves the way until both codes have 25 % of the samples (10 % after 16 tries), and sets it again
+  when it wanders off in a pass. At code 0 that unit read either all 0 or half 0, half -1 at one position (cause not found, *possibly* all data lines switching at once): four records near a step count together.
+  A read the scope answers with `NAN` is taken again (`reads_without_record` in the file), ten times at most.
+  A step the gain shows as one count (there -33/-32) is read through ADC_LIVE. A level no position holds is replaced (32 by 96 or 48, 64 by 96 or 48, likewise below 0) or left out, which the
+  output says; every try (DAC, mean, std, share either side) is in the file. A phase is judged with at least three of the five levels, -1/0 among them.
+- **Noise and spread.** Each level has its own limit, 6.5 times the noise there, taken from the samples within 3 counts of the middle: a plain standard deviation would take in the very errors looked for
+  (bit 3 wrong in 4 % of the samples makes it 1.6). A level counts only if its limit still shows a wrong bit 3; code 0's also with bit 4, as only there the top bit changes and the other levels look after bit 3, but at least two
+  others must show it. Samples off by less than bit 4 at phases all round (four separate groups of phases, or half of them) are the input's, not the clock's: `wider spread` in the output, no error, and that level doesn't
+  count for bit 3. Half A of the HDS242S, interleaved, is noisier than half B, cause open ([todo.md](todo.md)), but not enough to hide a level (2026-12-25). `references` in the file has every visit's first records, on and beside the step.
+- **The line of 64 marks** is one half's: `.` clean, `x` wrong samples, `?` not enough codes seen. The clean stretch goes round from 63 to 0. Below it: how far the clock could move earlier or
+  later before the first wrong sample, in ps.
+
+| Verdict | Means | Exit |
+|---|---|---|
+| `GOOD` | At least 1,000 ps clean on both sides of the fixed phase, for each half in both ways of sampling | 0 |
+| `THIN` | Clean at the fixed phase, less than 1,000 ps on one side: works now, may not hot or cold. Run again; send us the file | 2 |
+| `BAD` | Wrong samples at the fixed phase itself. Run again; send us the file | 1 |
+| `UNSURE` | No phase showed a wrong sample, so the change was not seen, or fewer than three levels, or not -1/0, held near the fixed phase | 2 |
+| none | Refused (stock's image, another scope), something connected, a key pressed, cut short: the text says which | 3 |
+
+- **Why 1,000 ps.** 8 of the 64 phases: 3 for the ends of the bad stretch, seen only by chance (stage 4 saw strays at 33 and 36, not at 34 and 35), 5 for heat and supply, which one run doesn't
+  see: 40 % of the 1.5 ns the ADC's data may take to change by its datasheet (valid 3.0 ns, settled 4.5 ns after the clock). A judgement, not a measured drift: runs cold and warm will show it.
+  Stage 4's own margins were 3,625 ps and more, this tool's on the same HDS242S 3,250 ps and more, warm ([gateware-registers.md](gateware-registers.md#adc-timing)).
+- **What it can't see.** The lowest three bits wrong alone, which hide in the noise (the output names it: 4 codes or less, with half a count of noise); errors rarer than about 1 in 40,000 samples at the fixed phase (120,000 samples there without one);
+  J4's side (CH2 alone never interleaves); a signal's fast edges, as the level stands still; other temperatures than the run's. Interference looks like a wrong sample: a lone `x` far from the others that is gone in the next run
+  was that.
+- **What it borrows**, given back on every exit: the ADC's phase and both positions (`:DEBug:ADC:*` holds, which the scope also ends by itself after 60 s), V/div (200 mV or 10 V, whichever is on the relay's
+  present side, so no relay moves), bandwidth limit, GND coupling, timebase, acquire mode, trigger sweep and holdoff. A stopped record is lost. With USB pulled out the settings stay as they are and are printed.
+  `WAV:STOP?` may read 65536 afterwards where it read the record's length: `hds25s.py` can't tell a stop never set from one set to that length, and the length itself would cut every longer record after.
+
 ### J4, G3 and the relays: the checks (agreed by the owner, 2026-12-19)
 
 **J4, G3** choose what the ADC's halves listen to; they are not its power-down. Stage 4's step 3 (2026-12-19): with both low and CH1 alone,
 every other sample is CH2's input. Stock raises G3 with CH1 alone and J4 with CH2 alone, *likely* sending the lone channel to both halves.
 - Before stage 5's image, one channel at 2 us/div and faster shows CH1 and CH2 in turn.
-- Ours drives them as stock does: low from configuration on and with both channels on, G3 high only with CH1 alone. No other level
+- Ours drives them as stock does: low from configuration on and with both channels on, G3 high only with CH1 alone (since 2026-12-24 only while it interleaves). No other level
   is ever given. Check: `gw_bench.py adc order` (stage 5 step 1). Anything but both halves on CH1: golden, STOP.
 
 **The relays**, done in stage 5 step 2 (K3, C3; stock writes plain levels, no pulse, and every load of the FPGA starts them low, stock's too):
@@ -649,8 +691,8 @@ mid-signal**; the scripts set it, and a command sent by hand keeps to it.
 **Not tested here:** a real loss of the PLL's lock (it needs the oscillator stopped); step 7's reset is the same one from
 within, and the simulations drop the lock itself, for less than a clock too. What `featcheck` can't judge: time scales and levels come from the
 same clock and generator, so an error both share doesn't show. Holdoff, times and widths are tried far from their limits (the limits to a
-sample: `test_gw_trig`), the kinds only at 8 ns a sample; high resolution reaches a host as whole counts, so only its lower noise
-shows, not the finer steps; CH2 stays open.
+sample: `test_gw_trig`), the kinds only at 8 ns a sample; high resolution reaches a host as whole counts, so its lower noise
+and its filter show, not the finer steps; CH2 stays open.
 
 ## Session 2: captures that follow by themselves, persistence, stopped zoom (about 25 minutes, one connection)
 

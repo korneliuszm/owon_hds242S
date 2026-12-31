@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "cal.h"
+#include "synth_record.h"
 
 static int failures, checks;
 
@@ -117,7 +118,25 @@ static void run_trig(const struct trig_case *c, unsigned n) {
     }
 }
 
+// On a made-up record, so without the dump too. The word stock ignores (issue #15): no byte, no trim, and the rest of the
+// calibration stands
+static void half_trim(void) {
+    static const struct { uint8_t set; int16_t word, trim; unsigned bad; } at[] = {
+        {0x00, -2289, 0, 0}, {0xFF, -1, 0, 0}, {0x00, 24, 0, 0}, {0x55, -15, -15, 0}, {0x55, 64, 64, 0}, {0x55, -2289, -2289, CAL_BAD_FRONT},
+    };
+    uint8_t r[CAL_REC_LEN];
+    synth_record(r, sizeof r);
+    for (unsigned i = 0; i < N(at); i++) {
+        r[0x1E6] = at[i].set;
+        synth_put16(r, 0x668, (uint16_t)at[i].word);
+        CHECK(cal_half_trim(r) == at[i].trim && cal_check(r) == at[i].bad, "half trim %u: %d, %X", i, cal_half_trim(r), cal_check(r));
+    }
+}
+
 int main(int argc, char **argv) {
+    half_trim();
+    if (failures) return 1;
+    checks = 0;  // the rest counts its own
     const char *path = argc > 1 ? argv[1] : FLASH_DUMP;
     FILE *f = fopen(path, "rb");
     if (!f || fseek(f, 0x7D800, SEEK_SET) || fread(rec, 1, sizeof rec, f) != sizeof rec) {

@@ -20,13 +20,11 @@ enum {
     UI_SYS_ABOUT, UI_SYS_SELFCAL, UI_SYS_TRIMS, UI_SYS_TRIMRESET, UI_SYS_WAKE, UI_SYS_SCHEME,
     UI_SYS_FPGA,
     UI_GEN_OUTPUT = 0x90, UI_GEN_SHAPE, UI_GEN_FREQ, UI_GEN_AMP, UI_GEN_OFFSET, UI_GEN_LOAD, UI_GEN_WAVE,
-    UI_DEC_PROTO = 0xA0, UI_DEC_SOURCE, UI_DEC_BAUD, UI_DEC_VIEW, UI_DEC_INPUT, UI_DEC_BITRATE, UI_DEC_RADIX, UI_DEC_LOG, UI_DEC_DIAG,
+    UI_DEC_PROTO = 0xA0, UI_DEC_SOURCE, UI_DEC_BAUD, UI_DEC_VIEW, UI_DEC_INPUT, UI_DEC_BITRATE, UI_DEC_FORMAT,
     UI_AN_AUTOSET = 0xB0, UI_AN_HOME, UI_AN_LEVEL50,
     UI_METER_SPAN = 0xC0, UI_METER_TREND, UI_METER_AUTOHOLD, UI_METER_DEBUG, UI_METER_LOG, UI_METER_LOGINT,
     UI_METER_HV, UI_METER_HV_DC, UI_METER_HV_AC, UI_METER_HV_COLOUR, UI_METER_DBM, UI_METER_DIODE,
-    UI_FFT_SHOW = 0x100, UI_FFT_SOURCE, UI_FFT_WINDOW, UI_FFT_POINTS, UI_FFT_UNIT, UI_FFT_REF, UI_FFT_RANGE, UI_FFT_MARKER,
-    UI_XY_MODE = 0x110, UI_XY_FREQ, UI_XY_RES,  // Analyze > X-Y (xy_app.h's fields)
-    UI_METER_ALARM = UI_METER_DIODE + 1, UI_METER_ALARM_UNIT, UI_METER_ALARM_HIGH, UI_METER_ALARM_LOW,  // Meter > Limit alarm
+    UI_METER_ALARM, UI_METER_ALARM_UNIT, UI_METER_ALARM_HIGH, UI_METER_ALARM_LOW,  // Meter > Limit alarm
     UI_TRGOUT = 0xE0, UI_TRGOUT_SIGNAL, UI_TRGOUT_WIDTH, UI_TRGOUT_LEVEL, UI_TRGOUT_INVERT,  // Trigger > Trigger out
     UI_REF_SOURCE = 0xD0, UI_REF_SLOT, UI_REF_SAVE, UI_REF_CLEAR, UI_REF_SHOW1,  // R2-R4: UI_REF_SHOW1 + 1..3
     // Meter > 4-20mA loop, in OpenOSC's row order (its SYST:DMM:CONT LOOP... rows)
@@ -34,6 +32,7 @@ enum {
     UI_METER_LOOP_INPUT, UI_METER_LOOP_XFER, UI_METER_LOOP_NAMUR, UI_METER_LOOP_DIGITS, UI_METER_LOOP_RESET,
     UI_METER_CLAMP, UI_METER_CLAMP_PRESET, UI_METER_CLAMP_FACTOR,  // Meter > Current clamp
     UI_SER_EVENT = 0xF0, UI_SER_QUAL, UI_SER_VALUE, UI_SER_BASE, UI_SER_BURST, UI_SER_IDLE,  // Trigger, Type UART
+    UI_I2C_SDA, UI_I2C_EVENT, UI_I2C_ADDR, UI_I2C_DIR, UI_I2C_QUAL, UI_I2C_DATA, UI_I2C_BYTE, UI_I2C_ACK,  // and I2C
 };
 
 // Acquire's rows for the gateware in use, once at boot: what it lacks isn't shown
@@ -42,10 +41,11 @@ void ui_acq_offer(bool hires, bool average, bool segments);
 void ui_disp_offer(bool ours);
 // Trigger out's page at the end of Trigger's rows and Gen among its sources (our gateware), once at boot
 void ui_trigout_offer(bool on);
-void ui_serial_offer(bool on);  // UART among Type's choices, the same way
+void ui_serial_offer(bool uart, bool i2c);  // UART and I2C (only with UART) among Type's choices, the same way
+#define UI_I2C_ADDR_ANY 0x80  // Address's value past the last one: any
 // Trigger's rows: stock's (Edge alone) unless KINDS (our gateware): then Type, the rows of KIND (scope.h's enum
 // scope_trig_kind), Noise reject and Holdoff. Returns the rows; changes nothing when called again with the same pair.
-#define UI_TRIG_KINDS 8
+#define UI_TRIG_KINDS 9
 unsigned ui_trig_rows(bool kinds, unsigned kind);
 extern const char *const ui_log_intervals[];  // Meter > Log interval: mlog.h's order
 extern const char *const ui_decode_names[];  // Off, UART, I2C, SPI, RS-232, RS-485, LIN, CAN, Modbus, 1-Wire, MDIO, IR, WS2812 (decode_scpi.h's order)
@@ -65,7 +65,7 @@ extern const char *const ui_sweep_names[];     // Auto, Normal, Single
 extern const char *const ui_warn_colours[];    // the meter's reading while warning: Default (unchanged), then seven colours
 extern const uint8_t ui_warn_colour_ids[];     // their gfx colours (Default: 0, the reading's own)
 extern const char *const ui_dbm_refs[];        // Meter > dBm: OFF, 50 ohm, 600 ohm (meterfmt_dbm_ohms' order)
-extern const char *const ui_shape_names[];     // Sine, Square, Ramp, Pulse, Triangle, Arb (a library shape), Timed (the pulse by its times)
+extern const char *const ui_shape_names[];     // Sine, Square, Ramp, Pulse, Triangle, Arb (a library shape)
 extern const char *const ui_avg_names[];       // 2x ... 32x: row i is 2^(i + 1) captures
 extern const char *const ui_span_names[];      // Screen, Record (Measure > Span)
 extern const char *const ui_scheme_names[];    // Standard, High contrast (System > Colours)

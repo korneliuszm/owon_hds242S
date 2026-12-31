@@ -4,9 +4,9 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "boardmap.h"
 #include "deepread.h"
 #include "scope.h"
-#include "scope_hw.h"
 
 uint8_t rec_image[0x674];  // zeroed: scope.c's fallbacks
 static int failures, checks;
@@ -20,11 +20,9 @@ static int failures, checks;
         }                                                                   \
     } while (0)
 
-#ifdef BOARD_HDS242S_V12
-#define V12 3  // 11 = 1 repeated until 4E (deepread.c); the fake takes the third: every later write three places on
-#else
-#define V12 0
-#endif
+// 3 on the 1 MB board: 11 = 1 repeated until 4E (scope_hw_stock.c wait_mode); the fake takes the third, so every later
+// write is three places on
+static unsigned is_1m_pokes;
 
 // --- fakes ---------------------------------------------------------------------------------------------
 
@@ -54,7 +52,7 @@ void fpga_write(uint8_t r, uint16_t v) {
 
 uint16_t fpga_read(uint8_t r) {
     switch (r) {
-    case 0x4E: return !never_4e && regs[0x39] == 1 && (!V12 || pokes >= 3);  // V12: the first pokes are ignored
+    case 0x4E: return !never_4e && regs[0x39] == 1 && (!is_1m_pokes || pokes >= 3);  // the first pokes are ignored there
     case 0x3B: return !never_3b && regs[0x3A] == 1;
     case 0x3E: return regs[0x2D] == 1;  // stopped once 2D = 1
     case 0x4B:
@@ -107,22 +105,19 @@ static bool restored_after(uint32_t from) {
 
 static int8_t out[DEEP_LEN];
 
-
 static void test_sequence(void) {
     reset();
     CHECK(running() && !scope_paused());
     CHECK(deep_read(1, out, DEEP_LEN) == (int)DEEP_LEN);
     // Running: paused for the read (2D = 1, so 11 = 1 as when stopped), restarted after. 39 = 1, window 22-25,
     // 11 = 1, 3A = 1; after the blocks 39 = 0, 4D = 1
-    static const uint32_t want[] = {0x390001,
-#if V12
-                                    0x110001, 0x110001, 0x110001,
-#endif
-                                    0x220000, 0x230000, 0x1C0000, 0x1D0000, 0x1E0001, 0x1F0000,
+    static const uint32_t want[] = {0x390001, 0x220000, 0x230000, 0x1C0000, 0x1D0000, 0x1E0001, 0x1F0000,
                                     0x201F40, 0x210000, 0x250001, 0x110001, 0x3A0001, 0x390000, 0x4D0001};
     uint32_t n, after;
     const uint32_t *w = record_writes(&n, &after);
-    CHECK(n == sizeof want / sizeof want[0] && memcmp(w, want, sizeof want) == 0);
+    CHECK(n == sizeof want / sizeof want[0] + is_1m_pokes && w[0] == want[0]);
+    for (unsigned i = 1; i <= is_1m_pokes; i++) CHECK(w[i] == 0x110001);  // none on the 512 KB boards
+    CHECK(memcmp(w + 1 + is_1m_pokes, want + 1, sizeof want - sizeof want[0]) == 0);
     CHECK(writes[0] == 0x2D0001 && w == &writes[1]);  // the pause first
     CHECK(restored_after(after) && count(0x2D0001) == 1 && count(0x2D0000) == 1 && running() && !scope_paused());
     // Two discarded reads at the start only: every sample in order, none lost between blocks of 600
@@ -135,7 +130,7 @@ static void test_sequence(void) {
     reset();
     CHECK(deep_read(2, out, 100) == 100);
     w = record_writes(&n, &after);
-    CHECK(w == writes && n == 14 + V12 && w[9 + V12] == 0x250001 && w[10 + V12] == 0x110001 && w[11 + V12] == 0x3A0001);
+    CHECK(w == writes && n == 14 + is_1m_pokes && w[9 + is_1m_pokes] == 0x250001 && w[10 + is_1m_pokes] == 0x110001 && w[11 + is_1m_pokes] == 0x3A0001);
     CHECK(out[0] == value(2, 0) && out[99] == value(2, 99));
     CHECK(restored_after(after) && count(0x2D0000) == 0 && !running());
 }
@@ -146,14 +141,14 @@ static void test_timeouts(void) {
     CHECK(deep_read(1, out, 10) == -1);
     uint32_t n, after;
     const uint32_t *w = record_writes(&n, &after);
-    // V12 writes 11 = 1 every ms while it waits for 4E
+    // The 1 MB board writes 11 = 1 every ms while it waits for 4E
     CHECK(w[0] == 0x390001 && w[n - 2] == 0x390000 && w[n - 1] == 0x4D0001 && restored_after(after));
-    CHECK(V12 ? n > 100 && w[1] == 0x110001 && w[n - 3] == 0x110001 : n == 3);
+    CHECK(is_1m_pokes ? n > 100 && w[1] == 0x110001 && w[n - 3] == 0x110001 : n == 3);
     reset();
     never_3b = true;
     CHECK(deep_read(1, out, 10) == -1);
     w = record_writes(&n, &after);
-    CHECK(n == 14 + V12 && w[n - 1] == 0x4D0001 && restored_after(after));
+    CHECK(n == 14 + is_1m_pokes && w[n - 1] == 0x4D0001 && restored_after(after));
 }
 
 static void test_hold(void) {
@@ -165,7 +160,7 @@ static void test_hold(void) {
     CHECK(deep_read(1, out, 10) == 10 && count(0x2D0001) == 1 && count(0x2D0000) == 0 && scope_paused());  // left paused
     uint32_t n, after;
     record_writes(&n, &after);
-    CHECK(n == 14 + V12 && restored_after(after));
+    CHECK(n == 14 + is_1m_pokes && restored_after(after));
     deep_resume(held);
     CHECK(count(0x2D0000) == 1 && running() && !scope_paused());
     scope_run(false);
@@ -176,37 +171,19 @@ static void test_hold(void) {
     CHECK(count(0x2D0000) == 0 && !running());
 }
 
-// A backend that never reports its record ready, as our gateware's: the read's own stamp must do, or the Modbus
-// diagnostics and the decode log, which date a record by it, see every record at time 0
-static uint32_t us_now;
-static uint32_t fake_us(void) { return us_now += 10; }
-static bool silent_record(int ch, int8_t *dst, uint32_t first, unsigned n, uint32_t len, struct deep_info *d) {
-    (void)ch, (void)first, (void)len, (void)d;
-    memset(dst, 0, n);
-    return true;
-}
-static void test_ready_stamp(void) {
-    static struct scope_hw silent;
-    const struct scope_hw *was = scope_hw;
-    silent = *was;
-    silent.record = silent_record;
-    scope_hw = &silent;
-    deep_set_clock(fake_us);
-    for (int i = 0; i < 2; i++) {  // the second too: no stamp left over from the first
-        CHECK(deep_read(1, out, 100) == 100);
-        const struct deep_info *d = deep_stats();
-        CHECK(d->ready_us > d->start_us && d->ready_us < d->done_us);
-    }
-    deep_set_clock(NULL);
-    scope_hw = was;
-}
-
 int main(void) {
-    scope_init();  // running in Auto
-    test_sequence();
-    test_timeouts();
-    test_hold();
-    test_ready_stamp();
+    static uint8_t mem[STAGE0_BASE_1M + FLASH_PAGE - OURS_BASE];  // our stage 0's pages, for boardmap.c
+    for (int m1 = 0; m1 < 2; m1++) {
+        const struct stage0_tag tag = {STAGE0_TAG_MAGIC, STAGE0_VERSION_1M};
+        if (m1) memcpy(mem + (STAGE0_BASE_1M - OURS_BASE) + STAGE0_TAG_OFF, &tag, sizeof tag);
+        boardmap_init(mem);
+        CHECK(boardmap()->is_1m == (m1 == 1));
+        is_1m_pokes = m1 ? 3 : 0;
+        scope_init();  // running in Auto
+        test_sequence();
+        test_timeouts();
+        test_hold();
+    }
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

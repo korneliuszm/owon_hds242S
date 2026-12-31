@@ -41,7 +41,8 @@ void log_printf(const char *fmt, ...) { (void)fmt; }
 void modes_send_palette(uint16_t cd) { (void)cd; }
 static enum app_mode mode = MODE_METER;
 enum app_mode modes_current(void) { return mode; }
-void frame_send(frame_paint_t p) { p(); }
+static int draws;
+void frame_send(frame_paint_t p) { p(), draws++; }
 bool logs_app_meter_log(void) { return false; }
 bool logs_app_set_meter_log(bool on, uint32_t t) { return (void)on, (void)t, true; }
 unsigned logs_app_interval(void) { return 0; }
@@ -82,8 +83,14 @@ bool meter_select(enum meter_func f, bool allow) {
     return true;
 }
 bool meter_range_step(void) { return true; }
-static int autoranges;
-bool meter_autorange(void) { return autoranges++, true; }
+bool meter_autorange(void) { return true; }
+static enum meter_nudge nudge_reply;
+static int nudges;  // up counts 1, down 100
+enum meter_nudge meter_range_nudge(bool up, const char **label) {
+    nudges += up ? 1 : 100;
+    *label = nudge_reply == METER_NUDGE_SENT ? "200k\xCE\xA9" : NULL;
+    return nudge_reply;
+}
 void meter_hold(bool on) { meterfmt_session_hold(&ses, on); }
 bool meter_rel(bool on) { return meterfmt_session_rel(&ses, on); }
 void meter_clear_stats(void) { meterfmt_session_clear_stats(&ses); }
@@ -361,88 +368,337 @@ static void alarm(void) {
     CHECK(view.alarm == METERALARM_IDLE && beeps_in(5000) == 0 && current_selects == 0);
 }
 
-// --- the battery test ------------------------------------------------------------------------------------------
-static void settle_on(int count) {  // past battest.h's steady time
-    for (int i = 0; i < 7; i++) volts(count);
+// --- the soft keys' texts -----------------------------------------------------------------------------------------
+static void key_texts(void) {  // each fits its card, in every function
+    static const struct { enum meter_func f; const char *unit; } t[] = {{METER_DCV, "V"}, {METER_OHM, UI_OHM}, {METER_DCA, "A"}, {METER_DCMA, "mA"}};
+    for (unsigned i = 0; i < sizeof t / sizeof t[0]; i++) {
+        feed_as(t[i].f, t[i].unit, 1, 1000, 3, false);
+        for (int k = 0; k < 4; k++) {
+            const char *v = view.key_value[k];
+            CHECK(gfx_text_width(v, ui_card_value_font(v)) <= UI_KEY_W - 6);
+            if (gfx_text_width(v, ui_card_value_font(v)) > UI_KEY_W - 6) printf("  %s: %d\n", v, gfx_text_width(v, ui_card_value_font(v)));
+        }
+    }
 }
 
-static void battery(void) {
-    current_selects = 0;
-    feed_as(METER_OHM, UI_OHM, 1, 1000, 1, false);
-    CHECK(!strcmp(view.key_title[3], "Battery") && view.key_sel == 1 && !view.batt);
-    autoranges = 0;
-    meter_ui_key(KEY_F4, now);
-    pass(100);
-    CHECK(target == METER_DCV && view.batt == BATTEST_WAIT + 1 && !view.batt_volts[0] && view.key_sel == 3 && !strcmp(view.func, "BATTERY"));
-    shot("battery-wait");
-    volts(760);  // on the way up: nothing yet
-    CHECK(view.batt == BATTEST_WAIT + 1);
-    settle_on(1583);
-    CHECK(view.batt == BATTEST_GOOD + 1 && !strcmp(view.batt_volts, "1.58 V") && view.batt_percent == 100);
-    shot("battery-good");
-    settle_on(1250);
-    CHECK(view.batt == BATTEST_LOW + 1 && !strcmp(view.batt_volts, "1.25 V"));
-    settle_on(-1500);
-    CHECK(view.batt == BATTEST_REVERSED + 1 && !strcmp(view.batt_volts, "-1.50 V"));
-    settle_on(3950);
-    CHECK(view.batt == BATTEST_GOOD + 1 && !strcmp(view.batt_kind, "Li-ion 18650") && !strcmp(view.batt_volts, "3.95 V"));
-    shot("battery-18650");
-    settle_on(70000);  // still the volts input: the voltage warning stays
-    CHECK(view.batt == BATTEST_HIGH + 1 && view.hv);
-    for (int i = 0; i < 7; i++) feed_as(METER_DCV, "V", 1, 0, 3, true);
-    CHECK(view.batt == BATTEST_HIGH + 1 && !strcmp(view.batt_volts, "OL"));
+// --- the live reading beside a held one, the alarm's limits --------------------------------------------------------
+static bool live_is(const char *s) { return !strcmp(view.live, s); }
 
-    // Keys without a meaning in it do nothing; the meter chip gone, it waits
-    settle_on(1583);
-    meter_ui_key(KEY_PLAY, now), meter_ui_key(KEY_TRIG, now), meter_ui_key(KEY_DOWN, now), meter_ui_key(KEY_F4, now);
-    meter_ui_hold(KEY_TRIG, now);
+static void state_row_texts(void) {
+    set_alarm(METERALARM_OFF, 0, 0, 0);
+    meter_ui_show_trend(false);
+    volts(12345);
+    CHECK(live_is("") && !view.limits[0]);  // nothing held or watched
+
+    // Hold: the digits stay, the live reading goes on, in their unit
+    meter_hold(true);
+    volts(12351);
+    CHECK(!strcmp(view.reading, "12.345") && live_is("12.351"));
+    volts(-1);
+    CHECK(live_is("-0.001"));
+    feed_as(METER_DCV, "V", 1, 1234, 1, false);  // a coarser range
+    CHECK(live_is("123.4"));
+    feed_as(METER_DCV, "V", 1, 0, 3, true);
+    CHECK(live_is("OL"));
+    volts(12351);
+    newest.valid = false;  // a frame that is no reading
     pass(100);
-    CHECK(view.batt == BATTEST_GOOD + 1 && !ses.hold && !ses.rel && !ses.autohold && !meter_ui_trend_shown());
+    CHECK(live_is(""));
+    newest.valid = true;
     link = METER_LINK_DOWN;
     pass(100);
-    CHECK(view.batt == BATTEST_WAIT + 1);
+    CHECK(live_is("") && view.hold);
     link = METER_LINK_OK;
-
-    // F1 gives DC V's own screen, then its group with mV; back in the test an old reading isn't taken for a cell
-    meter_ui_key(KEY_F1, now);
+    newest.func = METER_ACV;  // another function's
     pass(100);
-    CHECK(target == METER_DCV && !view.batt && !strcmp(view.func, "DC V") && view.key_sel == 0);
-    static const enum meter_func group[] = {METER_ACV, METER_FREQ, METER_DCMV, METER_ACMV, METER_DCV};
-    for (int i = 0; i < 5; i++) {
-        meter_ui_key(KEY_F1, now);
+    CHECK(live_is(""));
+    newest.func = METER_DCV;
+    meter_ui_show_trend(true);  // no colour runs for it there
+    pass(100);
+    CHECK(live_is("") && view.hold);
+    meter_ui_show_trend(false);
+    pass(100);
+    CHECK(live_is("12.351"));
+    meter_ui_set_debug(true);  // nor with the debug line
+    pass(100);
+    CHECK(live_is(""));
+    meter_ui_set_debug(false);
+    pass(100);
+    CHECK(live_is("12.351"));
+    draws = 0;
+    pass(1000);
+    CHECK(draws == 0);  // the same frame again: nothing to draw
+    struct meter_session kept = ses;
+    pass(100);
+    CHECK(!memcmp(&kept, &ses, sizeof ses));  // the session itself isn't fed
+
+    // With relative: as the digits have it
+    meter_hold(false);
+    volts(12000);
+    meter_rel(true);
+    volts(12060);
+    CHECK(!strcmp(view.reading, "0.060") && live_is(""));
+    meter_hold(true);
+    volts(11940);
+    CHECK(!strcmp(view.reading, "0.060") && live_is("-0.060") && !strcmp(view.rel_ref, "12.00V"));
+    meter_rel(false);
+    meter_hold(false);
+
+    // Ohms: another prefix, so its unit
+    feed_as(METER_OHM, "kOHM", 1e3, 9862, 1, false);
+    meter_hold(true);
+    feed_as(METER_OHM, "MOHM", 1e6, 1234, 3, false);
+    CHECK(live_is("1.234M" UI_OHM));
+    feed_as(METER_OHM, "OHM", 1, 1000, 1, false);
+    CHECK(live_is("100.0" UI_OHM));
+
+    // The clamp's amperes
+    meter_ui_set_clamp(true);  // 10 mV/A
+    mv(12345);
+    meter_hold(true);
+    mv(12445);
+    CHECK(!strcmp(view.reading, "12.345") && live_is("12.445"));
+    meter_ui_set_clamp(false);
+
+    // Auto hold in current: no selection of ours, no jack or band lost
+    feed_as(METER_DCMA, "mA", 1e-3, 5120, 2, false);
+    meter_autohold(true);
+    for (int i = 0; i < 12 && !ses.held; i++) meterfmt_session_feed_auto(&ses, &newest, now), pass(100);
+    CHECK(ses.held && view.held && view.current && view.jack);
+    newest.value = 51.23e-3, strcpy(newest.text, "51.23"), seq++;
+    meterfmt_session_feed_auto(&ses, &newest, now);
+    pass(100);
+    CHECK(!strcmp(view.reading, "51.20") && live_is("51.23"));
+    meter_autohold(false);
+    pass(100);
+    CHECK(live_is(""));
+
+    // The loop with its value in the digits
+    struct meterloop lp = METERLOOP_DEFAULT;
+    lp.flags = METERLOOP_F_SCALED;
+    meter_ui_set_loop_settings(&lp);
+    meter_ui_set_loop(true);
+    feed_as(METER_DCMA, "mA", 1e-3, 1200, 2, false);
+    meter_hold(true);
+    feed_as(METER_DCMA, "mA", 1e-3, 1208, 2, false);
+    CHECK(!strcmp(view.reading, "50.0") && live_is("50.5"));
+    feed_as(METER_DCMA, "mA", 1e-3, 2, 2, false);  // OPEN: no value
+    CHECK(live_is("0.02mA"));
+
+    // A row without room for it (auto hold beside the loop's text): not in the view, so nothing is drawn for it
+    ses.hold = false, ses.autohold = ses.held = true;
+    lp.flags = 0;
+    meter_ui_set_loop_settings(&lp);
+    for (int i = 0; i < 10; i++) {
+        if (i == 1) draws = 0;  // the value before the first was short enough
+        newest.value = (12 + i) * 1e-3, meterfmt_fixed(newest.text, sizeof newest.text, 12 + i, 2), seq++;
         pass(100);
-        CHECK(target == group[i] && view.key_sel == 0 && !view.batt);
     }
-    volts(1583);
-    CHECK(autoranges == 0 || !newest.autorange);
-    meter_ui_key(KEY_F4, now);
-    pass(500);
-    CHECK(view.batt == BATTEST_WAIT + 1 && autoranges > 0);  // the frames here say manual
+    CHECK(draws == 0 && live_is("") && view.held && view.loop[0]);
+    ses.held = ses.autohold = false;
+    meter_ui_set_loop(false);
 
-    // Another function by key or SCPI ends it
-    meter_ui_key(KEY_F2, now);
-    pass(100);
-    CHECK(target == METER_OHM && !view.batt);
-    CHECK(!meter_ui_set_battery(true) && !meter_ui_battery());  // only on DC V
+    // The limits: trimmed, in order, the unit once; none while held
+    static const struct { int mode, unit; int32_t high, low; const char *text; } al[] = {
+        {METERALARM_ABOVE, 0, 5000, 1, ">5V"}, {METERALARM_BELOW, 1, 1, -250, "<-0.25mV"}, {METERALARM_OUTSIDE, 0, 12600, 11500, "<11.5 >12.6V"},
+        {METERALARM_OUTSIDE, 0, 0, 10000, "<0 >10V"}, {METERALARM_OUTSIDE, 5, METERALARM_MAX, -METERALARM_MAX, "<-99999.999 >99999.999k" UI_OHM},
+        {METERALARM_ABOVE, 11, 80000, 0, ">80%"}};
+    volts(12000);
+    for (unsigned i = 0; i < sizeof al / sizeof al[0]; i++) {
+        set_alarm(al[i].mode, al[i].unit, al[i].high, al[i].low);
+        pass(100);
+        CHECK(!strcmp(view.limits, al[i].text));
+        meter_ui_set_debug(true);
+        pass(100);
+        CHECK(!view.limits[0]);
+        meter_ui_set_debug(false);
+        meter_hold(true);
+        pass(100);
+        CHECK(!view.limits[0] && view.alarm == METERALARM_PAUSED);
+        meter_hold(false);
+    }
+    set_alarm(METERALARM_OFF, 0, 0, 0);
+    pass(3000);
+    CHECK(!view.limits[0] && current_selects == 0);
+}
+
+// --- the statistics' texts ---------------------------------------------------------------------------------------
+static void stat_texts(void) {
+    static const struct { double value, scale; int decimals; enum meter_base base; const char *text; } t[] = {
+        {12.345, 1, 3, BASE_V, "12.345"}, {-0.1888, 1, 4, BASE_V, "-0.1888"}, {0, 1e-3, 2, BASE_V, "0.00"}, {230, 1, 3, BASE_V, "230.00"},
+        {-1000, 1, 4, BASE_V, "-1000.0"}, {99999.6, 1, 1, BASE_OHM, "100k" UI_OHM}, {4.709e6, 1, 1, BASE_OHM, "4.71M" UI_OHM},
+        {-20e6, 1, 1, BASE_OHM, "-20M" UI_OHM}, {-88.8e6, 1, 1, BASE_OHM, "-89M" UI_OHM}, {1.4998e6, 1, 2, BASE_HZ, "1.5MHz"},
+        {2.13e-3, 1e-9, 3, BASE_F, "2.13mF"}, {19.6e6, 1e3, 1, BASE_OHM, "19600"}};
+    struct meter_session s = {.n = 1, .have = true};
+    for (unsigned i = 0; i < sizeof t / sizeof t[0]; i++) {
+        char b[16];
+        s.last.scale = t[i].scale, s.last.decimals = (uint8_t)t[i].decimals;
+        stat(b, sizeof b, t[i].value, &s, t[i].base);
+        CHECK(!strcmp(b, t[i].text));
+        if (strcmp(b, t[i].text)) printf("  %s, not %s\n", b, t[i].text);
+    }
+    // The widest any value from 1e-12 to 1e9 gets in any unit, against the places meter_screen.c stats has
+    for (int base = BASE_V; base <= BASE_HZ; base++) {
+        for (int e = -9; e <= 6; e += 3) {
+            for (int k = 0; k < 2 * 21 * 9; k++) {
+                char b[16];
+                double v = (k % 9 + 1) * 1.111 * pow(10, k / 9 % 21 - 12);
+                s.last.scale = pow(10, e), s.last.decimals = (uint8_t)(k % 4 + 1);
+                if (v / s.last.scale > 2.2e9 || (base == BASE_HZ && v > 9e7)) continue;  // no such frequency
+                stat(b, sizeof b, k / 189 ? -v : v, &s, (enum meter_base)base);
+                CHECK(gfx_text_width(b, &font_medium) <= 56 && gfx_text_width(b, &font_small) <= 50);
+                if (gfx_text_width(b, &font_medium) > 56 || gfx_text_width(b, &font_small) > 50) printf("  %s: %d, %d\n", b, gfx_text_width(b, &font_medium), gfx_text_width(b, &font_small));
+            }
+        }
+    }
+}
+
+// --- redraws -----------------------------------------------------------------------------------------------------
+// Frames of COUNT thousandths of a volt every 50 ms, as U15 sends them, for MS; returns the screens drawn
+static int stream(int count_, uint32_t ms) {
+    draws = 0;
+    for (uint32_t t = 0; t < ms; t += 50) {
+        newest.value = count_ / 1000.0;
+        meterfmt_fixed(newest.text, sizeof newest.text, newest.value, 3);
+        seq++;
+        meterfmt_session_feed(&ses, &newest);
+        pass(50);
+    }
+    return draws;
+}
+
+static void redraws(void) {
+    meter_ui_set_hv_volts(false, 60);
+    meter_ui_lend(NULL);  // the trend view, whose row has room for N, without the trend's own redraws
+    meter_ui_show_trend(true);
+    meter_clear_stats();
+    volts(1234);
+    pass(3000);  // no toast left
+    stream(1234, 1000);
+    int n = stream(1234, 10000);  // 200 frames of one reading: N alone, twice a second
+    CHECK(n >= 18 && n <= 20);
+    CHECK(ses.n - view.n <= 11);
+    draws = 0;
+    pass(3000);  // no frames: nothing after N's last
+    CHECK(draws <= 1 && view.n == ses.n);
+
+    // The statistics cleared, and the first reading after: at once
+    stream(1234, 200);
+    draws = 0;
+    meter_clear_stats();
+    pass(60);
+    CHECK(draws == 1 && view.n == 0 && !strcmp(view.min, "----"));
+    CHECK(stream(1234, 50) == 1 && view.n == 1 && !strcmp(view.min, "1.234"));
+    stream(1234, 1000);
+    draws = 0;
+    meter_clear_stats();
+    meterfmt_session_feed(&ses, &newest);  // 0 never seen: the smaller count is enough
+    pass(60);
+    CHECK(draws == 1 && view.n == 1);
+
+    // The big view has no N: no redraw at all, and N back at once with the trend
+    meter_ui_show_trend(false);
+    meter_clear_stats();
+    stream(12345, 1000);
+    CHECK(stream(12345, 10000) == 0 && view.n && view.n != ses.n);
+    draws = 0;
+    meter_ui_show_trend(true);
+    pass(60);
+    CHECK(draws == 1 && view.n == ses.n);
+    meter_ui_show_trend(false);
+    meter_clear_stats();
+
+    // What the screen says otherwise is drawn with the frame that changes it
+    stream(1234, 1000);
+    for (int i = 0; i < 10; i++) CHECK(stream(1235 + i, 50) == 1 && !strcmp(view.reading, ses.text) && !strcmp(view.max, ses.text));
+    CHECK(stream(70000, 100) >= 1 && view.hv);  // two frames past the limit
+    stream(1234, 1000);
+    CHECK(!view.hv);
+    set_alarm(METERALARM_ABOVE, 0, 5000, 0);
+    stream(1234, 1000);
+    CHECK(view.alarm == METERALARM_WATCH);
+    CHECK(stream(5100, 50) == 1 && view.alarm == METERALARM_HIGH);
+    set_alarm(METERALARM_OFF, 0, 5000, 0);
+    stream(5100, 1000);
+    draws = 0;
+    meter_hold(true);
+    pass(60);
+    CHECK(draws >= 1 && view.hold);
+    meter_hold(false);
+    meter_ui_lend(&trend_store);
+    meter_ui_set_trend_span(METER_SPAN_10S);
+    meter_ui_show_trend(true);
+    stream(1234, 1000);
+    draws = 0;
+    uint32_t at = view.trend_seq;
+    stream(1234, 1000);
+    CHECK(view.trend_seq != at && draws >= (int)(view.trend_seq - at < 18 ? view.trend_seq - at : 18));
+    meter_ui_show_trend(false);
     CHECK(current_selects == 0);
-    // F3 steps every current function and the loop, its card lit and F4's the battery test's all along
-    static const struct {
-        enum meter_func f;
-        const char *tag;
-    } amps[] = {{METER_DCA, "DC A"}, {METER_ACA, "AC A"}, {METER_DCMA, "DC mA"}, {METER_ACMA, "AC mA"}, {METER_DCMA, "4-20mA"}, {METER_DCA, "DC A"}};
-    for (int i = 0; i < 6; i++) {
-        meter_ui_key(KEY_F3, now);
-        pass(100);
-        CHECK(target == amps[i].f && !strcmp(view.func, amps[i].tag) && view.key_sel == 2 && view.current && !view.batt);
-        CHECK(!strcmp(view.key_title[3], "Battery") && meter_ui_loop() == (i == 4));
+}
+
+// HOR changes the view, Up and Down the range, Left and Right the trend's span and only where the trend shows
+static void view_keys(void) {
+    pass(3000);
+    meter_ui_show_trend(false);
+    meter_ui_set_trend_span(METER_SPAN_1MIN);
+    volts(1234);
+    for (int in_trend = 0; in_trend < 2; in_trend++) {
+        CHECK(meter_ui_trend_shown() == in_trend);
+        nudges = 0;
+        nudge_reply = METER_NUDGE_SENT;
+        meter_ui_key(KEY_UP, now), pass(100);
+        CHECK(nudges == 1 && !strcmp(view.toast, "Range 200k" UI_OHM));
+        shot(in_trend ? "range-trend" : "range-big");
+        meter_ui_key(KEY_DOWN, now), pass(100);
+        CHECK(nudges == 101 && meter_ui_trend_shown() == in_trend);
+        nudge_reply = METER_NUDGE_END;
+        meter_ui_key(KEY_UP, now), pass(100);
+        CHECK(!strcmp(view.toast, "Highest range"));
+        meter_ui_key(KEY_DOWN, now), pass(100);
+        CHECK(!strcmp(view.toast, "Lowest range"));
+        nudge_reply = METER_NUDGE_NONE;
+        meter_ui_key(KEY_UP, now), pass(100);
+        CHECK(!strcmp(view.toast, "No ranges here"));
+        pass(3000);
+        nudge_reply = METER_NUDGE_BUSY;
+        meter_ui_key(KEY_UP, now), pass(100);
+        CHECK(!view.toast[0]);
+        meter_ui_key(KEY_HOR, now), pass(100);
+        CHECK(meter_ui_trend_shown() == !in_trend && !view.toast[0]);
+        if (!in_trend) continue;
+        meter_ui_key(KEY_LEFT, now), meter_ui_key(KEY_RIGHT, now), meter_ui_key(KEY_RIGHT, now), pass(100);  // the big view
+        CHECK(!view.toast[0] && meter_ui_trend_span() == METER_SPAN_1MIN);
     }
-    for (int steps = 1; steps <= 5; steps++) {  // F4 from each: the test, out of current
-        meter_ui_key(KEY_F1, now);
-        for (int i = 0; i < steps; i++) meter_ui_key(KEY_F3, now);
-        meter_ui_key(KEY_F4, now);
-        pass(100);
-        CHECK(target == METER_DCV && view.batt == BATTEST_WAIT + 1 && view.key_sel == 3 && !view.current && !meter_ui_loop());
-    }
+    meter_ui_key(KEY_HOR, now);
+    meter_ui_key(KEY_RIGHT, now), pass(100);
+    CHECK(meter_ui_trend_span() == METER_SPAN_10MIN && !strcmp(view.toast, "Trend span 10min"));
+    shot("span-trend");
+    meter_ui_key(KEY_RIGHT, now), meter_ui_key(KEY_RIGHT, now), pass(100);
+    CHECK(meter_ui_trend_span() == METER_SPAN_1H && !strcmp(view.toast, "Trend span 1h, limit"));
+
+    // A range chosen by hand clears the statistics, not the trend; Clear, Back and a function change do both
+    meter_ui_set_trend_span(METER_SPAN_10S);
+    for (int i = 0; i < 20; i++) volts(1234);
+    uint32_t n = trend_store.n;
+    CHECK(n > 20);
+    meterfmt_session_clear_range(&ses);
+    pass(100);
+    CHECK(ses.n == 0 && trend_store.n >= n);
+    volts(1300);
+    CHECK(ses.n == 1 && trend_store.n >= n);
+    meter_clear_stats();
+    pass(60);
+    CHECK(trend_store.n < 5);
+    for (int i = 0; i < 20; i++) volts(1234);
+    meterfmt_session_clear_range(&ses);
+    pass(100);
+    mv(1234);
+    CHECK(trend_store.n < 10);
+    for (int i = 0; i < 20; i++) mv(1234);
+    meter_ui_key(KEY_BACK, now), pass(60);
+    CHECK(trend_store.n < 5);
+    meter_ui_show_trend(false);
 }
 
 int main(int argc, char **argv) {
@@ -461,7 +717,11 @@ int main(int argc, char **argv) {
     meter_ui_show_trend(false);
     clamp();
     alarm();
-    battery();
+    key_texts();
+    state_row_texts();
+    stat_texts();
+    redraws();
+    view_keys();
     printf("meter_ui: %d checks, %d failures\n", checks, fails);
     return fails ? 1 : 0;
 }

@@ -120,14 +120,14 @@ static void test_states(void) {
     draw(&v, "-", NULL);
 
     v.state = UI_LOADER_RECEIVING;
-    v.length = APP_MAX;  // the longest caption
+    v.length = APP_MAX_512K;  // the longest caption
     char none[40], half[40], all[40];
-    snprintf(none, sizeof none, "0 / %u bytes", (unsigned)APP_MAX);
-    snprintf(half, sizeof half, "%u / %u bytes", (unsigned)(APP_MAX / 2), (unsigned)APP_MAX);
-    snprintf(all, sizeof all, "%u / %u bytes", (unsigned)APP_MAX, (unsigned)APP_MAX);
+    snprintf(none, sizeof none, "0 / %u bytes", (unsigned)APP_MAX_512K);
+    snprintf(half, sizeof half, "%u / %u bytes", (unsigned)(APP_MAX_512K / 2), (unsigned)APP_MAX_512K);
+    snprintf(all, sizeof all, "%u / %u bytes", (unsigned)APP_MAX_512K, (unsigned)APP_MAX_512K);
     draw(&v, none, NULL);
     CHECK(bar_fill() == 0);
-    v.received = APP_MAX / 2;
+    v.received = APP_MAX_512K / 2;
     draw(&v, half, "loader-updating");
     CHECK(bar_fill() == (UI_PROGRESS_W - 36) / 2 * 8);  // the same bar as the power-off box
     v.received = v.length;

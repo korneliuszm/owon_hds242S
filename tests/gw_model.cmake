@@ -7,6 +7,12 @@ set(GW_RTL ${CMAKE_CURRENT_SOURCE_DIR}/../gateware/rtl)
 set(GW_BUILD_ID 305419902)  # 0x1234567E, as run.py's benches: the model's BUILD registers
 set(GW_MODEL_SKIP "")
 
+# clang makes Verilator's code about 1.5 times faster with a profile (docs/development.md "The model's profile"). Kept in
+# GW_PROFILE_DIR by design, Verilator, compiler and this file; GW_PROFILE_RECORD: a build that records them (gw_profile)
+set(GW_PROFILE_DIR "" CACHE PATH "Profiles of the gateware model for clang; empty: none")
+option(GW_PROFILE_RECORD "Build the gateware model to record its profiles into GW_PROFILE_DIR" OFF)
+option(GW_MODEL_ALL "Build the gateware model and its tests' programs with all the others, not only by name" ON)
+
 find_program(GW_VERILATOR verilator HINTS $ENV{OSS_CAD_SUITE}/bin
   ${CMAKE_CURRENT_SOURCE_DIR}/../../../SDKs/oss-cad-suite/bin)
 if(NOT GW_VERILATOR)
@@ -77,18 +83,90 @@ endif()
 # Two of it (gw_model.h): the design as built, and gw_model_quick, whose MCU milliseconds and panel frame are shorter.
 set(GW_QUICK_MS 36125)  # clocks a millisecond: its frame of 326 x 278 pixels of 6 clocks is then the real one's 15.05 ms
 set_source_files_properties(${GW_HOST}/gw_model.cpp PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra;-Werror")
+# verilate() keeps the list of generated files of its first run: with a design grown by a file the link failed
+# (2026-12-25). So a changed design is configured again, and without the old list
+file(GLOB GW_SOURCES CONFIGURE_DEPENDS ${GW_RTL}/*.v ${GW_RTL}/*.vh ${GW_RTL}/vendor/*.v ${GW_HOST}/*.v)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${GW_SOURCES})
+
+# What each model is trained on, the test's program and its arguments, one or more; a model without a line has no profile
+set(gw_train_gw_model "test_gw_harness")
+set(gw_train_gw_model_quick "test_gw_zoom_quick tref" "test_gw_serial_quick refused")
+
+set(gw_profile "")
+set(gw_profiles "")
+if(GW_PROFILE_DIR AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+  execute_process(COMMAND ${GW_VERILATOR} --version OUTPUT_VARIABLE gw_key)
+  string(APPEND gw_key "${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION} ${CMAKE_SYSTEM_PROCESSOR}\n")
+  foreach(f ${CMAKE_CURRENT_LIST_FILE} ${GW_SOURCES} ${GW_HOST}/../models/eg_phy_bram32k.v)
+    file(SHA256 ${f} gw_hash)
+    get_filename_component(f ${f} NAME)
+    string(APPEND gw_key "${f} ${gw_hash}\n")
+  endforeach()
+  string(SHA256 gw_key "${gw_key}")
+  string(SUBSTRING ${gw_key} 0 16 gw_key)
+  set(gw_profile ${GW_PROFILE_DIR}/${gw_key})
+  execute_process(COMMAND ${CMAKE_CXX_COMPILER} --print-prog-name=llvm-profdata OUTPUT_VARIABLE gw_profdata
+    OUTPUT_STRIP_TRAILING_WHITESPACE)
+elseif(GW_PROFILE_DIR)
+  message(STATUS "gateware model: no profile, ${CMAKE_CXX_COMPILER_ID} isn't clang")
+endif()
+
 foreach(m gw_model gw_model_quick)
   set(gw_ms 125000)
   set(gw_define "")
-  if(m STREQUAL gw_model_quick)
+  if(NOT m STREQUAL gw_model)
     set(gw_ms ${GW_QUICK_MS})
     set(gw_define "-DQUICK_MS=17'd${gw_ms}")
   endif()
   add_library(${m} STATIC ${GW_HOST}/gw_model.cpp)
   target_compile_definitions(${m} PRIVATE GW_MS_CLOCKS=${gw_ms})
+  set(gw_list ${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/${m}.dir/Vfh_host.dir/Vfh_host_copy.cmake)
+  foreach(f ${GW_SOURCES})
+    if(EXISTS ${gw_list} AND ${f} IS_NEWER_THAN ${gw_list})
+      file(REMOVE ${gw_list})
+    endif()
+  endforeach()
   target_include_directories(${m} PUBLIC ${GW_HOST})
   target_include_directories(${m} SYSTEM PRIVATE ${VERILATOR_ROOT}/include ${VERILATOR_ROOT}/include/vltstd)
   verilate(${m} SOURCES ${GW_HOST}/fh_host.v ${GW_HOST}/../models/eg_phy_bram32k.v TOP_MODULE fh_host PREFIX Vfh_host
     VERILATOR_ARGS -Wall --quiet -y ${GW_RTL} -y ${GW_RTL}/vendor -I${GW_RTL}
     -GBUILD=${GW_BUILD_ID} ${gw_define})
+  if(NOT GW_MODEL_ALL)
+    set_target_properties(${m} PROPERTIES EXCLUDE_FROM_ALL ON)
+  endif()
+
+  if(NOT gw_profile OR NOT gw_train_${m})
+    continue()
+  endif()
+  set(gw_file ${gw_profile}/${m}.profdata)
+  get_target_property(gw_generated ${m} SOURCES)
+  list(FILTER gw_generated INCLUDE REGEX "/Vfh_host\\.dir/")
+  if(GW_PROFILE_RECORD)
+    set_property(SOURCE ${gw_generated} APPEND PROPERTY COMPILE_OPTIONS -fprofile-generate)
+    target_link_options(${m} INTERFACE -fprofile-generate)
+    set(gw_raws "")
+    foreach(run ${gw_train_${m}})
+      list(LENGTH gw_raws n)
+      set(raw ${CMAKE_CURRENT_BINARY_DIR}/${m}_${n}.profraw)
+      separate_arguments(run)
+      list(POP_FRONT run exe)
+      add_custom_command(OUTPUT ${raw} COMMAND ${CMAKE_COMMAND} -E env LLVM_PROFILE_FILE=${raw}
+        python3 -c "import subprocess, sys; sys.exit(subprocess.run(sys.argv[1:], timeout=300).returncode)"
+        $<TARGET_FILE:${exe}> ${run} DEPENDS ${exe} VERBATIM)
+      list(APPEND gw_raws ${raw})
+    endforeach()
+    # Renamed when complete: a file there is always a whole one
+    add_custom_command(OUTPUT ${gw_file} COMMAND ${CMAKE_COMMAND} -E make_directory ${gw_profile}
+      COMMAND ${gw_profdata} merge -o ${gw_file}.new ${gw_raws} COMMAND ${CMAKE_COMMAND} -E rename ${gw_file}.new ${gw_file}
+      DEPENDS ${gw_raws} VERBATIM)
+    list(APPEND gw_profiles ${gw_file})
+  elseif(EXISTS ${gw_file})
+    set_property(SOURCE ${gw_generated} APPEND PROPERTY COMPILE_OPTIONS -fprofile-use=${gw_file})
+    message(STATUS "gateware model: ${m} with its profile ${gw_file}")
+  else()
+    message(STATUS "gateware model: ${m} has no profile yet: ${gw_file}")
+  endif()
 endforeach()
+if(gw_profiles)
+  add_custom_target(gw_profile DEPENDS ${gw_profiles})
+endif()

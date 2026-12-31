@@ -7,6 +7,7 @@
 #include "gd32f303.h"
 #include "layout.h"
 #include "slots.h"
+#include "stage0_board.h"
 
 extern uint32_t _estack;
 void stage0_reset(void);

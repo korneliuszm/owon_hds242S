@@ -1,30 +1,4 @@
-# FreeHDS for the Owon HDS242S
-
-[Polska wersja README](README.pl.md)
-
-> [!NOTE]
-> **This repository is a fork of [jlpoltrack/FreeHDS](https://github.com/jlpoltrack/FreeHDS)** (GPL-3.0), which adds the
-> **Owon HDS242S V12 board** (GD32F303VGT6, 1 MB flash, stock firmware V11/V12). It is kept in step with upstream
-> (`upstream` remote); the HDS25S build stays byte-identical to upstream's. FreeHDS in turn follows
-> [OpenOSC](https://github.com/bve/OpenOSC) (UI and SCPI), without copying its firmware code. See [NOTICE.md](NOTICE.md) for
-> provenance and licences.
-
-**What this fork adds** (all under [`hds242s/`](hds242s/README.md) and `-DFREEHDS_BOARD=HDS242S_V12`):
-
-- A V12 flash layout (stage 0 at `0x0800D000`, main image `0x0800D800`, loader slots in flash bank 0; Owon's bootloader,
-  flag page, unit record and calibration are never written) and a V12 build of the emulator and tools.
-- A fix for the V12 FPGA's frame format (at most 8192 run-length entries per frame) and for its deep read (register `4E`
-  raised only after `11=1` repeated every ms), with the UART decode verified on hardware.
-- A first-install bundle (data-flash backup, install over SWD, way back to stock) and notes on the V12.1 flash map and
-  Owon's `Scope.upp` format.
-- Status: runs on one HDS242S unit; USB works after removing U25 on that unit. Not ported: the browser flasher.
-
-Build and details: [hds242s/README.md](hds242s/README.md). Everything below is upstream FreeHDS's README, still true
-for the common code.
-
----
-
-# FreeHDS (upstream README)
+# FreeHDS
 
 Open-source replacement firmware for Owon's HDS25, HDS242 and HDS272 (with or without the generator, S): handheld
 oscilloscopes with a multimeter (GD32F303VET6 MCU, Anlogic EG4X20 FPGA). It replaces Owon's application and leaves Owon's bootloader and the unit's
@@ -47,14 +21,14 @@ refuses to install on them ([docs/models.md](docs/models.md)). Open checks: [doc
 > Owon's packages for the other models to their updater ([docs/models.md](docs/models.md)), so the only way back
 > is the full flash backup you take over SWD before the first install (a debug probe and the case open; see
 > [Install, update, restore](#install-update-restore)). FreeHDS never writes Owon's bootloader or the unit's
-> per-unit record (serial, calibration).
+> per-unit record (serial, calibration); [keep a copy of it](docs/user-guide.md#keep-a-copy-of-the-calibration) too.
 
 | | |
 |---|---|
 | ![Scope with UART decode](docs/images/scope-decode.png) | ![Meter](docs/images/meter.png) |
 | ![Generator](docs/images/gen.png) | ![Settings menu](docs/images/menu-root.png) |
 
-*(Rendered by the host build from mock data.)*
+*(Screenshots of an HDS242S with FreeHDS 0.26.0; the scope screen with Thin trace on.)*
 
 ## Custom FPGA gateware
 
@@ -64,15 +38,15 @@ HDS25S.** Run on an HDS242S on 2026-12-20:
 
 - **Records:** up to 65,536 samples with one channel and 32,768 each with two, against 8,000 each
 - **Triggers:** pulse width, runt, window, slope, timeout and Nth edge beside the edge (rising, falling or either), holdoff up to 1 s, noise reject and low-frequency reject
-- **High resolution:** averages neighbouring samples for less noise
+- **High resolution:** averages neighbouring samples for less noise, and since 0.26.0 filters out most of the false signals that sampling makes of faster ones
 - **Captures:** up to 7,500 a second, all of them on the screen; persistence keeps what the trace has reached until you clear it
 - **Install:** by the scope itself, without opening the case again. Owon's design stays in the FPGA's flash as a fallback, and
   Settings > System > FPGA image > Restore Stock brings it back
 
 - **Averaging** (2x to 32x) and **segmented memory** (2 to 200 records of one trigger each)
 - **UART trigger** (from 0.24.0): on a byte, the Nth after a pause, a start or stop bit, a parity or framing error
-
-Planned: an I2C trigger.
+- **I2C trigger** (from 0.26.0): on a START or STOP, an address, a data byte or a missing acknowledge
+- **Thin trace** (from 0.25.0): one pixel instead of three, the default since 0.26.0
 
 ![Owon's FPGA design and FreeHDS's compared](docs/images/gateware-vs-stock.svg)
 
@@ -88,7 +62,7 @@ With Owon's FPGA design, as released:
   decode. OpenOSC's key scheme.
 - **Meter:** voltage, current, resistance, continuity, diode, capacitance, frequency; hold, auto hold, relative,
   min/max/average, a trend from 10 s to 1 h, a 4-20 mA loop view, amperes from a current clamp, a limit alarm. Current is never selected unasked.
-- **Generator** (the S models): every shape to 25 MHz (above a few MHz square, pulse, ramp and triangle lose their form); the output always starts off.
+- **Generator** (the S models): sine to 25 MHz, square and pulse to 10 MHz, ramp and triangle to 1 MHz; the output always starts off.
 - **Connectivity:** OpenOSC's SCPI over USB (also a read-only drive with screenshots and a serial port, for zoyi_gui)
   and over BLE through an ESP32-C3 inside the case. Every setting has a command. Fyfar's
   [OpenOSC Panel](https://github.com/Fyfar/openosc-panel) works with it as built from the fork
@@ -105,9 +79,11 @@ one runs, drives its registers and draws everything else into the 320x240 frame.
 |---|---|
 | `0x08000000` | Owon's bootloader (never written) |
 | `0x0800C800` | Stage 0 (1.3 KB) |
-| `0x0800D000` | Main image (313 KB of 382 KB) |
+| `0x0800D000` | Main image (336 KB of 382 KB) |
 | `0x0806C800` | Loader slots A and B (32 KB each, the loader 23 KB), then the commit record |
 | `0x0807D000` | Owon's per-unit pages: serial, calibration (never written) |
+
+(A newer HDS242S with a 1 MB MCU has [other addresses](docs/models.md#the-1-mb-boards); the same `app.bin` serves it.)
 
 Settings and screenshots live in the SPI data flash, above stock's 7 MB volume.
 
@@ -117,7 +93,8 @@ The first install needs a debug probe (an RP2040 with debugprobe, or a J-Link) o
 install image ([wiring and backups](docs/hardware/README.md)):
 
     cmake -S . -B build && cmake --build build         # CMake 3.25+, Arm GNU Toolchain 15.3.Rel2
-    tools/re/mcuflash.py write-app build/install.bin
+    python3 tools/re/backup.py                         # to out/backup/<unit ID>/: write-app wants it
+    tools/re/mcuflash.py write-app build/install.bin   # install-1mb.bin on a 1 MB MCU
 
 Or from Chrome or Edge without Python or downloads: the browser flasher (https://jlpoltrack.github.io/FreeHDS/;
 `flasher/`, [docs/web-flasher.md](docs/web-flasher.md)) carries the latest release, installs it with a CMSIS-DAP probe
@@ -132,7 +109,7 @@ The same environment runs the everyday tools in `tools/host/`: `hds.py` (status,
 command) and `oscm.py` (screenshots, keys, log).
 
 Hold F1 at power-on to stay in the loader. Back to stock from your own backup (Owon's code is never in this repository):
-`tools/re/mcuflash.py restore-app out/firmware/gd32f303-flash-a.bin --force`.
+`tools/re/mcuflash.py restore-app out/backup/<unit ID>/gd32f303-flash-a.bin --force`.
 
 ## Documentation
 

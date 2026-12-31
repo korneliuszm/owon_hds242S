@@ -6,8 +6,8 @@
 #include "battery.h"
 #include "beep.h"
 #include "board.h"
+#include "boardmap.h"
 #include "decode_scpi.h"
-#include "dlog_app.h"
 #include "res.h"
 #include "deepread.h"
 #include "frame.h"
@@ -17,11 +17,6 @@
 #include "genwave.h"
 #include "gwinstall.h"
 #include "hot.h"
-#ifdef BOARD_HDS242S_V12
-#include "fft_app.h"
-#include "xy_app.h"
-#include "mbdiag.h"
-#endif
 #include "ui/gen_screen.h"
 #include "keys.h"
 #include "lcd.h"
@@ -36,7 +31,6 @@
 #include "selfcal.h"
 #include "selfcal_ui.h"
 #include "settings.h"
-#include "ui/fonts.h"
 #include "ui/menu_scope.h"
 #include "ui/scope_screen.h"
 #include "ui_time.h"
@@ -52,12 +46,11 @@
 #define CHECK_MS 10U     // look for changes this often
 #define MEAS_MS 500U     // measurement panel refresh
 #define TOAST_MS 1500U
-#define DECODE_FROM_BOOT_MS 4000U  // V12: no decode capture before this (below)
 #define SER_WAIT_MS 3000U  // the UART trigger, Auto baud, Normal: this long without a trigger, then a hint
 #define DECODE_MS 500U   // a decode capture this often while a protocol is chosen (each stops acquisition briefly)
 #define LIST_X0 80       // running: decoded frames listed from here (columns) or, if longer, the tag's end,
 #define LIST_GAP 2       // one box per frame,
-#define LIST_W 21        // wide enough for "4F" or "50W"; wider where the text is ("ID123", "114" in decimal)
+#define LIST_W 21        // wide enough for "4F" or "50W"; wider where the text is ("ID123")
 #define COUNTS_PER_DIV 25
 
 static ui_menu_t menu;
@@ -65,7 +58,7 @@ static ui_scope_view_t view;
 static uint64_t shown;  // gfx_view_hash of the view last drawn
 static bool force = true;
 static uint32_t last_draw, last_check, last_meas, last_decode, toast_until;
-static uint32_t decode_gap = DECODE_MS;  // between decode captures (V12: grows with their time)
+static uint32_t decode_gap = DECODE_MS;  // between decode captures: on the 1 MB board it grows with the time they take
 static uint32_t cards_start;  // the F-key or arrow that brought the cards up
 static bool cards_on;         // a latch, not a deadline (no wrap); fill() copies it into the view it clears
 #define CARDS_MS 4000U
@@ -82,13 +75,6 @@ static void cards_key(int key, uint32_t now) {
     }
 }
 static bool dec_running = true;
-#ifdef BOARD_HDS242S_V12
-static bool fft_keys(void);
-static bool fft_focus;  // the FFT view is shown and owns the arrows (F1-F3 hand them back to Scale, Position and Trigger)
-#endif
-#ifndef BOARD_HDS242S_V12
-#define fft_keys() false
-#endif
 static const char *about_text;
 static bool confirm;  // the message box asks Restore defaults: F1 does it, any other key cancels
 
@@ -126,7 +112,7 @@ static const struct {
     {UI_MEAS_MIN, "Min", OSCFMT_MIN, "V"},       {UI_MEAS_MEAN, "Mean", OSCFMT_AVERAGE, "V"},
     {UI_MEAS_RMS, "RMS", OSCFMT_RMS, "V"},       {UI_MEAS_RISE, "Rise", OSCFMT_RTIME, "s"},
     {UI_MEAS_FALL, "Fall", OSCFMT_FTIME, "s"},
-    {UI_MEAS_COUNTER, "Ctr", OSCFMT_FREQ, "Hz"},  {UI_MEAS_DUTY, "Duty", OSCFMT_DUTY, "%"},  // 2026-12-01
+    {UI_MEAS_COUNTER, "Counter", OSCFMT_FREQ, "Hz"}, {UI_MEAS_DUTY, "Duty", OSCFMT_DUTY, "%"},  // 2026-12-01
     {UI_MEAS_AMP, "Amp", OSCFMT_VAMP, "V"},  // 2026-12-04
 };
 #define MEAS_N (sizeof MEAS / sizeof MEAS[0])
@@ -228,6 +214,8 @@ static uint8_t ref_slot;  // Reference > Slot: where Save and Clear go, 0-3
 
 static int ch_of(uint16_t id) { return id >= UI_CH2_ON && id <= UI_CH2_FINE ? 2 : 1; }
 
+static int32_t op_get(uint16_t id);
+
 // Trigger, Type UART: its own rows
 static bool ser_row(uint16_t id) { return id >= UI_SER_EVENT && id <= UI_SER_IDLE; }
 SLOW static int32_t ser_get(uint16_t id) {
@@ -275,7 +263,102 @@ SLOW static const char *ser_text(uint16_t id) {
     return s.ascii && s.value > ' ' && s.value < 0x7F ? t : NULL;
 }
 
-// The top bar's words in place of the level while the UART trigger can't do its work, and the toast that says why
+// Type I2C's
+static bool i2c_row(uint16_t id) { return id >= UI_I2C_SDA && id <= UI_I2C_ACK; }
+SLOW static int32_t i2c_get(uint16_t id) {
+    struct scope_i2c s;
+    scope_i2c(&s);
+    switch (id) {
+    case UI_I2C_SDA: return decode_sda() - 1;
+    case UI_I2C_EVENT: return s.event;
+    case UI_I2C_ADDR: return s.addr_mask ? s.addr : UI_I2C_ADDR_ANY;
+    case UI_I2C_DIR: return s.dir;
+    case UI_I2C_QUAL: return s.mask || s.mask2 ? s.qual + 1 : 0;
+    case UI_I2C_DATA: return s.mask2 ? s.value2 : s.value;
+    case UI_I2C_BYTE: return s.nth;
+    default: return s.ack;
+    }
+}
+
+// A value set here is a whole one, and alone: a host's masks and its second byte go with it
+SLOW static void i2c_set(uint16_t id, int32_t v) {
+    struct scope_i2c s;
+    if (v == i2c_get(id)) return;
+    scope_i2c(&s);
+    switch (id) {
+    case UI_I2C_SDA: decode_set_sda((int)v + 1); return;  // the decoder's and the trigger's (sertrig.c)
+    case UI_I2C_EVENT: s.event = (uint8_t)v; break;
+    case UI_I2C_ADDR:
+        s.addr_mask = v < UI_I2C_ADDR_ANY ? 0x7FU : 0U;
+        s.addr = (uint8_t)(v & s.addr_mask);
+        break;
+    case UI_I2C_DIR: s.dir = (uint8_t)v; break;
+    case UI_I2C_QUAL:
+        if (!v) s.mask = s.mask2 = 0;
+        else if (!s.mask && !s.mask2) s.mask = 0xFFU;
+        s.qual = (uint8_t)(v ? v - 1 : 0);
+        break;
+    case UI_I2C_DATA:
+        s.value = (uint8_t)v, s.mask = 0xFFU;
+        s.value2 = s.mask2 = 0;
+        break;
+    case UI_I2C_BYTE: s.nth = (uint16_t)v; break;
+    default: s.ack = (uint8_t)v; break;
+    }
+    scope_set_i2c(&s);
+}
+
+SLOW static bool i2c_enabled(uint16_t id) {
+    struct scope_i2c s;
+    scope_i2c(&s);
+    if (id == UI_I2C_SDA || id == UI_I2C_EVENT) return true;
+    if (id == UI_I2C_ADDR || id == UI_I2C_DIR) return s.event >= SCOPE_IE_ADDRESS;
+    if (id == UI_I2C_ACK) return s.event == SCOPE_IE_ADDRESS || s.event == SCOPE_IE_DATA;
+    return s.event == SCOPE_IE_DATA && (id != UI_I2C_DATA || s.mask || s.mask2);
+}
+
+// A value in hex, or where some of its bits don't matter in binary with x for those: 7 or 8 of them
+SLOW static char *masked(char *o, uint8_t v, uint8_t mask, unsigned bits) {
+    if (mask == (1U << bits) - 1U) {
+        *o++ = "0123456789ABCDEF"[v >> 4];
+        *o++ = "0123456789ABCDEF"[v & 15U];
+    } else {
+        while (bits--) *o++ = mask >> bits & 1U ? (char)('0' + (v >> bits & 1U)) : 'x';
+    }
+    *o = 0;
+    return o;
+}
+
+// Any, and what a host set that the digits can't show
+SLOW static const char *i2c_text(uint16_t id) {
+    static char t[20];
+    struct scope_i2c s;
+    scope_i2c(&s);
+    if (id == UI_I2C_BYTE) return s.nth ? NULL : "Any";
+    if (id == UI_I2C_ADDR) {
+        if (!s.addr_mask) return "Any";
+        if (s.addr_mask == 0x7FU) return NULL;
+        masked(t, s.addr, s.addr_mask, 7);
+        return t;
+    }
+    if (id != UI_I2C_DATA) return NULL;
+    if (!s.mask2 && !s.mask) return "Any";
+    if (!s.mask2 && s.mask == 0xFFU) return NULL;
+    char *e = masked(t, s.value, s.mask, 8);
+    if (!s.mask2) return t;
+    *e++ = ' ';
+    masked(e, s.value2, s.mask2, 8);
+    return t;
+}
+
+// Type's step past I2C while CH2, its second line, is off
+SLOW static int32_t i2c_step(int32_t v) {
+    if (v != SCOPE_TK_I2C || !scope_can_i2c() || scope_i2c_both()) return v;
+    toast("I2C needs CH2 on", "", board_millis());
+    return op_get(UI_TRIG_KIND) == SCOPE_TK_SERIAL ? SCOPE_TK_EDGE : SCOPE_TK_SERIAL;
+}
+
+// The top bar's words in place of the level while the UART or I2C trigger can't do its work, and the toast that says why
 SLOW static const char *ser_warning(const char **why) {
     static const char *const words[SCOPE_SER_STATES] = {NULL, "No baud", "Too fast", "No parity"};
     static const char *const whys[SCOPE_SER_STATES] = {NULL, "No baud rate yet: start edge triggers",
@@ -283,6 +366,10 @@ SLOW static const char *ser_warning(const char **why) {
                                                        "No parity set in Decode: no triggers"};
     struct scope_trigger t;
     scope_trigger(&t);
+    if (t.kind == SCOPE_TK_I2C && !scope_i2c_both()) {
+        if (why) *why = "CH2 is off: CH1's falling edge triggers";
+        return "CH2 off";
+    }
     enum scope_serial_state st = t.kind == SCOPE_TK_SERIAL ? scope_serial_state(NULL) : SCOPE_SER_OK;
     if (why) *why = whys[st];
     return words[st];
@@ -316,6 +403,7 @@ SLOW static void ser_warn(uint32_t now) {
 }
 
 static int32_t op_get(uint16_t id) {
+    if (i2c_row(id)) return i2c_get(id);
     struct scope_channel c;
     struct scope_trigger t;
     struct scope_info si;
@@ -382,12 +470,6 @@ static int32_t op_get(uint16_t id) {
     case UI_TRGOUT_LEVEL: return (int32_t)trigout_level();
     case UI_TRGOUT_INVERT: return trigout_inverted();
     case UI_DEC_VIEW: return dec_table;
-    case UI_DEC_LOG: return dlog_app_on();
-#ifdef BOARD_HDS242S_V12
-    case UI_FFT_SHOW: case UI_FFT_SOURCE: case UI_FFT_WINDOW: case UI_FFT_POINTS: case UI_FFT_UNIT: case UI_FFT_REF:
-    case UI_FFT_RANGE: case UI_FFT_MARKER: return fft_app_get((enum fft_field)(id - UI_FFT_SHOW));
-    case UI_XY_MODE: case UI_XY_FREQ: case UI_XY_RES: return xy_app_get((enum xy_field)(id - UI_XY_MODE));
-#endif
     case UI_MEAS_SOURCE: return meas_both ? 2 : meas_ch - 1;  // CH1, CH2, Both
     case UI_DISP_READOUTS: return readouts;
     case UI_GEN_OUTPUT: return gen_is_on();
@@ -400,12 +482,12 @@ static int32_t op_get(uint16_t id) {
     case UI_DEC_PROTO: return decode_proto();
     case UI_DEC_SOURCE: return decode_source() - 1;
     case UI_DEC_INPUT: return decode_rx();
-    case UI_DEC_RADIX: return decode_radix();
+    case UI_DEC_FORMAT: return decode_ascii();
     case UI_DEC_BAUD:
         for (int i = 0; i < UI_BAUD_N; i++) {
             if (ui_baud_rates[i] == (long)decode_baud()) return i;
         }
-        return UI_CHOICE_CUSTOM;  // numeric baud from SCPI
+        return 0;  // a rate set over SCPI that the list lacks: shown as Auto
     case UI_DEC_BITRATE:
         for (int i = 0; i < UI_CAN_RATE_N; i++) {
             if (ui_can_rates[i] == (long)decode_baud()) return i;
@@ -466,6 +548,10 @@ SLOW static void op_set(uint16_t id, int32_t v) {
         ser_set(id, v);
         return;
     }
+    if (i2c_row(id)) {
+        i2c_set(id, v);
+        return;
+    }
     switch (id) {
     case UI_CH2_ON: scope_set_display(2, v != 0); break;
     case UI_CH1_VDIV: case UI_CH2_VDIV: vdiv_row(id, v); break;
@@ -518,13 +604,15 @@ SLOW static void op_set(uint16_t id, int32_t v) {
     case UI_TRIG_SOURCE: set_trig_source((int)v); break;
     case UI_TRIG_EDGE: scope_set_edge((enum scope_edge)v); break;
     case UI_TRIG_LEVEL: scope_set_trigger_mv((int)v); break;
-    case UI_TRIG_SWEEP: scope_choose_sweep((enum scope_sweep)v); break;
+    case UI_TRIG_SWEEP: scope_menu_sweep((enum scope_sweep)v); break;
     case UI_TRIG_COUPLING: scope_set_coupling((enum scope_trig_coupling)v); break;
     case UI_TRIG_SAVE: scope_ui_set_single_save(v != 0); break;
     case UI_TRIG_KIND:  // refused under stock's gateware, which shows no Type row
         if (op_get(UI_TRIG_SOURCE) == 2 && v != SCOPE_TK_EDGE && v != SCOPE_TK_NTH)  // Gen's two: each the other's neighbour
             v = op_get(id) == SCOPE_TK_EDGE ? SCOPE_TK_NTH : SCOPE_TK_EDGE;
-        scope_set_trig_kind((enum scope_trig_kind)v);
+        v = i2c_step(v);
+        if (v == SCOPE_TK_I2C) scope_pick_i2c();
+        else scope_set_trig_kind((enum scope_trig_kind)v);
         trig_rows();
         break;
     case UI_TRIG_LEVEL2: scope_set_trigger2_uv((int64_t)v * 1000); break;
@@ -539,21 +627,6 @@ SLOW static void op_set(uint16_t id, int32_t v) {
     case UI_TRGOUT_LEVEL: refused(trigout_set_level((unsigned)v)); break;
     case UI_TRGOUT_INVERT: refused(trigout_set_inverted(v != 0)); break;
     case UI_DEC_VIEW: scope_ui_set_dec_table(v != 0); break;
-    case UI_DEC_LOG:
-        if (!dlog_app_set(v != 0, board_millis())) toast("Log: no flash", "", board_millis());
-        break;
-#ifdef BOARD_HDS242S_V12
-    case UI_FFT_SHOW: case UI_FFT_SOURCE: case UI_FFT_WINDOW: case UI_FFT_POINTS: case UI_FFT_UNIT: case UI_FFT_REF:
-    case UI_FFT_RANGE: case UI_FFT_MARKER:
-        fft_app_set((enum fft_field)(id - UI_FFT_SHOW), (int)v);
-        if (id == UI_FFT_SHOW && v) xy_app_cancel(), fft_app_set(FFT_F_SHOW, 1);  // one view at a time
-        if (id == UI_FFT_SHOW) fft_focus = v != 0;
-        break;
-    case UI_XY_MODE: case UI_XY_FREQ: case UI_XY_RES:
-        if (!xy_app_set((enum xy_field)(id - UI_XY_MODE), (int)v)) toast("Not now: Gen Out or scope busy", "", board_millis());
-        if (id == UI_XY_MODE) fft_focus = false;
-        break;
-#endif
     case UI_MEAS_SOURCE:
         meas_both = v == 2;
         if (v < 2) meas_ch = (uint8_t)(v + 1);
@@ -562,7 +635,7 @@ SLOW static void op_set(uint16_t id, int32_t v) {
     case UI_DISP_READOUTS: readouts = v != 0; break;
     case UI_GEN_OUTPUT: gen_output(v != 0); break;
     case UI_GEN_SHAPE:
-        if (v >= GEN_SINE && v < GEN_SHAPES) gen_ui_shape((enum gen_shape)v);  // the output stays, as on the generator screen
+        if (v >= GEN_SINE && v <= GEN_ARB) gen_ui_shape((enum gen_shape)v);  // the output stays, as on the generator screen
         break;
     case UI_GEN_WAVE:  // User with no table loaded is refused
         if (v == GENWAVE_USER) gen_set_user();
@@ -575,9 +648,9 @@ SLOW static void op_set(uint16_t id, int32_t v) {
     case UI_DEC_PROTO: decode_set_proto((enum decode_proto)v); last_decode = 0; break;
     case UI_DEC_SOURCE: decode_set_source((int)v + 1); last_decode = 0; break;
     case UI_DEC_INPUT: decode_set_rx(v != 0); last_decode = 0; break;
+    case UI_DEC_FORMAT: decode_set_ascii(v != 0); break;
     case UI_DEC_BAUD: decode_set_baud((uint32_t)ui_baud_rates[v]); last_decode = 0; break;
     case UI_DEC_BITRATE: decode_set_baud((uint32_t)ui_can_rates[v]); last_decode = 0; break;
-    case UI_DEC_RADIX: decode_set_radix((enum decode_radix)v); force = true; break;  // the last decode, shown again
     default: break;
     }
 }
@@ -596,13 +669,6 @@ static void auto_toggle(uint32_t now);
 
 SLOW static void op_action(uint16_t id) {
     char buf[40];
-#ifdef BOARD_HDS242S_V12
-    if (id == UI_DEC_DIAG) {
-        menu.depth = 0;
-        mb_open();
-        return;
-    }
-#endif
     if (id == UI_AN_AUTOSET) {
         menu.depth = 0;
         auto_toggle(board_millis());
@@ -651,6 +717,7 @@ static bool op_enabled(uint16_t id) {
     if (meas_row(id) >= 0) return true;
     if (id == UI_CH1_FINE || id == UI_CH2_FINE) return scope_can_fine();
     if (ser_row(id)) return ser_enabled(id);
+    if (i2c_row(id)) return i2c_enabled(id);
     if (id == UI_DISP_INTERP) return scope_can_sinc();  // a case more made the switch a table, 0.3 KB larger
     if (id == UI_DISP_THIN) return scope_can_thin();
     switch (id) {
@@ -662,28 +729,16 @@ static bool op_enabled(uint16_t id) {
     case UI_CH2_ON: case UI_CH1_VDIV: case UI_CH2_VDIV: case UI_TB_SCALE: case UI_TRIG_EDGE:
     case UI_TRIG_SWEEP: case UI_TRIG_SAVE: case UI_DISP_READOUTS: case UI_SYS_BRIGHTNESS: case UI_SYS_ABOUT:
     case UI_GEN_OUTPUT: case UI_SYS_DIM: case UI_SYS_AUTOOFF: case UI_SYS_DEFAULTS: case UI_SYS_WAKE: case UI_SYS_SCHEME:
-    case UI_GEN_AMP: case UI_GEN_OFFSET: case UI_GEN_SHAPE: case UI_DEC_PROTO:
+    case UI_GEN_FREQ: case UI_GEN_AMP: case UI_GEN_OFFSET: case UI_GEN_SHAPE: case UI_DEC_PROTO:
         return true;
     case UI_GEN_LOAD: return !gen_levels_fixed();
     case UI_GEN_WAVE: return gen_shape_now() == GEN_ARB;
-    case UI_GEN_FREQ: return gen_shape_now() != GEN_TIMED;  // its times are set on the generator screen
-#ifdef BOARD_HDS242S_V12
-    case UI_DEC_DIAG: return decode_proto() == DECODE_MODBUS;
-#endif
-    case UI_DEC_VIEW: case UI_DEC_LOG: return decode_proto() != DECODE_OFF;
-#ifdef BOARD_HDS242S_V12
-    case UI_FFT_SHOW: case UI_FFT_WINDOW: case UI_FFT_POINTS: case UI_FFT_UNIT: case UI_FFT_MARKER: return true;
-    case UI_FFT_SOURCE: return ch2_on() || fft_app_get(FFT_F_SOURCE) == 1;
-    case UI_FFT_REF: return fft_app_get(FFT_F_UNIT) == 0;
-    case UI_FFT_RANGE: return fft_app_get(FFT_F_UNIT) == 1;
-    case UI_XY_MODE: return true;
-    case UI_XY_FREQ: case UI_XY_RES: return xy_app_get(XY_F_MODE) == XY_TESTER;
-#endif
+    case UI_DEC_VIEW: return decode_proto() != DECODE_OFF;
     case UI_DEC_SOURCE: return decode_proto() != DECODE_OFF && (!decode_has_input(decode_proto()) || decode_rx());
     case UI_DEC_INPUT: return decode_has_input(decode_proto());
+    case UI_DEC_FORMAT: return decode_is_uart(decode_proto()) && !dec_table;
     case UI_DEC_BAUD: return decode_has_baud(decode_proto()) && decode_proto() != DECODE_CAN;
     case UI_DEC_BITRATE: return decode_proto() == DECODE_CAN;
-    case UI_DEC_RADIX: return decode_is_uart(decode_proto());
     case UI_TRIG_SOURCE: return ch2_on() || scope_can_trgout();
     case UI_MEAS_SOURCE: return ch2_on();
     case UI_CH1_PROBE: case UI_CH2_PROBE: case UI_DISP_CURSORS: case UI_AN_HOME: case UI_AN_LEVEL50: case UI_AN_AUTOSET:
@@ -751,6 +806,7 @@ static const char *op_text(uint16_t id) {
         return sk_vdiv_fine(&c) ? sk_vdiv_name(&c) : NULL;
     }
     if (ser_row(id)) return ser_text(id);
+    if (i2c_row(id)) return i2c_text(id);
     if (id != UI_TB_SCALE) return NULL;
     scope_info(&si);
     return timebase_is_fine(si.timebase) ? sk_timebase_name(si.timebase) : NULL;
@@ -911,15 +967,6 @@ static void fill_decode(ui_scope_view_t *v, bool live) {
             *o = 0;
         }
     }
-    char rec[12];
-    dlog_app_text(rec, sizeof rec);
-    if (rec[0]) {  // "REC 1234": frames kept so far
-        size_t at = strlen(v->decode);
-        if (at + 1U + strlen(rec) < sizeof v->decode) {
-            v->decode[at] = ' ';
-            strcpy(v->decode + at + 1U, rec);
-        }
-    }
     v->dec_colour = ui_channel_colour(decode_has_input(p) && !decode_rx() ? 1 : decode_source());  // CH1 - CH2: CH1's
     if (dec_table) {
         fill_table(v, &s);
@@ -946,6 +993,8 @@ static void fill_decode(ui_scope_view_t *v, bool live) {
         } else {
             d->x0 = (int16_t)l[i].x0;
             d->x1 = (int16_t)l[i].x1;
+            // An I2C address in a box too narrow for its R or W: the address alone
+            if (p == DECODE_I2C && gfx_text_width(d->text, &font_small) + 2 > d->x1 - d->x0 + 1) d->text[2] = 0;
         }
         nl++;
         d->error = (l[i].flags & (DEC_F_FRAMING | DEC_F_PARITY)) != 0;
@@ -1063,110 +1112,6 @@ SLOW static void fill_segments(ui_scope_view_t *v) {
     strncat(v->seg, num, sizeof v->seg - strlen(v->seg) - 1U);
 }
 
-#ifdef BOARD_HDS242S_V12
-static bool fft_keys(void) { return fft_focus && fft_app_get(FFT_F_SHOW); }
-
-// The FFT view's readouts and column heights from fft_app.c
-static void fft_level_text(char *o, const struct fft_info *i, float db, float volts) {
-    if (i->db) {
-        int32_t t = (int32_t)(db * 10.0f + (db < 0 ? -0.5f : 0.5f));
-        ui_fmt_fixed(o, t, 1);
-        strcat(o, "dBV");
-    } else {
-        ui_fmt_si_short(o, volts, "V");
-    }
-}
-
-static void fill_fft(ui_scope_view_t *v) {
-    if (!fft_app_get(FFT_F_SHOW)) return;
-    struct fft_info i;
-    fft_app_info(&i);
-    ui_fft_t *f = &v->fft;
-    static const char *const wins[] = {"Hann", "Blackman", "Rect"};
-    f->on = true;
-    f->state = i.state == FFT_OK ? 1 : i.state == FFT_SLOW ? 2 : i.state == FFT_CH_OFF ? 3 : i.state == FFT_FAILED ? 4 : 0;
-    f->ch = i.ch;
-    f->manual = i.manual;
-    if (f->state != 1) {
-        v->fft.state = f->state;
-        return;
-    }
-    memcpy(f->h, i.h, sizeof f->h);
-    f->cur = i.cur;
-    char *o = f->tag;
-    ui_fmt_fixed(o, i.n, 0);
-    strcat(o, " ");
-    strcat(o, wins[i.win < 3U ? i.win : 0U]);
-    o = f->marker;
-    ui_fmt_si_short(o, i.cur_hz, "Hz");
-    strcat(o, " ");
-    fft_level_text(o + strlen(o), &i, i.cur_db, i.cur_v);
-    if (i.db) {
-        int32_t t = (int32_t)i.top;
-        ui_fmt_fixed(f->top, t, 0);
-        if (t > 0) {
-            memmove(f->top + 1, f->top, strlen(f->top) + 1);
-            f->top[0] = '+';
-        }
-        strcat(f->top, "dBV");
-        strcpy(f->step, "10dB/div");
-    } else {
-        ui_fmt_si_short(f->top, i.top, "V");
-        ui_fmt_si_short(f->step, i.top / 7.0f, "V");
-        strcat(f->step, "/div");
-    }
-    for (int k = 0; k < 5; k++) ui_fmt_si_short(f->axis[k], i.rate_hz * 0.5f * (float)k / 4.0f, "Hz");
-}
-#endif
-
-#ifdef BOARD_HDS242S_V12
-static void fill_xy(ui_scope_view_t *v) {
-    if (xy_app_get(XY_F_MODE) == XY_OFF) return;
-    struct xy_info i;
-    xy_app_info(&i);
-    ui_xy_t *p = &v->xy;
-    p->on = true;
-    p->tester = i.mode == XY_TESTER;
-    p->state = i.state == XY_OK ? 1 : i.state == XY_SLOW ? 2 : i.state == XY_CH_OFF ? 3 : i.state == XY_FAILED ? 4 : 0;
-    p->bits = i.bits;
-    p->seq = xy_app_rev();
-    if (!p->tester) {
-        strcpy(p->head, "X-Y  X: CH1  Y: CH2");
-        return;
-    }
-    static const char *const freqs[] = {"50Hz", "500Hz", "5kHz"};
-    static const char *const res[] = {"100" UI_OHM, "1k" UI_OHM, "2k" UI_OHM, "10k" UI_OHM, "100k" UI_OHM};
-    cat3(p->head, sizeof p->head, freqs[i.freq % XY_FREQS], "  R ", res[i.res % XY_RESISTORS]);
-    if (p->state != 1) return;
-    char *o = p->scale;
-    ui_fmt_si_short(o, i.v_div, "V");
-    strcat(o, " ");
-    ui_fmt_si_short(o + strlen(o), i.i_div, "A");
-    strcat(o, "/div");
-    const struct xy_result *r = &i.part;
-    o = p->value;
-    switch (r->part) {
-    case XY_PART_OPEN: strcpy(o, "Open"); break;
-    case XY_PART_SHORT: strcpy(o, "Short"); break;
-    case XY_PART_R: strcpy(o, "R "), ui_fmt_si_short(o + 2, r->r, UI_OHM); break;
-    case XY_PART_C: strcpy(o, "C "), ui_fmt_si_short(o + 2, r->c, "F"); break;
-    case XY_PART_L: strcpy(o, "L "), ui_fmt_si_short(o + 2, r->l, "H"); break;
-    case XY_PART_RC: case XY_PART_RL:
-        strcpy(o, "R ");
-        ui_fmt_si_short(o + 2, r->r, UI_OHM);
-        strcat(o, r->part == XY_PART_RC ? "  C " : "  L ");
-        ui_fmt_si_short(o + strlen(o), r->part == XY_PART_RC ? r->c : r->l, r->part == XY_PART_RC ? "F" : "H");
-        break;
-    case XY_PART_DIODE:
-        strcpy(o, "Diode");
-        if (r->vf_pos != 0) strcat(o, "  "), ui_fmt_si_short(o + strlen(o), r->vf_pos, "V");
-        if (r->vf_neg != 0) strcat(o, "  "), ui_fmt_si_short(o + strlen(o), r->vf_neg, "V");
-        break;
-    default: strcpy(o, "Check the wiring"); break;
-    }
-}
-#endif
-
 static void fill(ui_scope_view_t *v) {
     struct scope_info si;
     struct scope_trigger t;
@@ -1269,20 +1214,16 @@ static void fill(ui_scope_view_t *v) {
     v->trig_edge = t.edge;
     if (t.gen) copy(v->trig_level, sizeof v->trig_level, "Gen");
     else ui_scope_level_text(v->trig_level, t.level_uv);
-    const char *warn = t.kind == SCOPE_TK_SERIAL ? ser_warning(NULL) : NULL;
+    const char *warn = scope_kind_bus(t.kind) ? ser_warning(NULL) : NULL;
     if (warn) copy(v->trig_level, sizeof v->trig_level, warn);
     v->key_colour[0] = v->key_colour[1] = sk_channel() == 2 ? UI_CH2 : UI_CH1;
     v->key_colour[2] = t.gen ? UI_ACCENT : t.source == 2 ? UI_CH2 : UI_CH1;
     v->key_colour[3] = cu->on ? UI_PINK : 0;
-    v->key_sel = (dec_table && decode_proto() != DECODE_OFF) || fft_keys() ? 0 : (uint8_t)(sk_focus() + 1);  // the arrows' owner
+    v->key_sel = dec_table && decode_proto() != DECODE_OFF ? 0 : (uint8_t)(sk_focus() + 1);  // the arrows' owner
     v->gen_hz = (int32_t)(gen_out_freq() + 0.5);
     v->gen_mvpp = (int32_t)gen_amplitude_mv();
     v->gen_offset_mv = (int32_t)gen_offset_mv();
     fill_decode(v, si.running);
-#ifdef BOARD_HDS242S_V12
-    fill_fft(v);
-    fill_xy(v);
-#endif
     if (scope_can_segments()) fill_segments(v);
     v->refs = refs_app_mask();
     v->ref_sig = refs_signature();
@@ -1296,27 +1237,13 @@ static void fill(ui_scope_view_t *v) {
         v->cur_ch = (uint8_t)(k + 1);
         memcpy(v->cur_x, cu->x, sizeof cu->x);
         memcpy(v->cur_y, cu->y, sizeof cu->y);
+        v->cur_trig_x = d.trig_x;
         v->cur_s_per_col = d.s_per_col;
         v->cur_v_per_count = (float)sk_tip_uv(&c[k]) / (1e6f * COUNTS_PER_DIV);
     }
 }
 
-static void paint(void) {
-#ifdef BOARD_HDS242S_V12
-    if (mb_visible && !view.msg_title && !view.prog_title[0]) {
-        mb_draw();
-        return;
-    }
-#endif
-    ui_scope_draw(&view, &menu);
-#ifdef BOARD_HDS242S_V12
-    if ((mb_active() || mb.state == MB_HOLD) && !ui_menu_is_open(&menu) && !view.msg_title) {
-        const char *tag = mb.state == MB_RUN ? "MB RUN" : "MB HOLD";
-        ui_tag(UI_GRID_X + UI_GRID_W - 10 - gfx_text_width(tag, &font_small), 22, 15, tag, &font_small,
-               mb.state == MB_RUN ? UI_GREEN : UI_ACCENT, UI_BLACK);
-    }
-#endif
-}
+static void paint(void) { ui_scope_draw(&view, &menu); }
 
 static void redraw(uint32_t now) {
     ui_time_begin(UI_TIME_SCOPE);
@@ -1359,7 +1286,7 @@ SLOW void scope_ui_init(const char *version) {
     if (!keys_ready) sk_init();
     keys_ready = true;
     ui_trigout_offer(scope_can_trgout());
-    ui_serial_offer(scope_can_serial());
+    ui_serial_offer(scope_can_serial(), scope_can_i2c());
     trig_rows_kind = 0xFE;
     ui_acq_offer(scope_can_hires(), scope_can_average(), scope_can_segments());
     ui_disp_offer(scope_can_clear());
@@ -1425,9 +1352,6 @@ SLOW bool scope_ui_analyze(enum scope_ui_action a) {
 SLOW bool scope_ui_trim_start(enum selfcal_step step, uint32_t now) {
     if (box_open()) return false;
     menu.depth = 0;
-#ifdef BOARD_HDS242S_V12
-    xy_app_cancel();
-#endif
     return selfcal_ui_start(step, now, false);
 }
 
@@ -1442,9 +1366,6 @@ SLOW static void auto_toggle(uint32_t now) {
         toast("No Auto Setup with this gateware yet", "", now);
         log_printf("auto setup: refused, this gateware's backend has no measurements yet");
     } else {
-#ifdef BOARD_HDS242S_V12
-        xy_app_cancel();  // not on the tester's borrowed settings
-#endif
         autoset_start(now);
         view.toast[0] = 0;
     }
@@ -1459,26 +1380,6 @@ static void direct_key(int key, unsigned rep, uint32_t now) {
         force = true;
         return;
     }
-#ifdef BOARD_HDS242S_V12
-    if (fft_keys() && fft_app_key(key, rep)) {
-        force = true;
-        return;
-    }
-    if (xy_app_get(XY_F_MODE) == XY_TESTER) {
-        // Its arrows, Play (hold the curve) and F4 (the Analyze menu). Any other key leaves it first, everything
-        // borrowed given back, and then does what it does; F1-F3 and Back only leave it
-        if (xy_app_key(key)) {
-            force = true;
-            return;
-        }
-        if (key != KEY_PLAY && key != KEY_F4) {
-            xy_app_cancel();
-            force = true;
-            if (key == KEY_BACK || (key >= KEY_F1 && key <= KEY_F3)) return;
-        }
-    }
-    if (key >= KEY_F1 && key <= KEY_F3) fft_focus = false;  // the arrows go back to Scale, Position or Trigger
-#endif
     if (sk_key(key, rep, now, buf, sizeof buf)) {
         if (buf[0]) toast(buf, "", now);
         force = true;
@@ -1509,10 +1410,6 @@ static void direct_key(int key, unsigned rep, uint32_t now) {
                     // else a toast
         if (autoset_active()) auto_toggle(now);
         else if (dec_table && decode_proto() != DECODE_OFF) scope_ui_set_dec_table(false);
-#ifdef BOARD_HDS242S_V12
-        else if (fft_app_get(FFT_F_SHOW)) fft_app_set(FFT_F_SHOW, 0), fft_focus = false;
-        else if (xy_app_get(XY_F_MODE) != XY_OFF) xy_app_cancel();
-#endif
         else if (sk_back(buf, sizeof buf)) toast(buf, "", now);
         else view.toast[0] = 0;
         break;
@@ -1552,13 +1449,6 @@ void scope_ui_key(int key, uint32_t now) {
         }
         return;
     }
-#ifdef BOARD_HDS242S_V12
-    if (mb_visible) {
-        mb_key(key);
-        force = true;
-        return;
-    }
-#endif
     if (autoset_active() && key != KEY_AUTO && key != KEY_BACK) return;  // the bar says what cancels it
     if (!ui_menu_is_open(&menu)) {
         direct_key(key, 0, now);
@@ -1567,9 +1457,6 @@ void scope_ui_key(int key, uint32_t now) {
     int r = ui_menu_key(&menu, key);
     if (r != UI_MENU_IGNORED) {
         force = true;
-#ifdef BOARD_HDS242S_V12
-        if (!ui_menu_is_open(&menu) && fft_app_get(FFT_F_SHOW)) fft_focus = true;  // closing the menu returns the arrows
-#endif
         return;
     }
     switch (key) {  // keys the menu doesn't use keep their direct meaning
@@ -1582,9 +1469,6 @@ void scope_ui_key(int key, uint32_t now) {
 
 // A held arrow repeating: it steps the mode's value; in a menu only Up/Down and the number editor take it
 void scope_ui_repeat(int key, unsigned n, uint32_t now) {
-#ifdef BOARD_HDS242S_V12
-    if (mb_visible) { mb_key(key); force = true; return; }
-#endif
     cards_key(key, now);
     if (box_open()) return;
     if (!ui_menu_is_open(&menu)) {
@@ -1596,9 +1480,6 @@ void scope_ui_repeat(int key, unsigned n, uint32_t now) {
 
 // F1-F4 or Play held (main.c): the tap that began the hold has already acted, and the hold takes it back
 SLOW void scope_ui_hold(int key, uint32_t now) {
-#ifdef BOARD_HDS242S_V12
-    if (mb_visible) { return; }
-#endif
     char buf[40];
     if (ui_menu_is_open(&menu) || box_open()) return;
     if (sk_hold(key, now, buf, sizeof buf)) {
@@ -1652,54 +1533,24 @@ bool scope_ui_poll(uint32_t now) {
         dec_running = si.running;
         last_decode = 0;
     }
-#ifdef BOARD_HDS242S_V12
-    // Not in the first seconds after power-on: with decode stored on, the first reads waited out the 1 s limit twice
-    // (log at 1453 ms), as the FPGA gives no record yet
-    bool decode_may = board_millis() >= DECODE_FROM_BOOT_MS;
-#else
-    bool decode_may = true;
-#endif
-    // Not while the attenuator relays switch: the record would straddle the switch, and on V12 every read started then
-    // timed out (2 <-> 5 V/div with a 10x probe, 4 of 4, 2026-12-20)
-    decode_may = decode_may && !scope_relay_pulsing();
-    bool fast_decode = dlog_app_on();
-#ifdef BOARD_HDS242S_V12
-    fast_decode |= mb_active();
-#endif
-    // Nor while a capture over the shown record runs or a Stop waits for it, nor before a record newer than the last
+    // Not while a capture over the shown record runs or a Stop waits for it, nor before a record newer than the last
     // setup can be in (the lease's wait): a read's restore restarts the capture, which then never completes
-    if (decode_may && decode_proto() != DECODE_OFF && (now - last_decode >= (fast_decode ? 0U : decode_gap) || last_decode == 0) &&
-        !si.stopping && !scope_busy_ms() && (!si.running || board_millis() - si.setup_ms >= scope_fresh_ms())) {
-#ifdef BOARD_HDS242S_V12
+    if (decode_proto() != DECODE_OFF && (now - last_decode >= decode_gap || last_decode == 0) && !si.stopping &&
+        !scope_busy_ms() && (!si.running || board_millis() - si.setup_ms >= scope_fresh_ms())) {
         uint32_t t0 = board_millis();
-#endif
         decode_capture();  // the result (or why none) shows in the next fill
-#ifdef BOARD_HDS242S_V12
-        // A capture holds the loop about a record's time there (deepread.c): at least twice that free before the
-        // next (the gap counts from its start), so keys and the screen keep most of the time at 10-20 ms/div
+        // The 1 MB board: under stock's FPGA image a read waits about a record's length, so at least twice that stays free
+        // before the next (the gap counts from its start) for the keys and the screen on slow timebases
         uint32_t took = board_millis() - t0;
-        decode_gap = DECODE_MS > 3U * took ? DECODE_MS : 3U * took;
-#endif
+        if (boardmap()->is_1m) decode_gap = DECODE_MS > 3U * took ? DECODE_MS : 3U * took;
         last_decode = now ? now : 1;
     }
-#ifdef BOARD_HDS242S_V12
-    fft_app_poll(now), xy_app_poll(now);
-#endif
     if (view.toast[0] && (int32_t)(now - toast_until) >= 0) {
         view.toast[0] = 0;
     }
     // Not into view: fill() clears it (the cards never showed, 2026-12-05)
     if (cards_on && (now - cards_start >= CARDS_MS || box_open())) cards_on = false;
-    unsigned draw_ms = DRAW_MS;
-#ifdef BOARD_HDS242S_V12
-    static bool was_visible;
-    static enum mb_state prev_mb;
-    if (mb_visible || was_visible || prev_mb != mb.state) force = true;
-    was_visible = mb_visible;
-    prev_mb = mb.state;
-    if (mb_visible) draw_ms = 250;
-#endif
-    if (now - last_draw < (dlog_app_on() ? 500U : draw_ms) || (!force && now - last_check < CHECK_MS)) return false;
+    if (now - last_draw < DRAW_MS || (!force && now - last_check < CHECK_MS)) return false;
     last_check = now;
     ser_warn(now);
     fill(&view);

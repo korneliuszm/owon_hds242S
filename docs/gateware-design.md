@@ -80,7 +80,8 @@ same on every clock: 150 M clocks of the old and the new `trace_cols` side by si
 proof of the rows for every position and height. Built at seed 0 with build IDs 0000000, 1111111 and 2222222, the
 worst path had +0.32, +0.33 and +0.15 ns at high effort (-1.44, +0.31 and -0.32 before) and +0.19, +0.27 and +0.33 at
 TD's default (+0.19, +0.18 and +0.15 before); 70 LUTs and 37 registers more. `gw_build.py` places with seed 0 and
-tries seeds 1-3 only while timing fails ([development.md](development.md#gateware)).
+tries seeds 1-3 only while timing fails ([development.md](development.md#gateware)). A later round (2026-12-25) gave
+the last edge's value a stage of its own, W: [gateware-i2c.md](gateware-i2c.md#the-timing-remedy).
 
 The panel, setup port and meter lines of stock's V8 image (2026-12-19, the table) cost 11 LUTs and 25 registers; the
 three build IDs had 0.16, 0.12 and 0.23 ns to spare. Before the setup port's two compares were registered, they had

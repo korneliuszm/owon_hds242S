@@ -1,6 +1,7 @@
 // Loader slots A and B and the boot choice (docs/loader-and-updates.md). Hardware-free: shared by stage 0, the
 // main image's slot writer and the host tests, so all of them judge a slot the same way.
-// Flash is read through MEM, the bytes at STAGE0_BASE up to FLASH_END as the CPU sees them.
+// Flash is read through MEM, the bytes at OURS_BASE up to FLASH_END as the CPU sees them. The slots
+// and the commit page lie at the same place on both boards.
 #ifndef SLOTS_H
 #define SLOTS_H
 
@@ -11,7 +12,7 @@
 #include "layout.h"
 
 #define SLOT_BASE(i) ((i) ? SLOT_B_BASE : SLOT_A_BASE)
-#define SLOTS_MEM ((const uint8_t *)(uintptr_t)STAGE0_BASE)  // the real flash as MEM
+#define SLOTS_MEM ((const uint8_t *)(uintptr_t)OURS_BASE)  // the real flash as MEM
 #define SLOT_NAME(i) ((i) < 0 ? '-' : (i) ? 'B' : 'A')
 
 struct slot_info {
@@ -36,10 +37,9 @@ void slots_make_header(struct slot_header *h, uint32_t version, uint32_t length,
 void slots_scan(const uint8_t *mem, struct slots *out);
 // The slot to start: the active one, or with OTHER (a held rollback key) the other if it is valid too; -1 none
 int slots_pick(const struct slots *s, bool other);
-// Main image committed (COMMIT_PAGE) and intact; FEED (may be NULL) is called between 16 KB pieces
+// Main image committed (COMMIT_PAGE) and intact, on the board stage 0 is built for (stage0/stage0_board.h): stage 0 only;
+// FEED (may be NULL) is called between 16 KB pieces
 bool slots_app_ok(const uint8_t *mem, void (*feed)(void));
-// The version in the stage 0 page's tag (STAGE0_TAG_OFF); 1 for a page without one
-uint32_t slots_stage0_version(const uint8_t *mem);
 // What stage 0 does: the active slot, else the main image if it is intact, else nothing
 enum boot_target slots_boot_target(const uint8_t *mem, bool rollback, void (*feed)(void));
 

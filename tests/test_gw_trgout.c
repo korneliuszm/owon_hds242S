@@ -21,6 +21,7 @@
 #include "res.h"
 #include "scope_priv.h"
 #include "scpi.h"
+#include "sertrig.h"
 #include "trigout.h"
 #include "usb.h"
 #include "zoyi_scpi.h"
@@ -58,6 +59,7 @@ void log_printf(const char *fmt, ...) {
 // What the SCPI layer (bench) needs around it, as test_gw_scpi.c has it
 bool res_acq_may_hold(void) { return true; }
 uint16_t keys_code(void) { return KEYS_IDLE; }
+void sertrig_poll(void) {}
 void uart_link_poll(void) { gw_run_us(10); }
 enum app_mode modes_current(void) { return MODE_SCOPE; }
 bool modes_set(enum app_mode m, uint32_t now) {
@@ -68,8 +70,6 @@ void modes_scope_run(bool run) { scope_run(run); }
 bool usb_tx_busy(void) { return false; }
 bool decode_scpi_ready(void) { return true; }
 void decode_scpi_register(void) {}
-void dlog_app_register(void) {}
-void mb_register(void) {}
 int keyev_by_name(const char *n) {
     (void)n;
     return 0;

@@ -6,93 +6,85 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
 
 ## Unreleased
 
-- **About 30 KB more room in the fast flash and quicker drawing** (from FreeHDS after 0.25.0): the fonts are stored without
-  their repeated and blank rows, and constants and functions that run rarely are linked past the fast flash. Every picture
-  is the same.
-- **The decoder no longer reads an idle line's noise as bytes**: UART, RS-232, and RS-485 or Modbus with a Receiver input need a
-  swing of 1 V at the probe's tip (or 4 divisions on a finer V/div), else "no signal". CH1 - CH2, LIN and CAN are as before.
-- **Modbus diagnostics record again under FreeHDS's own FPGA design** (HDS242S V12): every count stayed 0, as its record reader
-  gave no time of the record, and the decode log dated its frames by the same missing time. Found on the scope 2026-12-25.
-- **X-Y and component tester** (HDS242S V12): Analyze > X-Y. X-Y draws CH1 against CH2. Component drives a part from Gen Out
-  through one resistor (CH1 on Gen Out, CH2 on the part) and shows its current-voltage curve and what it is: resistor, capacitor,
-  inductor, diode. `:XY:DISPlay`, `:XY:FREQuency`, `:XY:RESistor`. Tried on the V12 with a 47 nF capacitor.
-- `:DEBug:CHIP?`: the MCU's flash and SRAM sizes, its device ID, and whether a probe has debugged it since power-on.
-- **Thin trace** (FreeHDS's own FPGA design, needs the image of release `thin-trace-test1` or later; by Korneliusz, issue #10; merged from FreeHDS's `thin-trace` branch; checked by its author on an HDS242S, and on the V12): Settings > Display > Thin trace, or
+- **New arrow keys on the meter screen:** HOR changes between the big and the trend view; Up and Down take the next higher or lower range (Measure still steps, Auto goes back to autorange); Left and Right set the
+  trend's span in the trend view only, with a toast ([user guide](docs/user-guide.md)). Down and Up showed and hid the trend before.
+- **Capacitance has no ranges to choose any more:** the meter chip ignores the command there. Measure does nothing, and for hosts `RANG` and `AUTO OFF` answer `-221` at once, not after 4 s in vain; `SYST:DMM:RANG:LIST?` is `0`.
+- **The meter's trend goes on when the range is changed by hand**; it was started again. Min, Avg and Max still start again.
+- **For hosts: `DEC:PROT MIDI`**, OpenOSC's new decoder, is named among those not built: `-224`. Its bytes read as UART at 31250 baud, 8N1 ([scpi.md](docs/scpi.md)).
+- **The meter's HOLD, AUTO HOLD and REL show in the current functions too**, after `CURRENT` and the jack: a held or relative current looked live before.
+- **What the leads read while a reading is held:** beside HOLD and AUTO HOLD, `LIVE` with the live reading (`LIVE 12.351`), in the big view
+  ([user guide](docs/user-guide.md#live-beside-hold)).
+- **The limit alarm's limits stand on the meter screen** while it watches and the row has room: `<11.5 >12.6V`.
+- **Min, Avg and Max stand at the same places in the same font in every meter function:** the row shrank and moved where the unit is wide (mA against A). In the big view the unit is now above the
+  row and N is gone; the trend view keeps N, `123k` from 100,000. A value from a much higher range than the reading's is shortened (`4.71MΩ`).
+- **For hosts: the current clamp's command is OpenOSC's now.** `SYST:DMM:CONT CLAMP` takes `1` 100 mV/A, `2` 10 mV/A, `3` 1 mV/A (`1` was On with the factor set, which is `4` now), and while it is on `MEAS?`, `READ?`,
+  `FUNC?` and `SYST:DMM:RES?`, `STAT?` and `RANG:LIST?` answer in amperes, not volts ([scpi.md](docs/scpi.md#meter)). The menu is unchanged.
+- **Fixed:** the meter left within half a second of its start and entered again soon after didn't start its chip properly: the start command was never sent. Found by AndreaFrederica (#17).
+- **Fixed:** a low battery's red icon couldn't be seen on the red bar of the current functions.
+- **Fixed:** F4's label in the current functions was cut off at its right edge: it reads `DC/AC/4-20` now, not `DC/AC/Loop`.
+- **After a finished Single, Auto or Normal chosen in the Trigger menu's Sweep starts capturing at once**, as OpenOSC; F3 and `TRIG:SWE` still keep the record until Run.
+- **Cursors: the time of T1 or T2 from the trigger** stands beside dT, after OpenOSC's a84db4ca: T2's while the arrows move T2, else T1's. The cursors' values have three digits, not four (a line's step is 1/25 of a division), and always two rows.
+- **For hosts: `CHAN<n>:UNIT`**, OpenOSC's probe type: `VOLT` here (`AMP` is `-241`), and `ACQ:SETT?` ends with the two channels' ([scpi.md](docs/scpi.md)).
+- **For hosts: `TRIG:HOLD` is OpenOSC's command too now**; ours is unchanged, 0 to 1 s where OpenOSC takes 100 µs to 10 s ([scpi.md](docs/scpi.md#scope)).
+- **Trig point Left and Right stand on a grid line**, one of the 12 divisions in from the side; as 10 % and 90 % they fell between two lines (Timebase > Trig point; `TIM:REF` keeps its words, `TIM:OFFS` there is 5 divisions,
+  not 4.8).
+- **Fixed: a scope whose factory never set the trim for one channel alone lost its whole front-end calibration** to our stand-in values: what lies in that trim's place was taken for a damaged record. As Owon's firmware,
+  FreeHDS now looks at it only where the record says it is set (from an owner's HDS272S record, issue #15).
+- **The browser flasher and the SWD tools say when a scope's MCU is read-protected**, and stop before anything is written: it can't be backed up, so FreeHDS can't be installed. Such a scope could be
+  taken for one in an unfinished write, with the advice to install or restore. Owon's V3.3.3 to V5.7.1 switch that
+  protection on by themselves ([models.md](docs/models.md#stock-firmware-that-read-protects-the-mcu)). Confirmed on an owner's HDS272S with V3.3.3 (issue #15), where
+  the flash's size can't be read either, so the command-line tools stopped with a read error instead: fixed.
+- **The command-line tools check what the browser flasher does:** `mcuflash.py write-app` wants a backup of the connected scope (those in `out/backup`, or `--backup`; `--no-backup` goes without);
+  `restore-app` refuses a dump with another bootloader, `--force` too; the SPI flash read refuses a scope with no firmware to start again; `oscupdate.py` sends nothing but `*IDN?` to a scope that isn't
+  FreeHDS's, and no FPGA image after Restore Stock without `--anyway` (one that is stored already is installed from the scope's menu).
+- **An install by probe that was cut short, without a backup from before, can be finished:** `backup.py` keeps the MCU's flash alone there and prints the command that goes on with it.
+- **The browser flasher starts a scope again that the probe stopped on contact** also when it is a newer HDS242S (1 MB MCU) or read-protected. It still refuses to install on either.
+
+## 0.26.0 (2026-12-25)
+
+- **I2C trigger** (FreeHDS's own FPGA design; with this release's image, with 0.25.0's the menu doesn't offer it; checked on an HDS242S from 100 kHz to 3.4 MHz): Trigger > Type I2C, with SDA and SCL on CH1 and
+  CH2, triggers on a START, a STOP, a repeated START, an address, a data byte or a byte nobody acknowledged ([user guide](docs/user-guide.md#i2c-trigger)). Address, read or write, the byte's value
+  and comparison, its place after the address and the acknowledge can be asked for; SDA's channel is the decoder's. SCPI: `TRIG:MODE I2C` and `:TRIGger:I2C:*`
+  ([scpi.md](docs/scpi.md#i2c-trigger)).
+- **For hosts: the UART trigger's commands of 0.24.0 and 0.25.0 have new names**, and the old ones are gone: `TRIG:MODE SBUS1` is `TRIG:MODE UART`, `:SBUS1:UART:TRIGger:*` is `:TRIGger:UART:*`.
+- **High resolution shows far fewer false signals** (FreeHDS's own FPGA design; with this release's image; checked on an HDS242S: 385 kHz at 1 ms/div 22 dB weaker, 11 dB before): Acquire > Mode Hi-res now filters where it took a plain mean, to
+  2 s/div. A signal too fast for the record used to appear as a slow one that isn't there; it is now weaker by twice the dB (0.9 of the sample rate: 37 dB instead of 19). Noise falls by a further fifth, and an
+  edge stands exactly where Sample mode has it. A signal at a quarter of the sample rate reads 19 % low (10 % before). No new setting; with 0.25.0's image all is as it was.
+- **Thin trace is on by default** (FreeHDS's own FPGA design): on a new install and after Restore defaults. An updated scope keeps its setting, which was off unless you turned it on: Settings > Display > Thin trace.
+- **An I2C address shows in a narrow box:** where `50W` doesn't fit the decode strip's box, it shows `50` instead of nothing.
+- **The UART trigger is in the middle of its bit:** the FPGA's own delay of 56 ns is taken off, so its place in the record is that much earlier.
+- **The settings record is 336 bytes** (312 before). Going back to 0.20.0 or later keeps every setting that version knows; the I2C trigger is Edge there. `SETTINGS.TXT` on the USB drive is 4 KB long
+  (2 before).
+- **About 30 KB more room in the fast flash:** the fonts are stored without their repeated and blank rows, and texts and code that are rarely used sit in the slow part.
+  Every picture is the same, and drawing takes less time (on an HDS242S a plain scope frame 6.1 ms instead of 6.5, a full one 11.1 instead of 12.8).
+- **The firmware is 3.5 KB smaller** through compiler options alone.
+- **Auto finds a signal from any timebase:** from a fast one, such as 5 ns/div, it missed a slow square wave like the probe compensation signal. With no signal at all it now takes about 6 s to say so, not 4.
+- **A check of a scope's own ADC timing**, for a computer on USB: `tools/host/adctiming.py` measures how much margin FreeHDS's fixed sampling moment has on this unit and says good, thin or bad. It works with
+  0.25.0 and its FPGA image, changes nothing for good and needs nothing connected ([how to read it](docs/gateware-bench.md#a-units-adc-timing)). An HDS242S, warm, came out good.
+- **Less drawing for nothing:** the meter screen is no longer redrawn 20 times a second for a steady reading; the count N now moves at most twice a second, and everything else still
+  shows at once. The scope's full measurement strips are drawn about a quarter faster (on an HDS242S 8.5 ms a frame instead of 11.1), with the same text but for a few pixels.
+- **Auto Setup on an idle bus leaves the UART or I2C trigger as it was**, its level too: with no signal found, that went to 0 V, and the trigger missed the bus when it woke.
+- **No more stripes behind the measurements and the cursors' readout:** each text stands on a black patch and the trace shows all round it, on a crowded screen too. Four measurements draw 13 % faster, eight 20 % (HDS242S).
+- **The cursors' readout has its times on one line and its voltages on the next:** dT and 1/dT, then V1, V2 and dV; V1 stood behind the times.
+- **The hardware counter is called Counter in the measurement strip**, as in the menu; it was `Ctr`.
+
+## 0.25.0 (2026-12-25)
+
+- **Thin trace** (FreeHDS's own FPGA design, with this release's image; by Korneliusz, issue #10; checked on an HDS242S): Settings > Display > Thin trace, or
   `DISP:CONT THINTRACE,ON`, draws the traces with a pen of one pixel instead of three. Off by default, kept over power-off;
   muted with an older FPGA image.
-- **The OpenOSC Panel's Decoder shows what the scope decodes**, for every protocol: `DEC:RES?` and `DEC:DATA?` now answer in OpenOSC's
-  forms (18 fields; CSV with named columns, a row a frame or transaction). Their earlier replies are `DEC:RES:RAW?` and `DEC:DATA:RAW?`.
 
-- Meter: F4 is a **battery test**. It notices the battery by itself, names what it is by its voltage (AA / AAA, Li-ion 18650, lithium packs
-  2S, 3S, 4S and 6S) and shows a large battery with a coloured bar and a face: green, yellow or red. The kind and the voltage stand small under it. It also tells no battery,
-  one the wrong way round, and a voltage it can't place. `CONF:BATT`. The millivolt functions moved to F1: DC V, AC V, AC Hz, DC mV, AC mV. F4 is the test from every
-  function; F3 now steps all of current: DC A, AC A, DC mA, AC mA, the 4-20 mA loop.
+- **A little less noise near 0 V with CH1 alone** at 10 us/div and slower while running (FreeHDS's own FPGA design, no new image needed; measured on an HDS242S): its input goes to the ADC's second
+  half only while interleaving (250 MS/s). The trace may sit 0.2-0.3 of an ADC step higher or lower there than before.
 
-- Generator: shape **Timed**, a pulse given by its high and its low time, each a number with its unit (us, ms or s; 1 us to
-  9999.999 s): 1 s in every 30, or 1 ms in every 10, exact to 8 ns. Amplitude, offset and load work as for the other shapes.
-  `SOUR:FUNC TIM`, `SOUR:TIM:HIGH`, `SOUR:TIM:LOW`. The times are kept in the settings; an older build plays the pulse instead.
-
-- Merged FreeHDS 0.24.0 into the HDS242S V12 version: the UART trigger (with that release's FPGA image) and its other changes, below.
-  `:SBUS1:UART:TRIGger:BASE` and `DEC:UART:RAD` stay two settings: the trigger's value and the decoder's display.
-- Merged FreeHDS 0.23.0 into the HDS242S V12 version, run on one unit, under Owon's FPGA design and under ours. The V12 board keeps Owon's:
-  the scope still refuses to install our FPGA image by itself there, and only `tools/gateware.py` writes it. What changes for a V12 owner:
-  - The decode logs moved to `0x607000`-`0x696FFF` (the FPGA image is kept where they were), so logs recorded before are no longer listed;
-    fetch them first. The meter logs' ring is 12 % smaller (1,031 sectors).
-  - `DEC:UART:FORM` and `DEC:UART:RAD` set the same thing, Decode > Show as. Settings written by the V12 version are read.
-  - The triangle goes up to 25 MHz as the other shapes.
-  - Loader V28: it draws through the panel port of our FPGA design too.
-
-- HDS242S V12: the Modbus diagnostics take 1.7 KB less flash, and 2.6 KB of the fast flash is free again (their
-  pages' strings and tables now sit with their code past it). The pages and SCPI replies are unchanged.
-
-- Generator: every shape goes up to 25 MHz (owner, 2026-12-21): square and pulse from 10 MHz, ramp and the library from
-  1 MHz. The sine stays at 25 MHz. At 25 MHz a period is 5 samples of the 125 MS/s DAC and the output stage's edges are
-  10-20 ns, so square, pulse, ramp and library shapes are far from their form at the top of the range.
-
-- HDS242S V12: Decode > Diagnostics for passive Modbus RTU sessions. Per-device errors, same-record
-  response timing, register changes and CSV export with `tools/host/mbdiag.py`.
-  Shares records with Decode Log and preserves its file format. Its pages are tables with ruled rows and columns in
-  the menus' fonts, colours and key cards; response times in milliseconds.
-
-- Decode log (owner, 2026-12-20; HDS242S V12 first): Decode > Log (`:DECode:LOG:STATe ON`) stores every frame the decoder reads
-  into the data flash `0x170000`-`0x1FFFFF` (576 KB, up to 8 logs), until the area is full: Modbus RTU and UART as frames
-  (time in microseconds, duration, baud, the bytes, flags for a bad CRC, a frame cut by the record's edge, framing and parity
-  errors), the other decoders item by item, and a gap record for each stretch the FPGA recorded nothing (windows, microseconds,
-  bytes lost). `tools/host/declog.py` fetches a log and writes CSV or hex lines (`docs/scpi.md` "Decode log"). While it runs the
-  decoder reads back to back (the scope still draws twice a second), and a read waits for a whole record (`deep_set_fresh`).
-- USB drive: each decode log is a file `DLOGnnn.BIN` (the log as stored in the flash, up to 9; the volume grows by 648 clusters of
-  its fixed layout). `tools/host/declog.py csv DLOG001.BIN` turns it into CSV on the PC, no SCPI needed.
-- Fix: a decode read of a running acquisition could return the last record's tail behind the new samples (it waited too
-  briefly); only the decode log asks for the longer wait.
-- USB drive: `SETTINGS.TXT` is 2,048 bytes (it was 1,024): its last lines were cut off.
-- FFT view on the scope (HDS242S V12 only; owner, 2026-12-20): Analyze > FFT > Show draws the spectrum of CH1 or CH2
-  in place of the waveform, from a 1K, 2K or 4K point record read about 2.5 times a second while running, or once on
-  Stop and on a setting change. Hann, Blackman or rectangular window, dBV (10 dB/div) or linear Vrms, a top level in
-  Auto or from a list, a frequency marker (on the peak, or moved by Left/Right) and the peak read out. Real FFT in float
-  with no libm; its 22 KB work area sits in the upper RAM bank (`.fftram`). No stored settings yet. `:FFT:*` commands:
-  `DISP`, `SOUR`, `WIND`, `POIN`, `UNIT`, `REF`, `RANG`, `MARK` and the queries `:FFT:PEAK?` (Hz, dBV, Vrms),
-  `:FFT:MARK:DATA?` and `:FFT:INFO?`. Checked on the unit: a 10 kHz sine reads 10.008 kHz, and the level follows the
-  generator within 1 % of the scope's own RMS.
-- USART0's receive pin (PA10) has its pull-up on in the main image: on a unit without the BLE bridge (the HDS242S tried
-  first) a floating line could read noise as commands, or as XOFF, which pauses replies to the bridge. With a bridge
-  fitted nothing changes: it drives the line. The loaders keep it floating (unchanged, so no loader update).
-- Decode > Show as (`DEC:UART:RAD HEX|ASC|DEC`): UART, RS-232 and RS-485 data in hex, ASCII or decimal (owner,
-  2026-12-20), kept over power-off: the settings record grows to 144 bytes (a sixth block; older records show hex).
-- UART decode of a stream sent back to back (no idle a frame long in the record) syncs on a real start bit: of the
-  falling edges within the first three frames, the one whose decode of the record has the fewest framing errors. Before,
-  a record starting inside a character showed a few wrong bytes, some unflagged.
-- Meter: a bargraph under the reading (|reading| over the range's full scale, ticks every tenth, red on OL and in current
-  modes); not in continuity and diode, which have no scale (owner, 2026-12-20).
-- A range change's attenuator relay pulse ends on time during a record read too (deep reads poll it while they wait),
-  and decode skips its capture while the relays switch: on the HDS242S, 2 <-> 5 V/div (10x probe) with decode on
-  held the coils through a 1 s timeout.
-- Decode's running list sizes each box to its text: three-digit decimal values showed as empty boxes.
-- HDS242S V12 board (`FREEHDS_BOARD=HDS242S_V12`): the screen keeps within its FPGA's 8192-run frame store (a solid
-  measurement strip, a leaner meter trend, a test of every preview screen); deep reads repeat `11` = 1 while waiting for
-  `4E` (decode timed out); decode is "too slow" without reading for records over 350 ms, and spaces its captures by
-  three times their time, and starts 4 s after power-on. A frame that would still overflow (a box such as About or the
-  self-calibration prompt over a busy scope screen) is counted first and sent lean: without the strips, references,
-  decode lines and the menu under the box. Notes in `hds242s/docs/port-v12-differences.md`.
+- **The newer HDS242S with a 1 MB MCU** (stock V11 or V12), by korneliuszm, PR #11 ([models](docs/models.md#the-1-mb-boards)): the same `app.bin` now serves it and the 512 KB scopes, and
+  finds out by itself which one it runs on. Its first install takes `install-1mb.bin` and a probe; updates go over USB or BLE with `oscupdate.py` or the browser flasher (whose install by probe still
+  refuses it). Checked on one HDS242S of each board, the 1 MB one with FreeHDS's FPGA image and
+  `oscupdate.py`. **Untried there:** this firmware under Owon's FPGA image, which a first install starts with, the browser flasher, and going back to stock with `restore-app`. A scope with the PR's own build needs `install-1mb.bin` once.
+- **`app.bin` starts with a 2 KB lead page.** On the 512 KB scopes nothing changes: any V3 loader and older tools take it, and older files still go on. Loader V28, which the scope takes from the
+  new firmware by itself, refuses an image made for the other board.
+- **Fixed:** `backup.py` ended in `FAIL` on a scope that had our FPGA image installed, over Owon's kept as the fallback in the FPGA's flash.
+- **The SWD tools tell the board themselves**, from the file and from the MCU, and refuse a mismatch before anything is halted or written.
 
 ## 0.24.0 (2026-12-23)
 

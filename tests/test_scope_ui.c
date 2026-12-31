@@ -58,7 +58,7 @@ static bool ours;          // our gateware's IDs and map: scope_init picks its b
 static unsigned ref_data;  // REF_DATA (DB) writes
 static uint16_t acq_status;  // ours: ACQ_STATUS (1A); 0 never ready
 // Ours with segments: a ring of 26 slots, `seg_total` taken, one every 1234567 clocks of 8 ns
-static bool seg_core, uart_core;
+static bool seg_core, uart_core, i2c_core;
 static unsigned seg_held;
 static uint32_t seg_total;
 static uint16_t seg_entry(uint16_t at) {  // the raw entry of a slot: word 0 first, 1 to 3 the stamp, 4 and 5 SUB, 6 FRAC
@@ -74,7 +74,7 @@ uint16_t fpga_read(uint8_t index) {
     if (ours && (index == 0x00 || index == 0x04 || index == 0x49 || index == 0x05))
         return index == 0x00 ? 0x4648 : index == 0x04 ? 0x4453 : 1;
     if (ours && index == 0x1A) return acq_status;
-    if (ours && seg_core && index == 0x0F) return uart_core ? 511 | 1024 : 511;
+    if (ours && seg_core && index == 0x0F) return (uint16_t)(511 | (uart_core ? 1024 : 0) | (i2c_core ? 8192 : 0));
     if (ours && seg_core && index == 0x24) return (uint16_t)((seg_total - 1U) % 26U << 8 | seg_held);
     if (ours && seg_core && index == 0x2A) return (uint16_t)seg_total;
     if (ours && seg_core && index == 0x2B) return (uint16_t)(seg_total >> 16);
@@ -137,7 +137,7 @@ void gateware_ui_poll(void) {}
 
 static uint32_t stat_baud;  // the last decode's rate, for the tag
 static bool stat_inv;       // and that CAN read the other way round
-static unsigned nlabels;    // and its frames in view, 10 columns each from 0
+static unsigned nlabels, label_w = 10;  // and its frames in view, LABEL_W columns each from 0
 enum decode_proto decode_proto(void) { return proto; }
 void decode_set_proto(enum decode_proto p) { proto = p; }
 static unsigned decodes;  // decode_capture calls
@@ -145,65 +145,6 @@ int decode_capture(void) {
     decodes++;
     return 0;
 }
-static bool log_on;
-bool dlog_app_on(void) { return log_on; }
-bool dlog_app_set(bool on, uint32_t now) {
-    (void)now;
-    log_on = on;
-    return true;
-}
-void dlog_app_text(char *out, size_t cap) {
-    (void)cap;
-    strcpy(out, log_on ? "REC 7" : "");
-}
-#ifdef BOARD_HDS242S_V12
-#include "fft_app.h"
-#include "mbdiag.h"
-struct mb_stats mb;
-bool mb_visible;
-bool mb_active(void) { return mb.state == MB_RUN; }
-void mb_open(void) { mb_visible = true; }
-void mb_draw(void) {}
-void mb_key(int key) { if (key == KEY_BACK) mb_visible = false; }
-#include "ui/menu_scope.h"
-// fft_app.c stubbed: its fields, and the arrows it takes
-static int fft_val[FFT_FIELDS], fft_arrows;
-int fft_app_get(enum fft_field f) { return fft_val[f]; }
-void fft_app_set(enum fft_field f, int v) { fft_val[f] = v; }
-void fft_app_poll(uint32_t now) { (void)now; }
-bool fft_app_key(int key, unsigned rep) {
-    (void)rep;
-    if (key != KEY_LEFT && key != KEY_RIGHT && key != KEY_UP && key != KEY_DOWN) return false;
-    fft_arrows++;
-    return true;
-}
-static uint8_t fft_h[FFT_COLS];
-void fft_app_info(struct fft_info *i) {
-    memset(i, 0, sizeof *i);
-    i->h = fft_h;
-    i->state = FFT_OK;
-    i->n = 4096;
-    i->rate_hz = 1e6f;
-    i->db = true;
-    i->top = 20;
-}
-uint32_t fft_app_rev(void) { return 0; }
-// xy_app.c stubbed: its fields, the arrows it takes and the cancel
-#include "xy_app.h"
-static int xy_val[XY_FIELDS], xy_arrows;
-int xy_app_get(enum xy_field f) { return xy_val[f]; }
-bool xy_app_set(enum xy_field f, int v) { return xy_val[f] = v, true; }
-void xy_app_cancel(void) { xy_val[XY_F_MODE] = XY_OFF; }
-bool xy_app_borrowing(void) { return xy_val[XY_F_MODE] == XY_TESTER; }
-bool xy_app_key(int key) {
-    if (key != KEY_LEFT && key != KEY_RIGHT && key != KEY_UP && key != KEY_DOWN) return false;
-    xy_arrows++;
-    return true;
-}
-void xy_app_info(struct xy_info *i) { memset(i, 0, sizeof *i), i->mode = (uint8_t)xy_val[XY_F_MODE]; }
-uint32_t xy_app_rev(void) { return 0; }
-void xy_app_poll(uint32_t now) { (void)now; }
-#endif
 void decode_status(struct decode_status *s) {
     memset(s, 0, sizeof *s);
     s->proto = proto;
@@ -217,23 +158,26 @@ void decode_item_text(char *out, size_t cap, const struct dec_item *it, enum dec
 }
 void decode_label_text(char *out, size_t cap, const struct dec_label *l, enum decode_proto p) {
     (void)cap;
-    strcpy(out, p != DECODE_CAN ? "4F" : l->value % 4 == 0 ? "ID123" : l->value % 4 == 3 ? "CK62E2" : "48");
+    strcpy(out, p == DECODE_I2C ? "50W" : p != DECODE_CAN ? "4F" : l->value % 4 == 0 ? "ID123" : l->value % 4 == 3 ? "CK62E2" : "48");
 }
 unsigned decode_labels(struct dec_label *out, unsigned max) {
     unsigned n = nlabels < max ? nlabels : max;
-    for (unsigned i = 0; i < n; i++) out[i] = (struct dec_label){.x0 = (uint16_t)(i * 12), .x1 = (uint16_t)(i * 12 + 9), .value = i};
+    for (unsigned i = 0; i < n; i++) out[i] = (struct dec_label){.x0 = (uint16_t)(i * 12), .x1 = (uint16_t)(i * 12 + label_w - 1), .value = i};
     return n;
 }
 uint32_t decode_baud(void) { return 0; }
 void decode_set_baud(uint32_t baud) { (void)baud; }
 static bool auto_rate = true;
 bool decode_serial_auto(void) { return auto_rate; }
+static int sda = 1;
+int decode_sda(void) { return sda; }
+void decode_set_sda(int ch) { sda = ch; }
 int decode_source(void) { return 1; }
 void decode_set_source(int ch) { (void)ch; }
 bool decode_rx(void) { return false; }
 void decode_set_rx(bool rx) { (void)rx; }
-enum decode_radix decode_radix(void) { return DECODE_HEX; }
-void decode_set_radix(enum decode_radix r) { (void)r; }
+bool decode_ascii(void) { return false; }
+void decode_set_ascii(bool on) { (void)on; }
 static int8_t deep[DEEP_BUF_LEN];
 static bool may_read;  // the record buffer free
 static unsigned deep_reads;
@@ -314,7 +258,7 @@ void ui_time_begin(int screen) { (void)screen; }
 void ui_time_end(int screen) { (void)screen; }
 void lcd_frame_begin(void) { band = 0; }
 void lcd_frame_rows(const uint8_t *rows, unsigned bytes) { (void)rows, (void)bytes; }
-void lcd_frame_end(void) { band = 0; }  // V12 paints once more to count, before the next begin
+void lcd_frame_end(void) {}
 void settings_defaults(void) {}
 const char sysmenu_defaults_text[] = "Restore defaults?";
 void sysmenu_init(const char *version) { (void)version; }
@@ -364,41 +308,6 @@ static void test_back_table(void) {
     scope_ui_set_dec_table(false);
 }
 
-#ifdef BOARD_HDS242S_V12
-// The FFT view: shown from the menu row, it owns the arrows until F1-F3 take them, Back closes it
-static void test_xy_tester(void) {
-    scope_ui_set_setting(UI_XY_MODE, XY_TESTER);
-    int arrows = xy_arrows;
-    scope_ui_key(KEY_LEFT, 0);
-    CHECK(xy_arrows == arrows + 1 && xy_val[XY_F_MODE] == XY_TESTER, "the tester takes its arrows");
-    scope_ui_key(KEY_F1, 0);
-    CHECK(xy_val[XY_F_MODE] == XY_OFF, "F1 leaves the tester");
-    scope_ui_set_setting(UI_XY_MODE, XY_TESTER);
-    scope_ui_key(KEY_BACK, 0);
-    CHECK(xy_val[XY_F_MODE] == XY_OFF, "Back leaves the tester");
-}
-
-static void test_fft_view(void) {
-    scope_ui_set_setting(UI_FFT_SHOW, 1);
-    frame();
-    CHECK(drawn.fft.on && drawn.fft.state == 1 && drawn.key_sel == 0, "the FFT view is shown and owns the arrows");
-    CHECK(!strcmp(drawn.fft.tag, "4096 Hann") && !strcmp(drawn.fft.top, "+20dBV") && !strcmp(drawn.fft.axis[4], "500kHz"),
-          "labels: %s %s %s", drawn.fft.tag, drawn.fft.top, drawn.fft.axis[4]);
-    int before = fft_arrows;
-    key(KEY_LEFT);
-    CHECK(fft_arrows == before + 1, "an arrow goes to the FFT view");
-    key(KEY_F2);
-    frame();
-    CHECK(drawn.key_sel != 0, "F2 hands the arrows back to Position");
-    before = fft_arrows;
-    key(KEY_LEFT);
-    CHECK(fft_arrows == before, "and the FFT view no longer takes them");
-    key(KEY_BACK);
-    frame();
-    CHECK(!fft_val[FFT_F_SHOW] && !drawn.fft.on, "Back closes the view");
-}
-#endif
-
 // The tag: UART's baud in full, CAN's bit rate as the Bit rate menu has it
 static void test_tag(void) {
     static const struct {
@@ -444,6 +353,23 @@ static void test_list(void) {
     }
     CHECK(longer > 0, "a tag past column 80");
     proto = DECODE_OFF, stat_baud = 0, nlabels = 0;
+}
+
+// Stopped, an I2C address without room for its R or W stands alone; with room, or running, it has it
+static void test_narrow_address(void) {
+    int full = gfx_text_width("50W", &font_small) + 2, bare = gfx_text_width("50", &font_small) + 2;
+    CHECK(bare < full, "%d %d", bare, full);
+    proto = DECODE_I2C, nlabels = 1, label_w = 10;
+    frame();
+    CHECK(!strcmp(drawn.labels[0].text, "50W"), "running: %s", drawn.labels[0].text);
+    scope_run(false);
+    for (int w = bare; w <= full; w++) {
+        label_w = (unsigned)w;
+        frame();
+        CHECK(!strcmp(drawn.labels[0].text, w < full ? "50" : "50W"), "%d columns: %s", w, drawn.labels[0].text);
+    }
+    scope_run(true);
+    proto = DECODE_OFF, nlabels = 0, label_w = 10;
 }
 
 // The cards: 4 s after an F-key or arrow, on whatever the clock reads, never after 2^31 ms without a key
@@ -546,20 +472,6 @@ static void test_cards_boxes(void) {
     CHECK(!drawn.cards, "none after it");
 }
 
-// Decode's Protocol row keys as every choice row: F1 next, F2 previous
-static void test_protocol_keys(void) {
-    scope_ui_set_setting(UI_DEC_PROTO, 1);
-    key(KEY_F4);
-    key(KEY_F3);  // Decode, its Protocol row selected
-    key(KEY_F1);
-    CHECK(scope_ui_setting(UI_DEC_PROTO) == 2, "F1 steps the protocol on");
-    key(KEY_F2);
-    CHECK(scope_ui_setting(UI_DEC_PROTO) == 1, "F2 steps it back");
-    key(KEY_BACK);
-    key(KEY_BACK);
-    scope_ui_set_setting(UI_DEC_PROTO, 0);
-}
-
 // Span Record: the stopped record read whole, once a stop, a pan or not
 static void test_span_record(void) {
     scope_run(false);
@@ -610,7 +522,6 @@ static void test_refs_ours(void) {
 // Review of 316c12f7: the decoder's tick reads no record while a capture over the shown one runs (ours, 64K) or a Stop
 // waits for it; the fake's ACQ_STATUS never says ready, so it does run once the scope is stopped
 static void test_decode_busy(void) {
-    clock_ms = now;  // V12 decodes only from 4 s after power-on (board_millis)
     ours = true;
     scope_init();
     scope_settled();
@@ -887,10 +798,85 @@ static void test_uart_trigger(void) {
     frame();
 }
 
+// Trigger, Type I2C: offered only with the image that has it, refused with CH2 off; its rows, which are muted, what a host's
+// masks look like and that a value set here drops them; the words in the top bar once CH2 is off
+static void test_i2c_trigger(void) {
+    clock_ms = now;
+    ours = seg_core = uart_core = true;
+    scope_init();
+    scope_settled();
+    scope_ui_init("test");
+    scope_ui_set_setting(UI_TRIG_KIND, SCOPE_TK_I2C);
+    CHECK(scope_ui_setting(UI_TRIG_KIND) == SCOPE_TK_EDGE, "an older image: none");
+    i2c_core = true;
+    scope_init();
+    scope_settled();
+    scope_ui_init("test");
+    bool ch2 = scope_i2c_both();
+    CHECK(scope_set_display(2, false), "CH2 off");
+    static const struct scope_serial_line line = {115200, 8, 0, false};
+    scope_set_serial_line(&line);  // else UART's own warning takes the toast's place
+    scope_ui_set_setting(UI_TRIG_KIND, SCOPE_TK_I2C);  // Previous from Edge
+    frame();
+    CHECK(scope_ui_setting(UI_TRIG_KIND) == SCOPE_TK_SERIAL && !strcmp(drawn.toast, "I2C needs CH2 on"), "toast '%s'", drawn.toast);
+    scope_ui_set_setting(UI_TRIG_KIND, SCOPE_TK_I2C);  // Next from UART
+    CHECK(scope_ui_setting(UI_TRIG_KIND) == SCOPE_TK_EDGE, "past it, not stuck");
+    CHECK(scope_set_display(2, true), "CH2 on");
+    scope_ui_set_setting(UI_TRIG_KIND, SCOPE_TK_I2C);
+    frame();
+    CHECK(drawn.trig_kind == SCOPE_TK_I2C && (regs[0x30] & 0x74) == 0x70 && regs[0x3F] == 0x9900, "%04X %04X",
+          regs[0x30], regs[0x3F]);
+    CHECK(!strcmp(row_value(UI_I2C_EVENT), "Start") && !strcmp(row_value(UI_I2C_ADDR), "Any") && !strcmp(row_value(UI_I2C_DATA), "Any") &&
+          !strcmp(row_value(UI_I2C_BYTE), "Any") && !strcmp(row_value(UI_I2C_SDA), "CH1") && !strcmp(row_value(UI_TRIG_COUPLING), "no row"), "at first");
+    static const uint16_t rows[] = {UI_I2C_ADDR, UI_I2C_DIR, UI_I2C_ACK, UI_I2C_QUAL, UI_I2C_BYTE, UI_I2C_DATA};
+    static const uint8_t live[] = {0, 0, 0, 7, 0x1F, 3};  // by event, a bit a row; Data's value muted under Any
+    for (unsigned e = 0; e < 6; e++) {
+        scope_ui_set_setting(UI_I2C_EVENT, (int32_t)e);
+        for (unsigned i = 0; i < 6; i++) CHECK(scope_ui_setting_enabled(rows[i]) == (live[e] >> i & 1), "event %u row %u", e, i);
+    }
+    scope_ui_set_setting(UI_I2C_EVENT, SCOPE_IE_DATA);
+    scope_ui_set_setting(UI_I2C_ADDR, 0x50);
+    scope_ui_set_setting(UI_I2C_DIR, SCOPE_ID_READ);
+    scope_ui_set_setting(UI_I2C_QUAL, 1 + SCOPE_SQ_GREATER);
+    scope_ui_set_setting(UI_I2C_DATA, 0x34);
+    scope_ui_set_setting(UI_I2C_BYTE, 2);
+    scope_ui_set_setting(UI_I2C_ACK, SCOPE_IA_NACK);
+    CHECK(regs[0x3F] == 0xDD34 && regs[0x37] == 0xFFA1 && regs[0x38] == 0xFF && regs[0x34] == 2 && regs[0x3B] == 2, "%04X %04X%04X %u %u",
+          regs[0x3F], regs[0x38], regs[0x37], regs[0x34], regs[0x3B]);
+    CHECK(!strcmp(row_value(UI_I2C_ADDR), "0x50") && !strcmp(row_value(UI_I2C_DATA), "0x34") && !strcmp(row_value(UI_I2C_BYTE), "2") &&
+          scope_ui_setting_enabled(UI_I2C_DATA), "'%s'", row_value(UI_I2C_ADDR));
+    struct scope_i2c v;
+    scope_i2c(&v);
+    v.addr_mask = 0x78, v.mask = 0xF0, v.value2 = 0x56, v.mask2 = 0xFF;
+    CHECK(scope_set_i2c(&v) && !strcmp(row_value(UI_I2C_ADDR), "1010xxx"), "'%s'", row_value(UI_I2C_ADDR));
+    CHECK(!strcmp(row_value(UI_I2C_DATA), "0011xxxx 56"), "'%s'", row_value(UI_I2C_DATA));
+    scope_ui_set_setting(UI_I2C_DATA, 0x99);
+    scope_ui_set_setting(UI_I2C_ADDR, UI_I2C_ADDR_ANY);
+    scope_i2c(&v);
+    CHECK(v.value == 0x99 && v.mask == 0xFF && !v.mask2 && !v.addr_mask && !strcmp(row_value(UI_I2C_ADDR), "Any"), "whole and alone");
+    scope_ui_set_setting(UI_I2C_QUAL, 0);
+    CHECK(!strcmp(row_value(UI_I2C_DATA), "Any") && !scope_ui_setting_enabled(UI_I2C_DATA), "any byte");
+    scope_ui_set_setting(UI_I2C_SDA, 1);
+    CHECK(sda == 2 && !strcmp(row_value(UI_I2C_SDA), "CH2"), "the decoder's SDA");
+    sda = 1;
+    CHECK(scope_set_display(2, false), "CH2 off");
+    frame();
+    CHECK(!strcmp(drawn.trig_level, "CH2 off") && !strncmp(drawn.toast, "CH2 is off", 10) && (regs[0x30] & 0x73) == 1, "'%s', '%s', %04X",
+          drawn.trig_level, drawn.toast, regs[0x30]);
+    CHECK(scope_set_display(2, true), "CH2 on");
+    frame();
+    CHECK(strcmp(drawn.trig_level, "CH2 off") && (regs[0x30] & 0x74) == 0x70, "again: '%s'", drawn.trig_level);
+    static const struct scope_i2c first;
+    CHECK(scope_set_i2c(&first) && scope_set_trig_kind(SCOPE_TK_EDGE) && scope_set_display(2, ch2), "back");
+    ours = seg_core = uart_core = i2c_core = false;
+    scope_init();
+    scope_ui_init("test");
+    frame();
+}
+
 // Review of c322ef60: a kind other than Edge at 100 ms/div takes triggered 8K records, which a read's restore (a full
 // setup) restarts; the decoder's tick waits as the lease does, for a record begun after the last setup
 static void test_decode_fresh(void) {
-    clock_ms = now;
     ours = true;
     scope_init();
     scope_settled();
@@ -1059,25 +1045,9 @@ int main(void) {
     test_back_table();
     test_tag();
     test_list();
+    test_narrow_address();
     test_cards_timer();
     test_cards_boxes();
-    test_protocol_keys();
-#ifdef BOARD_HDS242S_V12
-    test_fft_view();
-    test_xy_tester();
-    proto = DECODE_UART;
-    CHECK(!scope_ui_setting_enabled(UI_DEC_DIAG), "diagnostics requires Modbus");
-    proto = DECODE_MODBUS;
-    CHECK(scope_ui_setting_enabled(UI_DEC_DIAG), "diagnostics available on Modbus");
-    key(KEY_SYSTEM);
-    for (unsigned i = 0; i < 6; i++) key(KEY_DOWN);
-    key(KEY_RIGHT);
-    key(KEY_UP);  // wrap from Protocol to Diagnostics
-    key(KEY_F1);
-    CHECK(mb_visible, "Decode > Diagnostics opens its own view");
-    key(KEY_BACK);
-    CHECK(!mb_visible && !scope_ui_state(), "Back leaves Diagnostics and the menu");
-#endif
     test_fpga_install();
     test_span_record();
     test_refs_ours();
@@ -1092,6 +1062,7 @@ int main(void) {
     test_trig_key();
     test_fine_vdiv();
     test_uart_trigger();  // with a menu opened by one before it
+    test_i2c_trigger();
     CHECK(bands_differ == 0, "%u bands drew another view than their frame's first", bands_differ);
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
