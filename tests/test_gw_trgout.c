@@ -70,6 +70,7 @@ void modes_scope_run(bool run) { scope_run(run); }
 bool usb_tx_busy(void) { return false; }
 bool decode_scpi_ready(void) { return true; }
 void decode_scpi_register(void) {}
+void dlog_app_register(void) {}
 int keyev_by_name(const char *n) {
     (void)n;
     return 0;

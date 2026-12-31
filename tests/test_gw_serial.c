@@ -54,6 +54,7 @@ void fpga_write(uint8_t index, uint16_t value) {
 }
 uint32_t board_millis(void) { return gw_millis(); }
 void board_watchdog_feed(void) {}
+void dlog_app_register(void) {}
 void log_printf(const char *fmt, ...) {
     if (!getenv("GW_DEBUG")) return;
     va_list ap;
