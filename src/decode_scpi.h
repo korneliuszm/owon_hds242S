@@ -70,8 +70,6 @@ struct decode_tap {
     double rate_hz;
     struct uart_fmt fmt;
     bool running;
-    bool overflow;
-    const uint8_t *crc_detail;
 };
 void decode_set_tap(void (*tap)(const struct decode_tap *));
 
@@ -86,15 +84,13 @@ unsigned decode_labels(struct dec_label *out, unsigned max);
 // Settings shared with the :DECode commands, for the scope's Decode menu
 enum decode_proto decode_proto(void);
 void decode_set_proto(enum decode_proto p);
-enum decode_radix { DECODE_HEX, DECODE_ASCII, DECODE_DEC };  // UART, RS-232, RS-485 data on screen and in DEC:DATA?
-enum decode_radix decode_radix(void);
-void decode_set_radix(enum decode_radix r);
 uint32_t decode_baud(void);  // 0: detect; CAN's bit rate while CAN is chosen, else UART's (LIN's) baud
 void decode_set_baud(uint32_t baud);
 int decode_source(void);  // the protocol's own line: UART data, I2C SDA, SPI clock (the other line on the other channel)
 void decode_set_source(int ch);
 void decode_uart_format(struct uart_fmt *f);  // the UART data format in use (Modbus and RS-485 take it too)
-bool decode_modbus_inv(void);
+int decode_sda(void);     // I2C's, whatever the protocol: the I2C trigger's too (sertrig.c)
+void decode_set_sda(int ch);
 bool decode_rx(void);  // RS-485, CAN or Modbus from one channel (an RO or RXD pin, decode_source()); else CH1 - CH2
 void decode_set_rx(bool rx);
 // Both inputs and both rates as at power-on: the settings record, and so its defaults, holds the chosen protocol's only
@@ -104,5 +100,7 @@ void decode_defaults(void);
 struct scope_serial_line;
 void decode_serial_line(struct scope_serial_line *l, int ch);
 bool decode_serial_auto(void);  // its rate is Auto's
+bool decode_ascii(void);  // UART, RS-232, RS-485: the strip's labels as characters (DEC:DATA? stays hex)
+void decode_set_ascii(bool on);
 
 #endif

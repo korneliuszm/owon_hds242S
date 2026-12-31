@@ -1,6 +1,6 @@
 // A current clamp (or shunt) on the voltage inputs: DC and AC mV and V shown in amperes by a factor in mV per A. A view
-// over the voltage functions, as the 4-20 mA loop is of mA DC (meterloop.h): it selects nothing, and SCPI's readings stay
-// in volts. Hardware-free (tests/test_meterclamp.c).
+// over the voltage functions, as the 4-20 mA loop is of mA DC (meterloop.h): it selects nothing. SCPI's readings are in
+// amperes too, as OpenOSC's. Hardware-free (tests/test_meterclamp.c).
 #ifndef METERCLAMP_H
 #define METERCLAMP_H
 

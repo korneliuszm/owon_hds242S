@@ -36,7 +36,7 @@ static struct {
     long corrupt_prog;            // the Nth program (1-based) gets one bit flipped after it: a chip that lies; 0 none
     // what happened
     unsigned long steps, progs, erases;
-    unsigned violations, feeds, polls, stray, low_touched, shot_touched, ref_touched, mlog_touched, wave_touched, dlog_touched, gw_touched;
+    unsigned violations, feeds, polls, stray, low_touched, shot_touched, ref_touched, mlog_touched, wave_touched, gw_touched, dlog_touched;
     unsigned erase_count[FD_SIZE / DF_SECTOR];  // finished erases per sector
     bool cmd_seen[256];
     // the command in progress
@@ -306,10 +306,10 @@ static inline bool fd_only_known_commands(void) {
 // volume included
 static inline bool fd_clean_gw(void) { return fd.violations == 0 && fd.stray == 0 && fd.low_touched == 0 && fd_only_known_commands(); }  // the FPGA image's own test
 static inline bool fd_clean_any(void) { return fd.gw_touched == 0 && fd.violations == 0 && fd.stray == 0 && fd.low_touched == 0 && fd_only_known_commands(); }
-static inline bool fd_clean_shots(void) { return fd_clean_any() && fd.dlog_touched == 0 && fd.ref_touched == 0 && fd.mlog_touched == 0 && fd.wave_touched == 0; }  // the screenshots' own test
-static inline bool fd_clean_refs(void) { return fd_clean_any() && fd.dlog_touched == 0 && fd.shot_touched == 0 && fd.mlog_touched == 0 && fd.wave_touched == 0; }  // the references' own test
-static inline bool fd_clean_mlog(void) { return fd_clean_any() && fd.dlog_touched == 0 && fd.shot_touched == 0 && fd.ref_touched == 0 && fd.wave_touched == 0; }  // the meter log's own test
-static inline bool fd_clean_waves(void) { return fd_clean_any() && fd.dlog_touched == 0 && fd.shot_touched == 0 && fd.ref_touched == 0 && fd.mlog_touched == 0; }  // the waveform records' own test
-static inline bool fd_clean(void) { return fd_clean_any() && fd.dlog_touched == 0 && fd.shot_touched == 0 && fd.ref_touched == 0 && fd.mlog_touched == 0 && fd.wave_touched == 0; }  // every other test
+static inline bool fd_clean_shots(void) { return fd_clean_any() && fd.ref_touched == 0 && fd.mlog_touched == 0 && fd.wave_touched == 0 && fd.dlog_touched == 0; }  // the screenshots' own test
+static inline bool fd_clean_refs(void) { return fd_clean_any() && fd.shot_touched == 0 && fd.mlog_touched == 0 && fd.wave_touched == 0 && fd.dlog_touched == 0; }  // the references' own test
+static inline bool fd_clean_mlog(void) { return fd_clean_any() && fd.shot_touched == 0 && fd.ref_touched == 0 && fd.wave_touched == 0 && fd.dlog_touched == 0; }  // the meter log's own test
+static inline bool fd_clean_waves(void) { return fd_clean_any() && fd.shot_touched == 0 && fd.ref_touched == 0 && fd.mlog_touched == 0 && fd.dlog_touched == 0; }  // the waveform records' own test
+static inline bool fd_clean(void) { return fd_clean_any() && fd.shot_touched == 0 && fd.ref_touched == 0 && fd.mlog_touched == 0 && fd.wave_touched == 0 && fd.dlog_touched == 0; }  // every other test
 
 #endif

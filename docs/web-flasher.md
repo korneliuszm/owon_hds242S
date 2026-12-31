@@ -35,7 +35,7 @@ Decided (owner, 2026-12-07):
 The page: a landing with **Update over USB** and **First install with a debug probe**, each opening its dialog. The
 build's name in the footer is the last commit that changed `flasher/`. Vite's `base` is `./`, so one build works at
 `/` and under a project page; `npm run build -- --base /FreeHDS/` gives absolute URLs.
-`tools/release_check.sh` runs `npm ci`, `build` and `check`; CI does not.
+`tools/release_check.sh` and GitHub's check (`ci.yml`) run `npm ci`, `build` and `check`.
 
 **Hosting:** GitHub Pages (https://jlpoltrack.github.io/FreeHDS/), by `.github/workflows/flasher-pages.yml` (pushes
 to `main` that touch `flasher/`, and by hand: after each release, `gh workflow run flasher-pages.yml --ref main`, as only `main` may deploy), which runs only while the repository is public
@@ -92,7 +92,8 @@ spare slot*. The same path finds a scope already in the loader (a cut-short upda
   fetched and checked when the dialog opens, and the button runs `planUpdate` (`src/fw/release.ts`): `*IDN?`'s version
   against the release's, and whether the FPGA runs the release image's BUILD (as above). Only what differs is sent,
   the firmware first; a bench build (`0.21.0+bench-e6`) is not the release's firmware, and a scope in its loader gets
-  everything. Nothing differs: "Up to date", nothing sent. **Use my own files instead**: pick `app.bin`, the FPGA image,
+  everything. Nothing differs: "Up to date", nothing sent. The newer HDS242S with a 1 MB MCU takes the same `app.bin`: `update.ts` knows it by `:LOADer:LAYout?`,
+  leaves out the file's lead page and refuses a file without one ([models.md](models.md#the-1-mb-boards)); the install by probe refuses that board. **Use my own files instead**: pick `app.bin`, the FPGA image,
   or both (told apart by content: the image starts `OSGW`), shown with size, CRC-32 and SHA-256, all sent. Then
   progress with what it counts, log; the install's outcome at the end. Its state lives in its own store
   (`useFwUpdate`), which the landing page opens.
@@ -159,7 +160,10 @@ The steps, as `mcuflash.py`:
    is halted. First the watchdog is held for a halted core (`DBGMCU_CTL` `|= 0x100`) and filled up: a probe can stop the
    core on contact (yapicoprobe, 2026-12-19), and the scope switched off 19 s later. A core found halted is started
    again, unless it stands in an unfinished write (the bootloader's entry with PRIMASK set, code in RAM, or an erased app
-   range), where running it would drop the power hold: the log then says to install or restore.
+   range), where running it would drop the power hold: the log then says to install or restore. On another MCU, the 1 MB HDS242S's too, it is
+   started again by that board's addresses (since 2026-12-28), and the install refused. Before that look, a read-protected MCU (`FMC_OBSTAT`
+   `0x4002201C` bit 1) is refused by name (2026-12-28; stock V3.3.3 to V5.7.1 sets it: [models.md](models.md#stock-firmware-that-read-protects-the-mcu)): its flash can't be read, so there is no backup and no install, and taking the
+   protection off erases the whole MCU with the calibration. A core the probe stopped there runs on, as with the SWD tools. Without the check such a scope, its core stopped, was taken for one in an unfinished write.
 2. Backup: everything (owner, 2026-12-23; before that the MCU's flash alone was the default). First the whole 512 KB read twice and compared,
    the firmware left running, with a sidecar (unit ID, SHA-256, CRC-32, date, the 16 param bytes at `0x0807D000`, the record's model and version at
    `0x0807D83C`/`0x0807D814`, and the two bytes that name the display type, `0x0807D87C`: [re/bringup-notes.md](re/bringup-notes.md)). Install and Restore stay disabled until a backup of the connected unit was saved in this
@@ -185,13 +189,16 @@ The steps, as `mcuflash.py`:
 Differences from `mcuflash.py`: it verifies before the reset, not after (`mcuflash.py` resets first and compares the
 dump afterwards); it releases the halt after VECTRESET, where OpenOCD resumes first (ARMv7-M defines VECTRESET only while
 halted); restore's check reads without halting; the backup reads twice. The debug logic stays enabled after the run, as
-OpenOCD leaves it.
+OpenOCD leaves it. "This scope's backup" is the one saved in this session, known by the unit ID, and Restore needs it too;
+`mcuflash.py` takes any complete one it finds, known by its record's page, asks `restore-app` for none, and has
+`--no-backup`. A scope stopped in a full backup cut short is started again at contact; there the next `spiflash.py` or
+`backup.py` run takes it up.
 
 Checks: `npm run check:swd` runs all of it against a fake probe and a fake GD32 (DP/AP, the FMC's lock, erase, program
 and PGERR, the debug registers, PA1, the watchdog) that throws on a write outside the app range, an erase before the
 session is complete, SYSRESETREQ, nRESET or a mass erase: backup equals the flash; install changes only the app range,
 in the session's order; a weak cell fails the verify and nothing runs; an erase that did nothing fails on PGERR; the
-refusals (a stage 0 over another layout's slots, swapped ones or none among them); restore; contact with a running core, one the probe stopped, and three unfinished writes; the full backup, its failures, the MCU's flash alone after one and an install on it, and one cut
+refusals (a stage 0 over another layout's slots, swapped ones or none among them); restore; contact with a running core, one the probe stopped, three unfinished writes and a read-protected MCU; the full backup, its failures, the MCU's flash alone after one and an install on it, and one cut
 short (where the tools are there, its zip is unpacked by Python and `spi_xfer.S` assembled again and compared). `npm run hw:swd -- info`, `-- backup <out.bin>` and `-- full <folder>` run the reading part on a real probe (node-usb).
 
 To test on hardware, in this order (the owner's unit, debugprobe wired as the picture):

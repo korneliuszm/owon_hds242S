@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "board.h"
+#include "boardmap.h"
 #include "fpga.h"
 #include "handoff.h"
 #include "hw.h"
@@ -164,7 +165,7 @@ static void start_poll(bool *armed) {
     struct update_progress p;
     update_progress(&p);
     bool can = !update_dry_run() && (p.state == UPDATE_DONE || (p.state == UPDATE_IDLE && image_ok));
-    if (f1 && *armed && can && ui_ok) handoff_jump(APP_BASE, FROM_ME);
+    if (f1 && *armed && can && ui_ok) handoff_jump(boardmap()->app_base, FROM_ME);
 }
 
 int main(void) {
@@ -183,7 +184,7 @@ int main(void) {
     if (dry) why = "rehearsal: nothing is written";
     else if (asked) why = mail == MAILBOX_LOADER ? "asked over USB" : "asked over UART";
     else if (key) why = "key held at power-on";
-    else if (update_image_ok(&why)) handoff_jump(APP_BASE, FROM_ME);
+    else if (update_image_ok(&why)) handoff_jump(boardmap()->app_base, FROM_ME);
 
     uart_init();  // soon: the bridge sleeps after 1 s of a low TX line
     board_run_led_init(false);
@@ -212,7 +213,7 @@ int main(void) {
         if (update_run_requested() && !usb_tx_busy()) {
             while (!(USART_STAT0(USART0) & USART_STAT0_TC)) {  // the last reply byte out of the shift register
             }
-            handoff_jump(APP_BASE, FROM_ME);
+            handoff_jump(boardmap()->app_base, FROM_ME);
         }
     }
 }

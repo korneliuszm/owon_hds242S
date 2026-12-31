@@ -23,12 +23,12 @@ const char *const ui_coupling_names[] = {"DC", "AC", 0};
 const char *const ui_input_names[] = {"DC", "AC", "GND", 0};
 const char *const ui_probe_names[] = {"1X", "10X", "100X", "1000X", 0};
 const char *const ui_sweep_names[] = {"Auto", "Normal", "Single", 0};
-const char *const ui_shape_names[] = {"Sine", "Square", "Ramp", "Pulse", "Triangle", "Arb", "Timed", 0};
+const char *const ui_shape_names[] = {"Sine", "Square", "Ramp", "Pulse", "Triangle", "Arb", 0};
 static const char *const sources[] = {"CH1", "CH2", 0};
 static const char *const meas_sources[] = {"CH1", "CH2", "Both", 0};  // Both: a strip per channel, 4 items each
 static const char *const edges[] = {"Rising", "Falling", 0};
 static const char *const tb_modes[] = {"Auto", "Roll", "Normal", 0};  // enum scope_roll
-static const char *const trig_points[] = {"10%", "50%", "90%", 0};  // enum scope_tref, from the screen's left
+static const char *const trig_points[] = {"Left", "Center", "Right", 0};  // enum scope_tref
 static const char *acq_modes[] = {"Sample", "Peak", 0, 0, 0};  // Hi-res, Average: ui_acq_offer
 const char *const ui_avg_names[] = {"2x", "4x", "8x", "16x", "32x", 0};
 static const char *const segs[] = {"OFF", "2", "5", "10", "25", "50", "100", "200", 0};  // scope_segments_value's
@@ -103,13 +103,18 @@ static const ui_item_t trgout_items[] = {
 };
 static PAGE(trgout_page, "Trigger out", trgout_items);
 static bool trgout_offered;
-static const char *trig_kind_names[] = {"Edge", "Pulse", "Runt", "Window", "Slope", "Timeout", "Nth edge", 0, 0};  // UART: ui_serial_offer
+static const char *trig_kind_names[] = {"Edge", "Pulse", "Runt", "Window", "Slope", "Timeout", "Nth edge", 0, 0, 0};  // UART: ui_serial_offer
 static const char *const ser_events[] = {"Start", "Stop", "Data", "Parity error", "Framing error", 0};  // scope.h enum scope_serial_event
 static const char *const ser_quals[] = {"Equal", "Not equal", "Greater", "Less", 0};
 static const char *const ser_bases[] = {"HEX", "ASCII", 0};
 static const ui_num_t ser_value = {0, 255, UI_NUM_HEX, 2, 0, false};
 static const ui_num_t ser_burst = {0, 4096, 0, 4, 0, false};         // 0: off
 static const ui_num_t ser_idle = {1, 10000000, 3, 8, "ms", true};    // us, 1 us to 10 s
+static const char *const i2c_events[] = {"Start", "Stop", "Restart", "Address", "Data", "No ACK", 0};  // scope.h enum scope_i2c_event
+static const char *const i2c_dirs[] = {"Either", "Read", "Write", 0};
+static const char *const i2c_quals[] = {"Any", "Equal", "Not equal", "Greater", "Less", 0};
+static const char *const i2c_acks[] = {"Any", "ACK", "No ACK", 0};
+static const ui_num_t i2c_addr = {0, UI_I2C_ADDR_ANY, UI_NUM_HEX, 2, 0, false};
 static const char *const polarities[] = {"Positive", "Negative", 0};
 static const char *const edges3[] = {"Rising", "Falling", "Either", 0};  // scope_can_either()'s kinds
 static const char *const polarities3[] = {"Positive", "Negative", "Either", 0};
@@ -117,7 +122,7 @@ static const char *const windows[] = {"Enter", "Exit", 0};
 static const char *const stays[] = {"High", "Low", 0};
 static const char *const couplings3[] = {"DC", "AC", "LF reject", 0};  // scope.h enum scope_trig_coupling
 static const char *const whens[] = {"Greater", "Less", "Inside", "Outside", "Any", 0};  // scope.h enum scope_when
-#define K_ALL 0xFFU
+#define K_ALL 0x1FFU
 #define K_EDGE 0x01U
 #define K_PULSE 0x02U
 #define K_RUNT 0x04U
@@ -126,9 +131,11 @@ static const char *const whens[] = {"Greater", "Less", "Inside", "Outside", "Any
 #define K_TIMEOUT 0x20U
 #define K_NTH 0x40U
 #define K_UART 0x80U
+#define K_I2C 0x100U
 static const ui_item_t trig_all[] = {
     {"Type", UI_ITEM_CHOICE, UI_TRIG_KIND, trig_kind_names},
     {"Source", UI_ITEM_CHOICE, UI_TRIG_SOURCE, trig_sources},
+    {"SDA", UI_ITEM_CHOICE, UI_I2C_SDA, sources},
     {"Edge", UI_ITEM_CHOICE, UI_TRIG_EDGE, edges3},
     {"Edge", UI_ITEM_CHOICE, UI_TRIG_EDGE, edges},
     {"Polarity", UI_ITEM_CHOICE, UI_TRIG_EDGE, polarities},
@@ -142,6 +149,14 @@ static const ui_item_t trig_all[] = {
     {"Base", UI_ITEM_CHOICE, UI_SER_BASE, ser_bases},
     {"Burst", UI_ITEM_NUMBER, UI_SER_BURST, &ser_burst},
     {"Idle", UI_ITEM_NUMBER, UI_SER_IDLE, &ser_idle},
+    {"Event", UI_ITEM_CHOICE, UI_I2C_EVENT, i2c_events},
+    {"Address", UI_ITEM_NUMBER, UI_I2C_ADDR, &i2c_addr},
+    {"Read/Write", UI_ITEM_CHOICE, UI_I2C_DIR, i2c_dirs},
+    {"Compare", UI_ITEM_CHOICE, UI_I2C_QUAL, i2c_quals},
+    {"Data", UI_ITEM_NUMBER, UI_I2C_DATA, &ser_value},
+    {"Byte", UI_ITEM_NUMBER, UI_I2C_BYTE, &ser_burst},  // 0: any
+    {"ACK", UI_ITEM_CHOICE, UI_I2C_ACK, i2c_acks},
+    {"Level of", UI_ITEM_CHOICE, UI_TRIG_SOURCE, sources},
     {"Level", UI_ITEM_NUMBER, UI_TRIG_LEVEL, &trig_level},
     {"Level 2", UI_ITEM_NUMBER, UI_TRIG_LEVEL2, &trig_level},
     {"When", UI_ITEM_CHOICE, UI_TRIG_WHEN, whens},
@@ -159,14 +174,14 @@ static const ui_item_t trig_all[] = {
     {"Save on Single", UI_ITEM_TOGGLE, UI_TRIG_SAVE, 0},
     {"Trigger out", UI_ITEM_MENU, 0, &trgout_page},  // the last: left out unless offered
 };
-static const uint8_t trig_kinds[] = {
-    K_ALL, K_ALL, K_EDGE, K_NTH, K_PULSE, K_RUNT, K_WINDOW, K_SLOPE, K_TIMEOUT, K_UART, K_UART, K_UART,
-    K_UART, K_UART, K_UART, K_ALL, K_RUNT | K_WINDOW | K_SLOPE, K_PULSE | K_SLOPE, K_PULSE | K_SLOPE, K_PULSE | K_SLOPE,
-    K_TIMEOUT, K_NTH, K_NTH, K_ALL, K_ALL, K_ALL & ~K_UART, K_ALL, K_ALL, K_ALL, K_ALL, K_ALL,
+static const uint16_t trig_kinds[] = {
+    K_ALL, K_ALL & ~K_I2C, K_I2C, K_EDGE, K_NTH, K_PULSE, K_RUNT, K_WINDOW, K_SLOPE, K_TIMEOUT, K_UART, K_UART, K_UART,
+    K_UART, K_UART, K_UART, K_I2C, K_I2C, K_I2C, K_I2C, K_I2C, K_I2C, K_I2C, K_I2C, K_ALL, K_RUNT | K_WINDOW | K_SLOPE, K_PULSE | K_SLOPE, K_PULSE | K_SLOPE, K_PULSE | K_SLOPE,
+    K_TIMEOUT, K_NTH, K_NTH, K_ALL, K_ALL, K_ALL & ~(K_UART | K_I2C), K_ALL, K_ALL, K_ALL, K_ALL, K_ALL,
 };
-_Static_assert(sizeof trig_kinds == COUNT(trig_all), "the kinds of every row");
+_Static_assert(sizeof trig_kinds == sizeof trig_kinds[0] * COUNT(trig_all), "the kinds of every row");
 _Static_assert(COUNT(trig_kind_names) == UI_TRIG_KINDS + 1, "a name per kind");
-#define TRIG_ROWS_MAX 16U  // Slope's and UART's
+#define TRIG_ROWS_MAX 18U  // I2C's
 static ui_item_t trig_rows[TRIG_ROWS_MAX];
 
 // Run only when the kind changes: linked past the fast flash
@@ -187,7 +202,10 @@ void ui_trigout_offer(bool on) {
     shown = 0xFE;
 }
 
-SLOW void ui_serial_offer(bool on) { trig_kind_names[UI_TRIG_KINDS - 1] = on ? "UART" : 0; }
+SLOW void ui_serial_offer(bool uart, bool i2c) {
+    trig_kind_names[UI_TRIG_KINDS - 2] = uart ? "UART" : 0;
+    trig_kind_names[UI_TRIG_KINDS - 1] = uart && i2c ? "I2C" : 0;
+}
 
 unsigned ui_trig_rows(bool kinds, unsigned kind) {
     uint8_t want = kinds && kind < UI_TRIG_KINDS ? (uint8_t)kind : 0xFFU;
@@ -244,8 +262,8 @@ PAGE(ui_gen_menu, "Generator", gen_items);
 
 const char *const ui_decode_names[] = {"OFF", "UART", "I2C", "SPI", "RS-232", "RS-485", "LIN", "CAN", "Modbus", "1-Wire", "MDIO", "IR", "WS2812", 0};  // OFF as the switches
 static const char *const dec_inputs[] = {"CH1-CH2", "Receiver", 0};  // RS-485, CAN: the pair, or an RO/RXD pin on Source
+static const char *const dec_formats[] = {"Hex", "ASCII", 0};
 static const char *const dec_views[] = {"Strip", "Table", 0};
-static const char *const dec_radixes[] = {"Hex", "ASCII", "Dec", 0};  // decode_scpi.h's enum decode_radix
 static const char *const bauds[] = {"Auto", "1200", "2400", "4800", "9600", "19200", "38400", "57600", "115200",
                                     "230400", "460800", "921600", 0};
 const long ui_baud_rates[UI_BAUD_N] = {0, 1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600};
@@ -259,56 +277,17 @@ static const ui_item_t dec_items[] = {
     {"Source", UI_ITEM_CHOICE, UI_DEC_SOURCE, sources},  // UART data, I2C SDA, SPI clock, MDC; 1-Wire, IR, WS2812
     {"Baud", UI_ITEM_CHOICE, UI_DEC_BAUD, bauds},
     {"Bit rate", UI_ITEM_CHOICE, UI_DEC_BITRATE, can_rates},  // CAN only
+    {"Format", UI_ITEM_CHOICE, UI_DEC_FORMAT, dec_formats},  // UART, RS-232, RS-485 on the strip (the table shows both)
     {"View", UI_ITEM_CHOICE, UI_DEC_VIEW, dec_views},  // the strip over the grid, or a table instead of the traces
-    {"Show as", UI_ITEM_CHOICE, UI_DEC_RADIX, dec_radixes},  // UART, RS-232, RS-485 data (DEC:UART:RAD)
     {"Log", UI_ITEM_TOGGLE, UI_DEC_LOG, 0},  // what is decoded, kept in the data flash (DEC:LOG:STAT)
-#ifdef BOARD_HDS242S_V12
-    {"Diagnostics", UI_ITEM_ACTION, UI_DEC_DIAG, 0},
-#endif
 };
 static PAGE(dec_page, "Decode", dec_items);
-
-#ifdef BOARD_HDS242S_V12
-// The FFT view (fft_app.c): a spectrum of the stopped or running record over the grid
-static const char *const fft_windows[] = {"Hann", "Blackman", "Rect", 0};  // fft.h's order
-static const char *const fft_points[] = {"1024", "2048", "4096", 0};
-static const char *const fft_units[] = {"dB", "Linear", 0};
-static const char *const fft_ref_names[] = {"Auto", "+40dBV", "+30dBV", "+20dBV", "+10dBV", "0dBV", "-10dBV", "-20dBV", "-30dBV", "-40dBV", 0};
-static const char *const fft_range_names[] = {"Auto", "10V", "5V", "2V", "1V", "500mV", "200mV", "100mV", "50mV", "20mV", "10mV", "5mV", "2mV", "1mV", 0};
-static const char *const fft_markers[] = {"Peak", "Cursor", 0};
-static const ui_item_t fft_items[] = {
-    {"Show", UI_ITEM_TOGGLE, UI_FFT_SHOW, 0},
-    {"Source", UI_ITEM_CHOICE, UI_FFT_SOURCE, sources},
-    {"Window", UI_ITEM_CHOICE, UI_FFT_WINDOW, fft_windows},
-    {"Points", UI_ITEM_CHOICE, UI_FFT_POINTS, fft_points},
-    {"Unit", UI_ITEM_CHOICE, UI_FFT_UNIT, fft_units},
-    {"Top (dB)", UI_ITEM_CHOICE, UI_FFT_REF, fft_ref_names},
-    {"Top (lin)", UI_ITEM_CHOICE, UI_FFT_RANGE, fft_range_names},
-    {"Marker", UI_ITEM_CHOICE, UI_FFT_MARKER, fft_markers},
-};
-static PAGE(fft_page, "FFT", fft_items);
-
-// The X-Y view and the component tester (xy_app.c)
-static const char *const xy_modes[] = {"Off", "X-Y", "Component", 0};
-static const char *const xy_freqs[] = {"50Hz", "500Hz", "5kHz", 0};
-static const char *const xy_resistors[] = {"100\x81", "1k\x81", "2k\x81", "10k\x81", "100k\x81", 0};  // \x81: UI_OHM
-static const ui_item_t xy_items[] = {
-    {"Show", UI_ITEM_CHOICE, UI_XY_MODE, xy_modes},
-    {"Test freq", UI_ITEM_CHOICE, UI_XY_FREQ, xy_freqs},
-    {"Resistor", UI_ITEM_CHOICE, UI_XY_RES, xy_resistors},
-};
-static PAGE(xy_page, "X-Y", xy_items);
-#endif
 
 // Cursors, Measurements and Decode on F1-F3 (F4 closes)
 static const ui_item_t analyze_items[] = {
     {"Cursors", UI_ITEM_TOGGLE, UI_DISP_CURSORS, 0},
     {"Measure", UI_ITEM_MENU, 0, &ui_measure_menu},  // the page's name; it fits the F2 card
     {"Decode", UI_ITEM_MENU, 0, &dec_page},
-#ifdef BOARD_HDS242S_V12
-    {"FFT", UI_ITEM_MENU, 0, &fft_page},
-    {"X-Y", UI_ITEM_MENU, 0, &xy_page},
-#endif
     {"Auto Setup", UI_ITEM_ACTION, UI_AN_AUTOSET, 0},
     {"Home view", UI_ITEM_ACTION, UI_AN_HOME, 0},
     {"Trigger 50%", UI_ITEM_ACTION, UI_AN_LEVEL50, 0},
@@ -445,6 +424,7 @@ static const ui_item_t meter_items[] = {
 };
 static PAGE(meter_page, "Meter", meter_items);
 static const ui_item_t meter_root_items[] = {
+    {"Battery test", UI_ITEM_ACTION, UI_METER_BATTERY, 0},  // first: System, then F1 starts it
     {"Meter", UI_ITEM_MENU, 0, &meter_page},
     {"System", UI_ITEM_MENU, 0, &ui_system_menu},
 };

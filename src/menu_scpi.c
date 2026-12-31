@@ -61,7 +61,7 @@ static void out_short(scpi_out_t *out, const char *word) {
         n++;
     }
     const char *d = word + strlen(word);  // a numeric suffix stays: CHANnel2 -> CHAN2
-    while (d > word + n && d[-1] >= '0' && d[-1] <= '9') d--;  // not digits copied already
+    while (d > word && d[-1] >= '0' && d[-1] <= '9') d--;
     while (*d && n + 1 < sizeof s) s[n++] = *d++;
     s[n] = '\0';
     scpi_out_str(out, s);
@@ -303,7 +303,7 @@ static int q_show(const scpi_req_t *req, scpi_out_t *out) {
 enum { M_DISP, M_CHAN, M_ACQ, M_MEAS, M_DMM };
 enum { ROW_VIEW_SHIFT = 0xEF };  // DISP's POSITION<n>: no menu row (UI ids end below it), a fixed number
 enum { ROW_METER_REL = 0xF0, ROW_METER_RESET, ROW_METER_LOG, ROW_METER_LOGINT, ROW_METER_WARN, ROW_METER_WARNDC,
-       ROW_METER_WARNAC, ROW_METER_WARNCOLOR, ROW_METER_DBM, ROW_METER_DIODE };  // the meter's rows, not the scope's menu
+       ROW_METER_WARNAC, ROW_METER_WARNCOLOR, ROW_METER_DBM, ROW_METER_DIODE, ROW_METER_CLAMP };  // the meter's rows, not the scope's menu
 #define CHAN_STEP (UI_CH2_ON - UI_CH1_ON)        // CHAN2's id is CHAN1's plus this
 
 // LOGINTERVAL's reply names, as released (the menu writes them without the space: ui_log_intervals)
@@ -354,6 +354,10 @@ static const struct cont meas_rows[] = {
     {"BASIS", UI_MEAS_SPAN, ui_span_names, 0, 0},
     {NULL, 0, NULL, 0, 0},
 };
+// OpenOSC's scales (9fe22c87); ours after them: the factor of CLAMPFACTOR, when it is none of these
+static const char *const clamp_scales[] = {"Off", "100 mV/A", "10 mV/A", "1 mV/A", "Custom", NULL};
+enum { CLAMP_CUSTOM = 4 };  // less a preset's index (meterclamp.h) gives its scale, and back
+
 static const struct cont dmm_rows[] = {
     {"RELATIVE", ROW_METER_REL, off_on, 0, 0},
     {"RESETSTATISTICS", ROW_METER_RESET, NULL, 0, 0},
@@ -375,8 +379,8 @@ static const struct cont dmm_rows[] = {
     {"LOOPNAMUR", UI_METER_LOOP_NAMUR, off_on, 0, 0},
     {"LOOPDIGITS", UI_METER_LOOP_DIGITS, loop_digits, 0, 0},
     {"LOOPRESET", UI_METER_LOOP_RESET, NULL, 0, 0},
-    {"CLAMP", UI_METER_CLAMP, off_on, 0, 0},  // a current clamp, ours: OpenOSC has none
-    {"CLAMPPRESET", UI_METER_CLAMP_PRESET, meterclamp_preset_names, 0, 0},
+    {"CLAMP", ROW_METER_CLAMP, clamp_scales, 0, 0},
+    {"CLAMPPRESET", UI_METER_CLAMP_PRESET, meterclamp_preset_names, 0, 0},  // ours: the factor alone, on or off
     {"CLAMPFACTOR", UI_METER_CLAMP_FACTOR, NULL, METERCLAMP_MIN, METERCLAMP_MAX},  // hundredths of a mV/A
     {"ALARM", UI_METER_ALARM, meteralarm_mode_names, 0, 0},  // the limit alarm, ours as well
     {"ALARMUNIT", UI_METER_ALARM_UNIT, meteralarm_scpi_units, 0, 0},
@@ -450,6 +454,9 @@ static int32_t row_value(uint16_t id) {
     if (id == ROW_METER_WARNCOLOR) return (int32_t)meter_ui_hv_colour();
     if (id == ROW_METER_DBM) return (int32_t)meter_ui_dbm_ref();
     if (id == ROW_METER_DIODE) return meter_diode_beep();
+    if (id == ROW_METER_CLAMP) {
+        return meter_ui_setting(UI_METER_CLAMP) ? CLAMP_CUSTOM - meter_ui_setting(UI_METER_CLAMP_PRESET) : 0;
+    }
     if (meter_ui_row(id)) return meter_ui_setting(id);
     return scope_ui_setting(id);
 }
@@ -555,6 +562,11 @@ static int s_cont(const scpi_req_t *req) {
     }
     if (id == ROW_METER_WARNCOLOR) return meter_ui_set_hv_colour((unsigned)v) ? SCPI_OK : ERR_RANGE;
     if (id == ROW_METER_DBM) return meter_ui_set_dbm_ref((unsigned)v) ? SCPI_OK : ERR_RANGE;
+    if (id == ROW_METER_CLAMP) {
+        if (v > 0 && v < CLAMP_CUSTOM) meter_ui_set_setting(UI_METER_CLAMP_PRESET, (int32_t)(CLAMP_CUSTOM - v));
+        meter_ui_set_setting(UI_METER_CLAMP, v != 0);
+        return SCPI_OK;
+    }
     if (id == ROW_METER_DIODE) {
         meter_set_diode_beep(v != 0);
         return SCPI_OK;
@@ -575,111 +587,6 @@ static int s_act(const scpi_req_t *req) {
     if (scope_ui_busy()) return ERR_STATE;
     return scope_ui_analyze((enum scope_ui_action)a) ? SCPI_OK : ERR_STATE;
 }
-
-
-#ifdef BOARD_HDS242S_V12
-#include "fft_app.h"
-// ---- the FFT view (fft_app.c); OpenOSC has no FFT rows, so our own commands, Rigol's names ----
-static const char *const fft_sources[] = {"CHANnel1", "CHANnel2", NULL};
-static const char *const fft_windows_w[] = {"HANNing", "BLACkman", "RECTangular", NULL};
-static const char *const fft_units_w[] = {"DB", "LINear", NULL};
-static const char *const fft_markers_w[] = {"PEAK", "CURSor", NULL};
-static const struct row fft_show = {UI_FFT_SHOW, NULL, 0, 1};
-static const struct row fft_source = {UI_FFT_SOURCE, fft_sources, 0, 1};
-static const struct row fft_window = {UI_FFT_WINDOW, fft_windows_w, 0, 2};
-static const struct row fft_unit = {UI_FFT_UNIT, fft_units_w, 0, 1};
-static const struct row fft_marker = {UI_FFT_MARKER, fft_markers_w, 0, 1};
-
-// :FFT:POINts 1024|2048|4096
-static int s_fft_points(const scpi_req_t *req) {
-    long v;
-    if (!req->params[0]) return SCPI_ERR_MISSING_PARAM;
-    if (!scpi_param_long(req->params, &v)) return SCPI_ERR_DATA_TYPE;
-    if (v != 1024 && v != 2048 && v != 4096) return ERR_RANGE;
-    scope_ui_set_setting(UI_FFT_POINTS, v == 1024 ? 0 : v == 2048 ? 1 : 2);
-    return SCPI_OK;
-}
-static int q_fft_points(const scpi_req_t *req, scpi_out_t *out) {
-    (void)req;
-    scpi_out_int(out, 1024L << scope_ui_setting(UI_FFT_POINTS));
-    return SCPI_OK;
-}
-
-// :FFT:REFerence AUTO|<dBV> and :FFT:RANGe AUTO|<volts>: the top of the plot, the listed values only
-static int fft_top_set(const scpi_req_t *req, bool db) {
-    static const char *const autow[] = {"AUTO", NULL};
-    if (!req->params[0]) return SCPI_ERR_MISSING_PARAM;
-    uint16_t id = db ? UI_FFT_REF : UI_FFT_RANGE;
-    if (scpi_param_choice(req->params, autow) == 0) {
-        scope_ui_set_setting(id, 0);
-        return SCPI_OK;
-    }
-    double v;
-    if (!scpi_param_number(req->params, &v, NULL)) return SCPI_ERR_DATA_TYPE;
-    static const double volts[] = {10, 5, 2, 1, 0.5, 0.2, 0.1, 0.05, 0.02, 0.01, 0.005, 0.002, 0.001};
-    for (int i = 0; i < (db ? 9 : 13); i++) {
-        double want = db ? 40.0 - 10.0 * i : volts[i];
-        if (v > want - (db ? 0.5 : want * 0.01) && v < want + (db ? 0.5 : want * 0.01)) {
-            scope_ui_set_setting(id, i + 1);
-            return SCPI_OK;
-        }
-    }
-    return ERR_RANGE;
-}
-static int s_fft_ref(const scpi_req_t *req) { return fft_top_set(req, true); }
-static int s_fft_range(const scpi_req_t *req) { return fft_top_set(req, false); }
-static int q_fft_top(const scpi_req_t *req, scpi_out_t *out) {
-    (void)req;
-    struct fft_info i;
-    fft_app_info(&i);
-    if (i.top_auto) scpi_out_str(out, "AUTO");
-    else scpi_out_sci(out, (double)i.top, 4);
-    return SCPI_OK;
-}
-
-// :FFT:PEAK? frequency (Hz), level (dBV rms), level (V rms) of the strongest line; NAN while there is no spectrum
-// :FFT:MARKer:DATA? the same at the marker; :FFT:INFO? state (OK, SLOW, OFF, FAIL, NONE), points, sample rate (Hz)
-static int q_fft_peak(const scpi_req_t *req, scpi_out_t *out) {
-    struct fft_info i;
-    fft_app_info(&i);
-    bool marker = req->ctx != NULL;
-    bool ok = i.state == FFT_OK && (marker || i.peak_ok);
-    float hz = marker ? i.cur_hz : i.peak_hz, db = marker ? i.cur_db : i.peak_db, v = marker ? i.cur_v : i.peak_v;
-    scpi_out_sci(out, ok ? (double)hz : __builtin_nan(""), 6);
-    scpi_out_str(out, ",");
-    scpi_out_sci(out, ok ? (double)db : __builtin_nan(""), 5);
-    scpi_out_str(out, ",");
-    scpi_out_sci(out, ok ? (double)v : __builtin_nan(""), 5);
-    return SCPI_OK;
-}
-static int q_fft_info(const scpi_req_t *req, scpi_out_t *out) {
-    (void)req;
-    struct fft_info i;
-    fft_app_info(&i);
-    static const char *const names[] = {"NONE", "OK", "SLOW", "OFF", "FAIL", "BUSY"};
-    scpi_out_str(out, names[i.state < 6 ? i.state : 0]);
-    scpi_out_str(out, ",");
-    scpi_out_int(out, i.n);
-    scpi_out_str(out, ",");
-    scpi_out_sci(out, (double)i.rate_hz, 6);
-    return SCPI_OK;
-}
-#endif
-
-#ifdef BOARD_HDS242S_V12
-// ---- the X-Y view and the component tester (xy_app.c), our own: OpenOSC has none ----
-static const char *const xy_modes_w[] = {"OFF", "XY", "COMPonent", NULL};
-static const struct row xy_mode = {UI_XY_MODE, xy_modes_w, 0, 2};
-static const char *const xy_freqs_w[] = {"50", "500", "5000", NULL};
-static const char *const xy_res_w[] = {"100", "1000", "2000", "10000", "100000", NULL};
-static const struct row xy_freq = {UI_XY_FREQ, xy_freqs_w, 0, 2};
-static const struct row xy_res = {UI_XY_RES, xy_res_w, 0, 4};
-static int s_xy_mode(const scpi_req_t *req) {
-    int rc = s_row(req);
-    if (rc != SCPI_OK) return rc;
-    return scope_ui_setting(UI_XY_MODE) == scpi_param_choice(req->params, xy_modes_w) ? SCPI_OK : ERR_STATE;  // Gen Out in use
-}
-#endif
 
 static const scpi_cmd_t cmds[] = {
     {":DISPlay:CONTrol", s_cont, q_cont, (void *)M_DISP},
@@ -714,22 +621,6 @@ static const scpi_cmd_t cmds[] = {
     {":MEASure:SHOW", s_show, q_show, NULL},
     {":SYSTem:BEEPer", s_row, q_row, (void *)&beeper},
     {":SAVe:SHOT:SINGle", s_row, q_row, (void *)&single_save},
-#ifdef BOARD_HDS242S_V12
-    {":FFT:DISPlay", s_row, q_row, (void *)&fft_show},
-    {":FFT:SOURce", s_row, q_row, (void *)&fft_source},
-    {":FFT:WINDow", s_row, q_row, (void *)&fft_window},
-    {":FFT:UNIT", s_row, q_row, (void *)&fft_unit},
-    {":FFT:MARKer", s_row, q_row, (void *)&fft_marker},
-    {":FFT:POINts", s_fft_points, q_fft_points, NULL},
-    {":FFT:REFerence", s_fft_ref, q_fft_top, NULL},
-    {":FFT:RANGe", s_fft_range, q_fft_top, NULL},
-    {":FFT:PEAK", NULL, q_fft_peak, NULL},
-    {":FFT:MARKer:DATA", NULL, q_fft_peak, (void *)1},
-    {":FFT:INFO", NULL, q_fft_info, NULL},
-    {":XY:DISPlay", s_xy_mode, q_row, (void *)&xy_mode},
-    {":XY:FREQuency", s_row, q_row, (void *)&xy_freq},
-    {":XY:RESistor", s_row, q_row, (void *)&xy_res},
-#endif
 };
 
 void menu_scpi_register(void) {

@@ -44,7 +44,7 @@
 #define DF_MLOG_END (DF_MLOG_BASE + DF_MLOG_SECTORS * DF_SECTOR)  // 0x607000: the decode logs follow
 
 // The decode logs (src/dlog.c): frames of a serial decoder (Modbus RTU first) kept for later analysis, a ring of sectors
-// taken from the end of the meter logs' room. Until 2026-12-23 at 0x170000, where our gateware's image now goes.
+// taken from the end of the meter logs' room
 #define DF_DLOG_BASE DF_MLOG_END
 #define DF_DLOG_SECTORS 144U
 #define DF_DLOG_END (DF_DLOG_BASE + DF_DLOG_SECTORS * DF_SECTOR)  // 0x697000

@@ -165,7 +165,7 @@ static void test_ch2(void) {
 // Timebase > Trig point: the place on the screen stays through every timebase, with one channel and two; a position
 // set on top of it stays a time, counted from that place
 static void test_tref(void) {
-    static const struct { enum scope_tref r; int col; } at[] = {{SCOPE_TREF_LEFT, 120}, {SCOPE_TREF_RIGHT, -120}, {SCOPE_TREF_CENTER, 0}};
+    static const struct { enum scope_tref r; int col; } at[] = {{SCOPE_TREF_LEFT, 125}, {SCOPE_TREF_RIGHT, -125}, {SCOPE_TREF_CENTER, 0}};
     CHECK(scope_tref() == SCOPE_TREF_CENTER, "the default is the centre");
     for (unsigned i = 0; i < 3; i++) {
         scope_set_hoff(30);
@@ -205,13 +205,13 @@ static void test_tref(void) {
     scope_set_tref(SCOPE_TREF_LEFT);
     CHECK(regs[0x15] == 0x1234 && scope_hoff() == 50 && scope_tref() == SCOPE_TREF_LEFT, "rolling: 15 %X, %d", regs[0x15], (int)scope_hoff());
     scope_set_timebase(TB_1MS);
-    CHECK(scope_hoff() == 120 && r32(0x15) == 4031 - 2400, "after the roll: %d", (int)scope_hoff());
+    CHECK(scope_hoff() == 125 && r32(0x15) == 4031 - 2500, "after the roll: %d", (int)scope_hoff());
     scope_set_tref(SCOPE_TREF_CENTER);
     scope_run(false);
     scope_set_tref(SCOPE_TREF_RIGHT);
-    CHECK(scope_hoff_shown() == -120 && !scope_hoff_pending() && r32(0x15) == 4031, "stopped: panned to %d", (int)scope_hoff_shown());
+    CHECK(scope_hoff_shown() == -125 && !scope_hoff_pending() && r32(0x15) == 4031, "stopped: panned to %d", (int)scope_hoff_shown());
     scope_run(true);
-    CHECK(r32(0x15) == 4031 + 2400, "Run: taken there, 15 %u", (unsigned)r32(0x15));
+    CHECK(r32(0x15) == 4031 + 2500, "Run: taken there, 15 %u", (unsigned)r32(0x15));
     scope_set_tref(SCOPE_TREF_CENTER);
 }
 

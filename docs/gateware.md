@@ -177,7 +177,7 @@ Owner, 2026-12-19: "If there are two slots - we should install ours automaticall
 - **A lasting choice for what is there:** Restore Stock (menu or `INST STOC`), `:SYST:GATE:AUTO OFF`, and every write by a host
   (`KEEP`, `REStore`, `BEGin`: `tools/gateware.py`). It is a mark in the data flash (`gws_choose`, sector `0x1C4000`), not a setting: written when the command returns, before the FPGA's flash is
   touched, and left alone by Restore defaults and by a firmware that refuses the settings. It ends with
-  Install, `AUTO ON`, or an image stored with another CRC. A mark that can't be read counts as a choice: "Choice unreadable: System menu".
+  Install, `AUTO ON`, or an image stored with another CRC, so `oscupdate.py` and the browser flasher send none while it stands, unless told to (`--anyway`; Install our FPGA image anyway). A mark that can't be read counts as a choice: "Choice unreadable: System menu".
 - **No loop:** an install is counted in the data flash before it starts, 3 for an image. When the image is in the primary slot but the FPGA runs something else after
   the scope was switched on, it took golden: "FPGA didn't take the new image", said once, and the menu decides. Switched on is told by
   the reset flags (`PORRSTF`), *likely* left as they are by Owon's bootloader; if not, it says "Switch off and on to finish" instead, and installs nothing either.

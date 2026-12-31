@@ -131,4 +131,4 @@ laying out the scope twice.
 4. Fonts first, then the cards: as done.
 
 Fast flash after all of it: 17.6 KB free (`_fast_end` `0x0803B9C8`). The Helvetica text fonts take 6.6 KB, the unit 1.4 KB (3.2 and 0.7 KB since 2026-12-25, without blank rows),
-the seven segments 5.8 KB; the loader keeps the X11 fonts and is byte-identical.
+the seven segments 5.8 KB (0.8 KB since then, without repeats); the loader keeps the X11 fonts and is byte-identical.

@@ -12,9 +12,6 @@
 #include "scope.h"
 #include "scope_ui.h"
 #include "scpi.h"
-#ifdef BOARD_HDS242S_V12
-#include "fft_app.h"
-#endif
 #include "ui/menu_scope.h"
 
 static int checks, fails;
@@ -191,11 +188,6 @@ bool logs_app_set_meter_log(bool on, uint32_t now) {
 unsigned logs_app_interval(void) { return log_interval; }
 void logs_app_set_interval(unsigned i) { log_interval = i; }
 
-#ifdef BOARD_HDS242S_V12
-static struct fft_info fake_fft;
-void fft_app_info(struct fft_info *i) { *i = fake_fft; }
-#endif
-
 static char tb[512];
 static const char *q(const char *line) {
     static char lb[SCPI_LINE_MAX + 1];
@@ -213,39 +205,7 @@ int main(void) {
     menu_scpi_register();
     CHECK(rows_get == scope_ui_setting && rows_set == scope_ui_set_setting);
 
-#ifdef BOARD_HDS242S_V12
-    // the FFT view's rows and queries
-    q(":FFT:DISP ON"), q(":FFT:SOUR CHAN2"), q(":FFT:WIND BLAC"), q(":FFT:UNIT LIN"), q(":FFT:MARK CURS");
-    CHECK(store[UI_FFT_SHOW & 0xFF] == 1 && store[UI_FFT_SOURCE & 0xFF] == 1 && store[UI_FFT_WINDOW & 0xFF] == 1);
-    CHECK(store[UI_FFT_UNIT & 0xFF] == 1 && store[UI_FFT_MARKER & 0xFF] == 1);
-    CHECK(!strcmp(q(":FFT:WIND?"), "BLAC") && !strcmp(q(":FFT:UNIT?"), "LIN") && !strcmp(q(":FFT:DISP?"), "1"));
-    q(":XY:FREQ 50"), q(":XY:RES 2000");
-    CHECK(!strcmp(q(":XY:FREQ?"), "50") && !strcmp(q(":XY:RES?"), "2000"));  // words of digits, once
-    q(":FFT:POIN 2048");
-    CHECK(store[UI_FFT_POINTS & 0xFF] == 1 && !strcmp(q(":FFT:POIN?"), "2048"));
-    q(":FFT:POIN 1000");
-    CHECK(err() == -222);
-    q(":FFT:REF 20");
-    CHECK(store[UI_FFT_REF & 0xFF] == 3);
-    q(":FFT:REF -40");
-    CHECK(store[UI_FFT_REF & 0xFF] == 9);
-    q(":FFT:REF 15");
-    CHECK(err() == -222);
-    q(":FFT:RANG 0.5");
-    CHECK(store[UI_FFT_RANGE & 0xFF] == 5);
-    q(":FFT:RANG AUTO");
-    CHECK(store[UI_FFT_RANGE & 0xFF] == 0);
-    fake_fft = (struct fft_info){.state = FFT_OK, .n = 4096, .rate_hz = 1e6f, .peak_ok = true, .peak_hz = 1000.5f,
-                                 .peak_db = -9.5f, .peak_v = 0.335f, .cur_hz = 2000, .cur_db = -20, .cur_v = 0.1f};
-    CHECK(!strcmp(q(":FFT:PEAK?"), "1.000500e+03,-9.50000e+00,3.35000e-01"));
-    CHECK(!strcmp(q(":FFT:MARK:DATA?"), "2.000000e+03,-2.00000e+01,1.00000e-01"));
-    CHECK(!strcmp(q(":FFT:INFO?"), "OK,4096,1.000000e+06"));
-    fake_fft.state = FFT_SLOW;
-    CHECK(!strncmp(q(":FFT:PEAK?"), "9.91e+37", 8) && !strncmp(q(":FFT:INFO?"), "SLOW,", 5));
-#endif
-
     // our own rows
-    sets = 0;
     q(":TIM:REF LEFT");
     CHECK(store[UI_TB_TREF] == 0 && sets == 1 && !strcmp(q(":TIM:REF?"), "LEFT"));
     q(":TIMebase:REFerence right");
@@ -588,15 +548,27 @@ int main(void) {
     CHECK(!strcmp(q("SYST:DMM:CONT? LOOPRESET"), "ACTION"));
     q("SYST:DMM:CONT LOOPRESET");
     CHECK(err() == 0 && loop.low == 0 && loop.high == 1000 && loop.flags == 0 && loop.unit == 0);
-    // the current clamp, ours: the factor in hundredths of a mV/A
+    // the current clamp: OpenOSC's scales, then ours by the factor, in hundredths of a mV/A
     CHECK(!strcmp(q("SYST:DMM:CONT? CLAMP"), "0,\"Off\"") && !strcmp(q("SYST:DMM:CONT? CLAMPFACTOR"), "1000"));
     q("SYST:DMM:CONT CLAMP,ON");
-    CHECK(err() == 0 && clamp_on && !strcmp(q("SYST:DMM:CONT? CLAMP"), "1,\"On\""));
+    CHECK(err() == 0 && clamp_on && clamp_factor == 10000 && !strcmp(q("SYST:DMM:CONT? CLAMP"), "1,\"100 mV/A\""));
+    CHECK(!strcmp(q("SYST:DMM:CONT:OPT? CLAMP"), "5,5,\"Off\",\"100 mV/A\",\"10 mV/A\",\"1 mV/A\",\"Custom\""));
+    q("SYST:DMM:CONT CLAMP,2");
+    CHECK(err() == 0 && clamp_on && clamp_factor == 1000 && !strcmp(q("SYST:DMM:CONT? CLAMP"), "2,\"10 mV/A\""));
+    q("SYST:DMM:CONT CLAMP,3");
+    CHECK(err() == 0 && clamp_on && clamp_factor == 100 && !strcmp(q("SYST:DMM:CONT? CLAMP"), "3,\"1 mV/A\""));
+    q("SYST:DMM:CONT CLAMP,5");
+    CHECK(err() == -222 && clamp_on && clamp_factor == 100);
+    q("SYST:DMM:CONT CLAMP,0");  // the factor stays
+    CHECK(err() == 0 && !clamp_on && clamp_factor == 100 && !strcmp(q("SYST:DMM:CONT? CLAMP"), "0,\"Off\""));
     CHECK(!strcmp(q("SYST:DMM:CONT:OPT? CLAMPPRESET"), "4,4,\"Custom\",\"1mV/A\",\"10mV/A\",\"100mV/A\""));
     q("SYST:DMM:CONT CLAMPPRESET,3");
     CHECK(err() == 0 && clamp_factor == 10000 && !strcmp(q("SYST:DMM:CONT? CLAMPFACTOR"), "10000"));
     q("SYST:DMM:CONT CLAMPFACTOR,6670");
     CHECK(err() == 0 && clamp_factor == 6670 && !strcmp(q("SYST:DMM:CONT? CLAMPPRESET"), "0,\"Custom\""));
+    CHECK(!clamp_on);  // a factor switches nothing on
+    q("SYST:DMM:CONT CLAMP,4");
+    CHECK(err() == 0 && clamp_on && clamp_factor == 6670 && !strcmp(q("SYST:DMM:CONT? CLAMP"), "4,\"Custom\""));
     q("SYST:DMM:CONT CLAMPFACTOR,9");
     CHECK(err() == -222 && clamp_factor == 6670);
     q("SYST:DMM:CONT CLAMPFACTOR,1000001");

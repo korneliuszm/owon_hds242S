@@ -244,6 +244,26 @@ class StoreTest(ScopeTest):
     def test_windows(self):
         self.send(4096)
 
+    def test_a_lasting_choice_is_kept(self):
+        """As fpga.ts sendAll: AUTO? 0 (Restore Stock) means nothing is sent, but for --anyway."""
+        link = Link(self.chip, STOCK)
+        s = hds25s.HDS25S(link=link, lock=False)
+        try:
+            s.write(":SYST:GATE:AUTO OFF")
+            self.assertEqual(s.query(":SYST:GATE:AUTO?").split(",")[0], "0")
+            before = s.query(":SYST:GATE:STOR?")
+            with self.assertRaisesRegex(SystemExit, "earlier choice.*--anyway"):
+                oscupdate.store_fpga(s, self.file.read_bytes(), 4096, self.said.append, lambda t: None)
+            self.assertEqual((s.query(":SYST:GATE:STOR?"), s.query(":SYST:GATE:AUTO?").split(",")[0]), (before, "0"))
+            oscupdate.store_fpga(s, self.file.read_bytes(), 4096, self.said.append, lambda t: None, anyway=True)
+            self.assertIn("8D942482", s.query(":SYST:GATE:STOR?"))
+            s.write(":SYST:GATE:AUTO OFF")
+            for anyway in (False, True):  # stored already: sending it again would not end the choice
+                with self.assertRaisesRegex(SystemExit, "earlier choice.*Install FreeHDS"):
+                    oscupdate.store_fpga(s, self.file.read_bytes(), 4096, self.said.append, lambda t: None, anyway=anyway)
+        finally:
+            link.close()
+
     def stock_back(self, **kw):
         link = Link(self.chip, kw.pop("what", STOCK), **kw)
         s = hds25s.HDS25S(link=link, lock=False)

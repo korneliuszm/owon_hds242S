@@ -45,6 +45,11 @@ bool meter_autorange(void);   // U15 command 0x06, as stock's Auto key
 bool meter_manual(void);      // 0x03 only if the frames show autorange: manual at the present range
 bool meter_seek_range(uint8_t range);  // 0x06, then 0x03 until the frames show this range in manual
 bool meter_latest(struct meter_reading *r);  // false before the first frame
+// The range above or below, by 0x03 until the frames show it in manual (U15 has no step down: it goes round). A call
+// while one runs moves its goal on. *LABEL (UTF-8 ohm sign): the range now sought, NULL unless METER_NUDGE_SENT
+enum meter_nudge { METER_NUDGE_SENT, METER_NUDGE_END, METER_NUDGE_NONE, METER_NUDGE_BUSY };  // END: none that way
+enum meter_nudge meter_range_nudge(bool up, const char **label);
+
 // The last frame the session took (not one left out while switching, settling or after a range change); seq 0 before
 uint32_t meter_fed(struct meter_decoded *d);
 void meter_session(struct meter_session *s);  // what the screen and :DMM:MEAS? show

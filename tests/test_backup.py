@@ -13,10 +13,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools/re"))
 import backup  # noqa: E402
 
 
-def good():
-    flash = bytearray(b"\xff" * backup.FLASH_LEN)
+def good(board=backup.mcuflash.B512K):
+    flash = bytearray(b"\xff" * (board.flash_top - backup.FLASH))
     struct.pack_into("<2I", flash, 0, 0x20001000, 0x08000101)
-    app, model = backup.mcuflash.STAGE0_BASE - backup.FLASH, backup.mcuflash.REC_MODEL - backup.FLASH
+    app, model = board.stage0_base - backup.FLASH, board.rec_model - backup.FLASH
+    flash[0xC000:app] = b"\x11" * (app - 0xC000)  # the bootloader reaches up to the app: a page further on the 1 MB board
     struct.pack_into("<2I", flash, app, 0x20002000, 0x08000101 + app)
     flash[model:model + 12] = b"HDS2-25-2S_1"
     flash[model + 12] = 0
@@ -27,8 +28,13 @@ def good():
 
 class BackupTest(unittest.TestCase):
     def test_faults(self):
-        self.assertEqual(backup.faults(good()), [])
-        for name, change in (("gd32f303-flash-a.bin", b"\xff" * backup.FLASH_LEN), ("fpgaflash.bin", b"\xff" * 0x200000),
+        for board in backup.mcuflash.BOARDS:
+            self.assertEqual(backup.faults(good(board)), [], board.name)
+        fpga = good()["fpgaflash.bin"]
+        self.assertEqual(backup.faults({**good(), "fpgaflash.bin": fpga[:0xD0000] + fpga[:0x130000]}), [])  # golden kept
+        one = good(backup.mcuflash.B1M)["gd32f303-flash-a.bin"]
+        self.assertTrue(backup.faults({**good(), "gd32f303-flash-a.bin": one[:0x80000]}))  # half of a 1 MB flash
+        for name, change in (("gd32f303-flash-a.bin", b"\xff" * 0x80000), ("fpgaflash.bin", b"\xff" * 0x200000),
                              ("dataflash.bin", b"\xff" * 0x800000), ("fpgaflash.bin", b"short"),
                              ("fpgaflash.bin", good()["fpgaflash.bin"][:0xD0000].ljust(0x200000, b"\x00"))):
             self.assertTrue(backup.faults({**good(), name: change}), name)
@@ -69,6 +75,11 @@ class BackupTest(unittest.TestCase):
                 self.run_backup(root, good(), {**good(), "gd32f303-optbytes.bin": b"\x00" * 16})
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(backup.check(out), 0)
+                sums = (out / backup.SUMS).read_bytes()
+                for odd in (b"\n" + sums, sums.replace(b"  ", b" *"), b"\xff\xfe" + sums):  # another tool's list: no traceback
+                    (out / backup.SUMS).write_bytes(odd)
+                    self.assertEqual(backup.problems(out), ["SHA256SUMS: unreadable"])
+                (out / backup.SUMS).write_bytes(sums)
                 (out / "fpgaflash.bin").write_bytes(b"\xff" * 0x200000)
                 self.assertEqual(backup.check(out), 1)
 

@@ -67,18 +67,22 @@ struct meterfmt_hv {
     uint16_t volts;    // the threshold in force
 };
 bool meterfmt_hv_update(struct meterfmt_hv *h, const struct meter_decoded *d, unsigned dc_v, unsigned ac_v);
-// F1-F4 (KEY 0-3) pressed while TARGET is selected, OpenOSC's groups: F1 volts (DC, AC, Hz with FREQ, DC mV,
-// AC mV), F2 resistance,
-// continuity, diode, capacitance, F3 current (DC A, AC A, DC mA, AC mA), F4 the battery test (DC V) from any.
-// Only F3 reaches a current function: a deliberate key (AGENTS.md).
+// F1-F4 (KEY 0-3) pressed while TARGET is selected, OpenOSC's groups: F1 volts (DC, AC, Hz with FREQ), F2 resistance,
+// continuity, diode, capacitance, F3 amps (DC, AC), F4 mV, or mA from a current function. Only F3 and F4 from current
+// reach a current function: each a deliberate key (AGENTS.md).
 enum meter_func meterfmt_f_key(int key, enum meter_func target, bool freq);
-bool meterfmt_has_ranges(enum meter_func f);  // a range to choose: AUTO/MANUAL and RANG mean something (not diode, beep, A)
+bool meterfmt_has_ranges(enum meter_func f);  // a range to choose: RANG means something (not diode, beep, A;
+                                               // nor capacitance: U15 ignores 0x03 there, HDS242S 2026-12-30)
 // The jack a current function reads through, for the screen: "A jack" (A) or "mA jack" (mA); NULL for the others,
 // which use the V and COM jacks (OpenOSC's jack hint, #41). The words are not checked against the case's marking.
 const char *meterfmt_jack(enum meter_func f);
 
 // Range labels: the function's table as stock's :DMM:RANGE? has it (index = range nibble), NULL past the end
 const char *meterfmt_range_label(enum meter_func f, uint8_t range);
+// The range above or below RANGE in F's table; mV isn't volts' lowest: it is a function of its own
+#define METER_RANGE_END (-1)   // none that way
+#define METER_RANGE_NONE (-2)  // no ranges to choose in F
+int meterfmt_range_next(enum meter_func f, uint8_t range, bool up);
 void meterfmt_lcd_label(const char *label, char *out, int cap);  // UTF-8 ohm sign -> "OHM"
 
 // Number text without printf: fixed decimals ("-2.948"), and 4 significant digits with an SI prefix
@@ -128,6 +132,7 @@ struct meter_session {
     struct meter_decoded last;  // the frame shown
     char text[14];             // the number shown, in last.unit
     uint32_t n;                // readings in the statistics (OL left out); in auto hold, the readings held
+    bool by_range;             // they were last cleared by a range chosen by hand: the trend goes on
     double min, max, sum;
     bool autohold, held;       // auto hold on (it survives a change of function); a reading is held now
     bool ah_cand;              // a steady window has begun: ah_anchor since ah_since
@@ -154,6 +159,7 @@ bool meterfmt_session_feed_auto(struct meter_session *s, const struct meter_deco
 void meterfmt_session_autohold_release(struct meter_session *s);  // let go of the held reading; the next steady one is taken
 bool meterfmt_session_rel(struct meter_session *s, bool on);  // on needs a reading that isn't OL
 void meterfmt_session_clear_stats(struct meter_session *s);
+void meterfmt_session_clear_range(struct meter_session *s);  // the same for a range chosen by hand (by_range)
 double meterfmt_session_avg(const struct meter_session *s);   // NaN without readings
 
 // U15 changes range by itself in autorange, and the first frame after it can be false: 0 or the old digits at the

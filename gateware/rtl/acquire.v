@@ -2,7 +2,8 @@
 // one a start, or with REPEAT one after another, every setting taken at the start. docs/gateware-registers.md: formats.
 // Segments: each record in a slot of its own, with a table entry. A region is (mask, base): addresses wrap in the mask.
 `include "fh_regs.vh"
-module acquire #(parameter AW = 15) (
+// ORDERS: the filters high resolution has, bit 0 the plain sum, bit 1 CIC2, bit 2 CIC3 (docs/gateware-cic.md)
+module acquire #(parameter AW = 15, parameter [2:0] ORDERS = `FH_HIRES_ORDERS, parameter CIC_W = 48) (
     input                   clk,
     input                   rst,
     input                   wr,
@@ -55,7 +56,12 @@ module acquire #(parameter AW = 15) (
 
     // As written, and as the running capture uses them
     reg [9:0]  mode_w;                      // bit 8: segments, 9: averaging
-    reg [4:0]  shift_w, shift;
+    localparam CIC = ORDERS != 3'b001;      // else the plain sum below, without cic.v
+    localparam [5:0] SHIFT_MAX = CIC ? 6'd63 : 6'd31;
+    reg [5:0]  shift_w, shift;
+    reg [1:0]  order_w, settle_n, settle;   // the filter's order less 1; the windows that fill it before the first word
+    reg [2:1]  order;                       // the capture's: bit 1 CIC2, bit 2 CIC3
+    reg        cic_bad;
     reg [23:0] div_w, div;
     reg [15:0] pre_w, post_w;
     reg [23:0] delay_w;
@@ -141,6 +147,9 @@ module acquire #(parameter AW = 15) (
     initial {ser_w, ser, ser_lev, ser_hyst, ser_on, ser_inv, ser_diff, ser_bad, ser_rst} = 53'd0;
     trig_uart uart_i (.clk(clk), .rst(rst || !ser_on || ser_rst), .s(ilv || trg[2] ? s_b : s_a), .inv(ser_inv),
                       .level(ser_lev), .hyst(ser_hyst), .setup(ser), .cond(cond), .bit_time(t2), .idle(t1),
+`ifdef FH_I2C_LINES
+                      .s2(trg[2] ? s_a : s_b), .level2(level2),
+`endif
                       .nth(count), .hit(ser_hit));
 
     wire       fire, fire_b, busy;
@@ -178,6 +187,7 @@ module acquire #(parameter AW = 15) (
     reg signed [7:0] a1, b1, a3, b3, a4, b4, a2, b2, a, b, lo, hi;
     wire signed [7:0] x2 = src ? b2 : a2;
     wire b_less = b2 < a2;
+    initial {a1, b1, a3, b3, a4, b4, a2, b2, a, b, lo, hi} = 96'd0;     // cic.v's sums are never cleared: no x into them
     always @(posedge clk) begin
         a1 <= s_a;
         b1 <= s_b;
@@ -218,7 +228,10 @@ module acquire #(parameter AW = 15) (
     // the shown record is written over, or all of the memory given up
     wire          loses   = empties || (!seg && !avg && (!n_split || !rec_ok || !rec_split));
     // a waiting begin goes when the pass is done; a new start or a stop drops it
-    wire          go_w    = (begin_now || (waiting && !start && !(stop && state != DONE))) && !clash;
+    wire          wants   = begin_now || (waiting && !start && !(stop && state != DONE));
+    wire          go_w    = wants && !clash;
+    // go_w && loses, without n_base's way through clash: where loses holds and nothing empties, n_base is 0
+    wire          gives   = wants && loses && !(p_busy && (empties || (p_base & ~n_mask & ~p_mask) == {AW{1'b0}}));
     reg  [15:0]   need, remain;             // words still to come before arming, and from the trigger's window on
     // The delay, in windows: DELAY words before POST's count begins; dly while they run (state POST)
     reg  [23:0]   dwin, dleft;
@@ -257,7 +270,11 @@ module acquire #(parameter AW = 15) (
     reg  signed [33:0] qa, qb;
     reg  [AW-1:0] hw, hw1, hw2;
     reg           hgo, hgo1, hgo2;
-    wire          ready = state == DONE && !busy && !hgo && !hgo1 && !hgo2 && !more;  // every word written
+    wire          c_busy, c_we;             // cic.v's values, in the ring's order from cpos on
+    wire [15:0]   c_q;
+    reg  [AW-1:0] cpos;
+    wire [AW-1:0] cpos_next = cpos + 1'b1;
+    wire          ready = state == DONE && !busy && !hgo && !hgo1 && !hgo2 && !more && !c_busy;  // every word written
     wire signed [10:0] t_place;
     wire          t_ok;
     assign rec_place  = placed_show ? show_place : t_place;
@@ -271,12 +288,54 @@ module acquire #(parameter AW = 15) (
     // A record is complete: a capture, or the first average of a run (later ones change the same record)
     wire          whole = avg ? v_done && !rec_ok : ready && !ready_d;
     // The trigger's place in the record just completed; a point takes DIV clocks, or with a window of both 2 DIV
-    trig_place trg_at (.clk(clk), .rst(rst), .go(ready && !ready_d), .sub(trg_sub), .lane(lane_b), .back(back),
-                      .per((peak || hires) && twice ? {div, 1'b0} : {1'b0, div}), .place(t_place),
+    // CIC3's middle lies half a window before the sum's window, CIC2's on its first sample: SUB counts from there
+    reg  [25:0]   sub2;                     // half clocks
+    wire          cubic = CIC && order[2];
+    wire [24:0]   per = (peak || hires) && twice ? {div, 1'b0} : {1'b0, div};
+    initial sub2 = 26'd0;
+    always @(posedge clk) sub2 <= {trg_sub, 1'b0} + {1'b0, per} - 26'd1;
+    trig_place trg_at (.clk(clk), .rst(rst), .go(ready && !ready_d), .sub2(cubic ? sub2 : {trg_sub, 1'b0}), .lane(lane_b), .back(back),
+                      .per(per), .place(t_place),
                       .ok(t_ok));
     wire signed [8:0]  inc_a = ilv ? lo + hi : $signed({a[7], a});
     wire signed [32:0] sum_a = (open ? 33'sd0 : sa) + {{24{inc_a[8]}}, inc_a};
     wire signed [32:0] sum_b = (open ? 33'sd0 : sb) + {{25{b[7]}}, b};
+    generate if (CIC) begin : filter
+        cic #(.W(CIC_W), .ORDERS(ORDERS)) cic_i (
+            .clk(clk), .kill(start || (again && !stop)), .a(inc_a), .b(b),
+            .strobe(hires && ((run && win_end) || (state == PREP && prep == 3'd0))), .take(run && settle == 2'd0),
+            .two(!one), .order(order), .shift(shift), .we(c_we), .q(c_q), .busy(c_busy));
+    end else begin : no_filter
+        assign {c_we, c_q, c_busy} = 18'd0;
+        wire unused = &{1'b0, order};
+    end endgenerate
+    // An order there isn't or that doesn't fit: interleaved; windows too short for cic.v's differences, too long for its sums
+    localparam    LONG2 = (CIC_W - 8) / 2, LONG3 = (CIC_W - 8) / 3;     // log2 of the longest window
+    wire [24:0]   win_w = mode_w[1:0] == 2'd0 ? {div_w, 1'b0} : {1'b0, div_w};
+    wire          bad_w = CIC && mode_w[5] && order_w != 2'd0 &&
+                          (mode_w[1:0] == 2'd2 || (order_w == 2'd1 && (!ORDERS[1] || win_w < 25'd3 || win_w >> LONG2 != 25'd0)) ||
+                           (order_w == 2'd2 && (!ORDERS[2] || win_w < 25'd5 || win_w >> LONG3 != 25'd0)) || order_w == 2'd3);
+    reg  [8:0]    unit_k;                   // N^K samples of a window of N, where fewer than 256
+    always @(*)
+        case ({order_w[1], win_w[3:0]})
+            {1'b0, 4'd3}:  unit_k = 9'd9;
+            {1'b0, 4'd4}:  unit_k = 9'd16;
+            {1'b0, 4'd5}:  unit_k = 9'd25;
+            {1'b0, 4'd6}:  unit_k = 9'd36;
+            {1'b0, 4'd7}:  unit_k = 9'd49;
+            {1'b0, 4'd8}:  unit_k = 9'd64;
+            {1'b0, 4'd9}:  unit_k = 9'd81;
+            {1'b0, 4'd10}: unit_k = 9'd100;
+            {1'b0, 4'd11}: unit_k = 9'd121;
+            {1'b0, 4'd12}: unit_k = 9'd144;
+            {1'b0, 4'd13}: unit_k = 9'd169;
+            {1'b0, 4'd14}: unit_k = 9'd196;
+            {1'b0, 4'd15}: unit_k = 9'd225;
+            {1'b1, 4'd5}:  unit_k = 9'd125;
+            {1'b1, 4'd6}:  unit_k = 9'd216;
+            default:       unit_k = 9'd256;
+        endcase
+    initial {order_w, settle_n, settle, order, cic_bad, cpos} = {9'd0, {AW{1'b0}}};
     initial begin
         {second, hw, hw1, hw2, hgo, hgo1, hgo2} = {16'd0, {(3 * AW){1'b0}}, 3'd0};
         {sa, sb, ha, hb, ra_, rb_, qa, qb, rnd} = {66'd0, 238'd0};
@@ -320,7 +379,7 @@ module acquire #(parameter AW = 15) (
             `R_SEG_SETUP: {ring_w, k_w, n_w} <= wd[11:0];
             `R_SEG_FIRST: show_first <= wd[AW-1:0];
             `R_SEG_PLACE: {show_real, show_place} <= {wd[15], wd[10:0]};
-            `R_ACQ_SHIFT: shift_w <= wd[4:0];
+            `R_ACQ_SHIFT: {order_w, shift_w} <= {wd[9:8] & {2{CIC}}, wd[5:0] & SHIFT_MAX};
             `R_ACQ_DIV0:  div_w[15:0] <= wd;
             `R_ACQ_DIV1:  div_w[23:16] <= wd[7:0];
             `R_ACQ_PRE:   pre_w <= wd;
@@ -344,9 +403,11 @@ module acquire #(parameter AW = 15) (
             `R_TRG_HYST:  hyst_w <= wd[7:0];
             default: ;
         endcase
-        // serial: a protocol and a type there are, bits of 8 clocks or more, no AC coupling and no generator
-        ser_bad <= ser_w[15] || ser_w[10:8] == 3'd0 || ser_w[10:8] > 3'd5 || t2_w[31:11] == 21'd0 || trg_w[3] ||
-                   trg_w[12:8] != 5'd0;
+        // serial: a protocol and a type there are, bits of 8 clocks or more (I2C: bytes of 8 bits, both channels), no AC
+        // coupling and no generator
+        ser_bad <= ser_w[10:8] == 3'd0 || trg_w[3] || trg_w[12:8] != 5'd0 ||
+                   (ser_w[15] ? `FH_I2C == 0 || ser_w[10:8] == 3'd7 || ser_w[12:11] != 2'd3 || mode_w[1:0] == 2'd2
+                              : ser_w[10:8] > 3'd5 || t2_w[31:11] == 21'd0);
         ser_diff <= {t2_w, ser_w[15:11], trg_w[2], trg_w[0]} != {t2, ser[15:11], trg[2], ser_inv};
         total <= {1'b0, pre_w} + {1'b0, post_w};
         // repeated: within half the ring, DIV below 256; interleaved only at 250 MS/s
@@ -358,6 +419,8 @@ module acquire #(parameter AW = 15) (
                    (mode_w[1:0] == 2'd2 && div_w != 24'd1);
         pre_c  <= !mode_w[9] ? pre_w  : {1'b0, pre_w[15:1]}  + (mode_w[1:0] == 2'd0 ? 16'd4 : 16'd2);
         post_c <= !mode_w[9] ? post_w : {1'b0, post_w[15:1]} + (mode_w[1:0] == 2'd0 ? 16'd4 : 16'd2);
+
+        cic_bad <= bad_w;
 
         // segments: N in its limit, the record in a slot; neither roll nor repeat
         seg_bad <= mode_w[6] || mode_w[7] || n_w < 8'd2 || n_w > n_max || total > slot_w;
@@ -390,6 +453,12 @@ module acquire #(parameter AW = 15) (
             second <= clip(qb);
             more   <= pair;
         end
+        if (c_we) begin
+            we    <= 1'b1;
+            wpos  <= cpos;
+            wdata <= c_q;
+            cpos  <= (cpos_next & wmask) | (cpos & ~wmask);
+        end
         if (run) begin
             if (fresh && !half) held <= a;
             sa <= sum_a;
@@ -398,7 +467,7 @@ module acquire #(parameter AW = 15) (
                 ha  <= {sum_a[32], sum_a};
                 hb  <= {sum_b[32], sum_b};
                 hw  <= win;
-                hgo <= 1'b1;
+                hgo <= !CIC;
             end
             if (!hires && (peak ? win_end : (fresh && (half || !twice)))) begin
                 we    <= 1'b1;
@@ -417,7 +486,8 @@ module acquire #(parameter AW = 15) (
             left  <= last ? div - 24'd1 : left - 24'd1;
             if (last) half <= twice && !half;
             sub   <= win_end ? 25'd0 : sub + 25'd1;
-            if (win_end) win <= (win_next & wmask) | (win & ~wmask);
+            if (win_end && settle == 2'd0) win <= (win_next & wmask) | (win & ~wmask);
+            if (win_end && settle != 2'd0) settle <= settle - 2'd1;
         end
 
         case (state)
@@ -431,9 +501,12 @@ module acquire #(parameter AW = 15) (
                 left  <= div - 24'd1;
                 sub   <= 25'd0;
                 need  <= pre_n;
-                if (prep == 3'd0) state <= pre_n == 16'd0 && !roll ? ARMED : FILL;
+                settle <= settle_n;
+                if (prep == 3'd0) state <= pre_n == 16'd0 && !roll && settle_n == 2'd0 ? ARMED : FILL;
             end
-            FILL: if (win_end && !roll) begin
+            FILL: if (settle != 2'd0) begin             // the filter fills: windows without a word
+                if (win_end && settle == 2'd1 && pre_n == 16'd0 && !roll) state <= ARMED;
+            end else if (win_end && !roll) begin
                 need <= need - {14'd0, words};
                 if (need == {14'd0, words}) state <= ARMED;
             end
@@ -488,19 +561,21 @@ module acquire #(parameter AW = 15) (
                        (trg_w[3] && ((trg_w[6:4] != 3'd0 && trg_w[6:4] != 3'd6) || trg_w[12:8] != 5'd0)) || (mode_w[2] && mode_w[5]) ||
                        (!mode_w[6] && (total > SIZE || post_w == 16'd0 ||  // roll uses no PRE, POST and DELAY
                                        ((pair_w || mode_w[9]) && (pre_w[0] || post_w[0] || delay_w[0])))) ||
-                       (mode_w[7] && rep_bad) || (mode_w[8] && seg_bad) || (mode_w[9] && avg_bad);
+                       (mode_w[7] && rep_bad) || (CIC && cic_bad) || (mode_w[8] && seg_bad) || (mode_w[9] && avg_bad);
             {avg, a1_n, al} <= {mode_w[9], a1_w, al_w};
             tot_n  <= total[15:0];
             {auto_on, src, peak} <= {mode_w[4] && !mode_w[8], mode_w[3] && mode_w[0], mode_w[2]};
             {roll, hires} <= mode_w[6:5];
-            unit    <= mode_w[5] && unit_w[24:8] == 17'd0 ? {1'b0, unit_w[7:0]} : 9'd256;
+            unit    <= CIC && mode_w[5] && order_w != 2'd0 ? (win_w[24:4] == 21'd0 ? unit_k : 9'd256) :
+                       mode_w[5] && unit_w[24:8] == 17'd0 ? {1'b0, unit_w[7:0]} : 9'd256;
+            {settle_n, order} <= mode_w[5] ? {2{order_w & ORDERS[2:1]}} : 4'd0;
             n_split <= !mode_w[6] && !mode_w[8] && {1'b0, pre_w} + {1'b0, post_w} <= SIZE >> 1;
             n_mask  <= mode_w[8] ? smask[AW-1:0] :
                        !mode_w[6] && {1'b0, pre_w} + {1'b0, post_w} <= SIZE >> 1 ? HALF : ALL;
             {seg, ring, k, n, n_less} <= {mode_w[8], ring_w, k_w, n_w, n_w - 8'd1};
             {slot, sbase} <= {8'd0, {AW{1'b0}}};
             shift   <= shift_w;
-            rnd     <= shift_w == 5'd0 ? 34'sd0 : 34'sd1 <<< (shift_w - 5'd1);
+            rnd     <= CIC || shift_w == 6'd0 ? 34'sd0 : 34'sd1 <<< (shift_w - 6'd1);
             one    <= mode_w[1:0] != 2'd0;
             ilv    <= mode_w[1:0] == 2'd2;
             full   <= mode_w[1:0] == 2'd2 && !mode_w[2] && div_w == 24'd1;
@@ -530,16 +605,17 @@ module acquire #(parameter AW = 15) (
             wsplit <= n_split;
             wbank  <= n_bank;
             {wmask, wbase, win, wall} <= {n_mask, n_base, n_base, empties};
-            if (loses) begin
-                rec_ok <= roll;                                             // roll shows the ring as it fills
-                {rec_seg, rec_mask, rec_base, placed_show} <= {1'b0, ALL, {AW{1'b0}}, 1'b0};
-                {first, rec_split, rec_bank, rec_wrap} <= {{AW{1'b0}}, 3'b000};
-                {rec_one, rec_hires, rec_src, rec_peak, rec_unit} <= {one, hires, src, peak, unit};
-                rec_len <= SIZE[AW:0];
-            end
+            cpos <= n_base;
+        end
+        if (gives) begin
+            rec_ok <= roll;                                                 // roll shows the ring as it fills
+            {rec_seg, rec_mask, rec_base, placed_show} <= {1'b0, ALL, {AW{1'b0}}, 1'b0};
+            {first, rec_split, rec_bank, rec_wrap} <= {{AW{1'b0}}, 3'b000};
+            {rec_one, rec_hires, rec_src, rec_peak, rec_unit} <= {one, hires, src, peak, unit};
+            rec_len <= SIZE[AW:0];
         end
         ready_d <= ready;
-        rec_new <= whole || (go_w && loses) || showing;
+        rec_new <= whole || gives || showing;
         if (showing) begin
             first <= show_base | (show_first & rec_mask);
             {rec_base, rec_real, placed_show} <= {show_base, show_real, 1'b1};
@@ -619,7 +695,7 @@ module acquire #(parameter AW = 15) (
             `R_SEG_COUNT1: rd <= segs_rd[31:16];
             `R_ACQ_RECORDS: rd <= records;
             `R_ACQ_PLACE:  rd <= {rec_real, 4'd0, rec_place};
-            `R_ACQ_SHIFT:  rd <= {11'd0, shift_w};
+            `R_ACQ_SHIFT:  rd <= {6'd0, order_w, 2'd0, shift_w};
             `R_ACQ_COUNT0: rd <= cnt[15:0];
             `R_ACQ_COUNT1: rd <= cnt_hi;
             `R_ACQ_DIV0:   rd <= div_w[15:0];
@@ -662,7 +738,7 @@ module acquire #(parameter AW = 15) (
             {kept, newest, segs, kept_s, newest_s, segs_s, segs_rd} <= 128'd0;
             {ent, ent_we, ent_end, showing, placed_show} <= 5'd0;
             {repeats, again, cont, rec_real, placed_d, records} <= 21'd0;
-            shift_w <= 5'd0;
+            {order_w, shift_w} <= 8'd0;
             written <= 32'd0;
             cnt     <= 32'd0;
             cnt_hi  <= 16'd0;

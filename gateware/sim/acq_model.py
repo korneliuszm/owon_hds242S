@@ -4,6 +4,9 @@ kinds' state follows trig_step.v's choices where the docs say less, so it checks
 import math
 import random
 
+import cic_model
+
+ORDERS = 1              # high resolution's filters in the design (fh_regs.vh FH_HIRES_ORDERS), set by run.py
 SIZE = 256              # words, as tb_acq's record
 DELAY_MAX = 2 ** 24 - 1 # ACQ_DELAY's widest
 TWO, ONE, ILV = 0, 1, 2
@@ -50,15 +53,26 @@ def nth_case(rnd, t1_zero):
              edge=rnd.randrange(4), tsrc=rnd.randrange(2), level=rnd.randint(-60, 60), hyst=rnd.choice((0, 1, 5, 12)),
              act=0, at=0, a=a, b=b, kind=NTH, ac=0, level2=0, cond=0, t1=rnd.randint(0, 12), t2=0,
              count=rnd.choice((0, 1, 1, 2, 3)), hold=rnd.choice((0, 0, 0, 1, 2, 3, 5)), hires=False, roll=False,
-             shift=0, mid=0, delay=0, until=n)
+             shift=0, mid=0, delay=0, until=n, order=1)
     if t1_zero:
         c.update(t1=0, count=rnd.choice((0, 1, 2, 2, 3, 3, 4, 5, 7, 65534, 65535)), hyst=rnd.choice((0, 1, 1, 5)),
                  level=rnd.randint(-20, 20))
     return c
 
 
+def with_order(rnd, fmt, div, hires):
+    """(the filter's order, DIV): mostly one the design has and takes, now and then one it must refuse. Its own random
+    numbers, so a design with the plain sum alone gets the cases it always got."""
+    order = rnd.choice((1, 2, 2, 3, 3)) if ORDERS > 1 and hires and div else 1
+    if rnd.random() < 0.95:
+        order = order if ORDERS >> order - 1 & 1 and fmt != ILV else 1
+        while order > 1 and div * (2 if fmt == TWO else 1) < cic_model.SHORTEST[order]:
+            div += 1
+    return order, div
+
+
 def make(count, seed):
-    rnd, cases = random.Random(seed), []
+    rnd, cases, own = random.Random(seed), [], random.Random(seed + 1000)
     for i in range(count):
         dense = i % 3 == 2                  # short times, holdoff and busy signals, mostly interleaved
         fmt, peak = (ILV if dense and rnd.random() < 0.7 else rnd.choice((TWO, ONE, ILV))), rnd.random() < 0.4
@@ -90,12 +104,16 @@ def make(count, seed):
                 hires = not peak
             else:
                 fmt, peak, hires, pre, post = TWO, True, False, 3, 6
+        order, div = with_order(own, fmt, div, hires)
         auto = rnd.random() < 0.4
         wait = rnd.choice((0, 1, 50, 700))
         act, at = rnd.choice(((0, 0),) * 4 + ((3, 0),) * 2 + ((1, rnd.randint(60, 1500)), (2, rnd.randint(60, 900))))
         n_win = max(div, 1) * (2 if fmt == TWO else 1)          # high resolution's samples a channel and window
         shift = rnd.choice((0, 0, 1, max(0, math.ceil(math.log2(n_win * (2 if fmt == ILV else 1))) + 7 - 15),
                             rnd.randint(0, 12), rnd.randint(13, 30), 31))
+        if order > 1:
+            full = max(0, math.ceil(order * math.log2(n_win)) - 8)
+            shift = own.choice((full, full, full, max(0, full - 1), own.randint(0, 63)))
         # DELAY: in front of POST, past the record or inside it; roll ignores it
         room = max(0, 30000 // max(div, 1) - pre - post)
         delay = 0 if rnd.random() < 0.6 else min(room, rnd.choice((1, 2, 3, rnd.randint(1, 40), rnd.randint(0, pre + 1),
@@ -104,7 +122,7 @@ def make(count, seed):
             delay &= ~1
         if i % 25 == 24 and what == 6:
             delay = 3
-        n = min(24 + (pre + post + delay) * max(div, 1) * 2 + 1500, 65000)     # tb_acq holds 65,536 samples
+        n = min(24 + (pre + post + delay + 2 * (order - 1)) * max(div, 1) * 2 + 1500, 65000)     # tb_acq holds 65,536 samples
         mid = 0
         if roll:                            # the stop inside the signal, after the bench's own writes
             act, at = 2, rnd.choice((rnd.randint(60, 100), rnd.randint(100, n - 60)))
@@ -130,7 +148,7 @@ def make(count, seed):
                           ac=rnd.choice((0, 0, 0, 1, 3, 6, 10, 18, 30)), level2=level2, cond=rnd.randrange(4),
                           t1=span(), t2=span(), count=rnd.choice((0, 1, 2, 3, 7)),
                           hold=span() if dense and pre else rnd.choice((0, 0, 0, span())),
-                          hires=hires, roll=roll, shift=shift, mid=mid, delay=delay, until=n))
+                          hires=hires, roll=roll, shift=shift, mid=mid, delay=delay, until=n, order=order))
         if nth:
             cases[-1].update(kind=6, t1=rnd.randint(0, 12), hyst=rnd.randint(0, 5))
     return cases + [nth_case(rnd, k % 2 == 0) for k in range(count // 2)] + long_delays(rnd, count >= 1000)
@@ -149,16 +167,20 @@ def long_delays(rnd, widest):
         b = [round(70 * math.sin(2 * math.pi * k / 61)) for k in range(n)]
         out.append(dict(fmt=fmt, peak=peak, src=0, auto=False, div=div, pre=pre, post=post, wait=0, edge=RISE, tsrc=0,
                         level=10, hyst=12, act=0, at=0, a=a, b=b, kind=EDGE, ac=0, level2=0, cond=0, t1=0, t2=0,
-                        count=1, hold=0, hires=hires, roll=False, shift=8 if hires else 0, mid=0, delay=delay,
+                        count=1, hold=0, hires=hires, roll=False, shift=8 if hires else 0, mid=0, delay=delay, order=1,
                         until=FIRST + 2 * (pre + post + delay + 300) * div + 400))
     return out
+
+
+def shift_word(c):
+    return c["shift"] | c["order"] - 1 << 8
 
 
 def text(c):
     mode = c["fmt"] | c["peak"] << 2 | c["src"] << 3 | c["auto"] << 4 | c["hires"] << 5 | c["roll"] << 6
     trg = c["edge"] | c["tsrc"] << 2 | c["kind"] << 4 | c["ac"] << 8
     head = (mode, c["div"], c["pre"], c["post"], c["wait"], trg, c["level"], c["hyst"], c["act"], c["at"], len(c["a"]),
-            c["level2"], c["cond"], c["t1"], c["t2"], c["hold"], c["count"], c["shift"], c["mid"], c["delay"],
+            c["level2"], c["cond"], c["t1"], c["t2"], c["hold"], c["count"], shift_word(c), c["mid"], c["delay"],
             c["until"])
     return " ".join(map(str, head)) + "\n" + " ".join(f"{(b & 255) << 8 | a & 255:04x}" for a, b in zip(c["a"], c["b"]))
 
@@ -290,6 +312,9 @@ def crossings(c):
 def refused(c):
     if c["div"] == 0 or (c["peak"] and c["hires"]) or c["kind"] == 7:
         return True
+    if c["hires"] and c["order"] > 1 and (c["fmt"] == ILV or not ORDERS >> c["order"] - 1 & 1 or
+                                          clocks_of(c)[0] < cic_model.SHORTEST[c["order"]]):
+        return True
     pair = c["fmt"] == TWO and (c["peak"] or c["hires"])
     return not c["roll"] and (c["pre"] + c["post"] > SIZE or c["post"] == 0 or
                               (pair and (c["pre"] | c["post"] | c["delay"]) & 1))
@@ -303,17 +328,20 @@ def clocks_of(c):
     return c["div"] * (2 if c["peak"] or c["fmt"] == ONE or (c["fmt"] == ILV and c["div"] > 1) else 1), 1 + pair
 
 
-def high(c, values):
-    """A high-resolution word: the sum, rounded, shifted and clipped."""
-    s = c["shift"]
-    v = (sum(values) + (1 << s - 1 if s else 0)) >> s
-    return max(-32768, min(32767, v)) & 0xFFFF
+def first_of(c):
+    """The sample that opens the first window with a word: after the windows that fill the filter."""
+    return FIRST + (c["order"] - 1) * clocks_of(c)[0]
+
+
+def high(c, total):
+    """A high-resolution word: the filter's sum, rounded, shifted and clipped."""
+    return cic_model.word(total, c["shift"])
 
 
 def window(c, start, clocks):
     """The words of the window opening at sample start; past the signal's end its last sample, as tb_acq plays it."""
     end = len(c["a"]) - 1
-    if start + 2 * clocks > end:
+    if start + 2 * clocks > end:                # Held can't be read before the signal, nor does a window need it
         a, b = (Held(c[k]) for k in "ab")
     else:
         a, b = c["a"], c["b"]
@@ -322,10 +350,11 @@ def window(c, start, clocks):
     def word(high, low):
         return (high & 255) << 8 | low & 255
     if c["hires"]:
-        cut = slice(start, start + clocks)
+        k = c["order"]
+        cut = slice(start - (k - 1) * (clocks - 1), start + clocks)
         if c["fmt"] == TWO:
-            return [high(c, a[cut]), high(c, b[cut])]
-        return [high(c, x[cut] + (b[cut] if c["fmt"] == ILV else []))]
+            return [high(c, cic_model.total(lane[cut], clocks, k)) for lane in (a, b)]
+        return [high(c, cic_model.total(x[cut], clocks, k) + (sum(b[cut]) if c["fmt"] == ILV else 0))]
     if c["peak"]:
         cut = slice(start, start + clocks)
         if c["fmt"] == TWO:
@@ -351,8 +380,8 @@ class Held:
 def check(c, line):
     """'' when the result is right, else what is wrong."""
     got = line.split()[1:]
-    status, frac, sub1, sub0, count1, count0, wrap = (int(x, 16) for x in got[:7])
-    count, got = count1 << 16 | count0, got[:4] + got[7:]
+    status, frac, sub1, sub0, count1, count0, wrap, place = (int(x, 16) for x in got[:8])
+    count, got = count1 << 16 | count0, got[:4] + got[8:]
     if refused(c):                          # the record shown is still the last one
         return "" if status == 0x20 else f"not refused: status {status:x}"
     if wrap != (c["roll"] and count >= SIZE):   # the traces draw the record shown across the ring's end
@@ -360,31 +389,38 @@ def check(c, line):
     clocks, per = clocks_of(c)
     if c["roll"]:
         return rolled(c, status, count, got[4:9], got[9:-1], clocks, per)
-    armed = FIRST + c["pre"] // per * clocks
+    first = first_of(c)
+    armed = first + c["pre"] // per * clocks
     seen = crossings(c)
     real = min((i for i in seen if i >= armed), default=None)
     other = [armed + c["wait"] + 1] if c["auto"] else []
     if c["act"] == 1:
         other.append(max(armed, c["at"] + FORCE))
     at = min([i for i in (real, *other) if i is not None], default=None)
-    end = None if at is None else at - (at - FIRST) % clocks + (c["delay"] + c["post"]) // per * clocks
+    end = None if at is None else at - (at - first) % clocks + (c["delay"] + c["post"]) // per * clocks
     if c["act"] == 2 and (end is None or end > c["at"] - 8):
         if end is not None and end < c["at"] + 8:
             return ""                       # done or stopped, within the command's own delay
         return "" if status & 0x0F == 0 else f"not stopped: status {status:x}"
-    if at is not None and abs(end - c["until"]) < 16:
+    if at is not None and abs(end - c["until"]) < (16 if ORDERS == 1 else 40):
         return ""                           # the signal ended with the capture
     if at is None or end > c["until"]:
         return "" if not status & 8 else f"a trigger from nothing: status {status:x}"
     want = 5 | 8 | (16 if at == real else 0)
     if status != want:
         return f"status {status:x}, expected {want:x}"
-    if (sub1 << 16 | sub0) != (at - FIRST) % clocks:
-        return f"trigger {sub1 << 16 | sub0} clocks into its window, expected {(at - FIRST) % clocks}"
+    sub = (at - first) % clocks
+    if (sub1 << 16 | sub0) != sub:
+        return f"trigger {sub1 << 16 | sub0} clocks into its window, expected {sub}"
     lane, back = seen[at] if at == real else (0, 0)
     if frac != lane << 8 | back:
         return f"fraction {frac:x}, expected {lane << 8 | back:x}"
-    begin = at - (at - FIRST) % clocks + (c["delay"] - c["pre"]) // per * clocks
+    # In points from its word's start, towards 0: from the filter's middle with CIC3
+    point = 256 * (sub + lane) - back + (128 * (clocks - 1) if c["order"] == 3 else 0)
+    step = clocks if c["peak"] or c["hires"] else c["div"]
+    if place != ((point // step if point >= 0 else -(-point // step)) & 0x7FF | (at == real) << 15):
+        return f"place {place:x} for {point} / {step} with status {status:x}"
+    begin = at - sub + (c["delay"] - c["pre"]) // per * clocks
     words = [w for k in range((c["pre"] + c["post"]) // per) for w in window(c, begin + k * clocks, clocks)]
     read = [int(x, 16) if "x" not in x else -1 for x in got[4:-1]]
     if read != words:
@@ -392,14 +428,14 @@ def check(c, line):
         return f"{len(bad)} of {len(words)} words wrong, the first at {bad[0] if bad else 'the end'}"
     if int(got[-1], 16) != (c["pre"] + c["post"]) % SIZE:
         return f"position {got[-1]} after the last read"
-    if count != (at - FIRST) // clocks * per + c["delay"] + c["post"]:
-        return f"{count} words written, expected {(at - FIRST) // clocks * per + c['delay'] + c['post']}"
+    if count != (at - first) // clocks * per + c["delay"] + c["post"]:
+        return f"{count} words written, expected {(at - first) // clocks * per + c['delay'] + c['post']}"
     return ""
 
 
 def written_at(c, k, clocks):
     """The sample at which window k is written: peak and high resolution at its end, others at their last sample."""
-    start = FIRST + k * clocks
+    start = first_of(c) + k * clocks
     if c["hires"] or c["peak"]:
         return start + clocks - 1
     return start + (c["div"] if clocks == 2 * c["div"] else 0)
@@ -415,15 +451,16 @@ def rolled(c, status, count, mid, read, clocks, per):
         return f"{count} words written, expected {wins * per}"
 
     def word(j):
-        return window(c, FIRST + j // per * clocks, clocks)[j % per]
+        return window(c, first_of(c) + j // per * clocks, clocks)[j % per]
     ring = {j % SIZE: word(j) for j in range(max(0, count - SIZE), count)}
     bad = [k for k, x in enumerate(read) if k % SIZE in ring and ("x" in x or int(x, 16) != ring[k % SIZE])]
     if bad:
         return f"{len(bad)} ring words wrong, the first at {bad[0]}"
     seen = int(mid[0], 16)                  # the four words before the count read while it ran
     if c["mid"]:
-        # the pipeline: a word is counted 8 samples after its last (11 in high resolution), a pair's second one more
-        d = 11 if c["hires"] else 8
+        # the pipeline: a word is counted 8 samples after its last (11 in high resolution, more with cic.v), a pair's
+        # second one more
+        d = 8 if not c["hires"] else 11 if ORDERS == 1 else 13 + 3 * c["order"]
         when = [written_at(c, k, clocks) for k in range(len(c["a"]))]
         want = sum((t <= c["mid"] - d) + (per == 2 and t <= c["mid"] - d - 1) for t in when)
         if seen != want:
@@ -443,16 +480,22 @@ BEGINS = 2                                  # from the clock a capture begins (w
 NEXT_LONGEST = 24                           # clocks from a segment's last sample to the next begin, at most
 
 
+def next_longest():
+    return NEXT_LONGEST + (0 if ORDERS == 1 else 14)        # cic.v's clocks from a sample to its word
+
+
 def segments(count, seed):
     """Runs for tb_seg: Single and rings, lapped many times with short slots; every format; reads while they run."""
-    rnd, runs = random.Random(seed), []
-    for i in range(count):
+    rnd, runs, own = random.Random(seed), [], random.Random(seed + 1000)
+    for i in range(count + (count // 2 if ORDERS > 1 else 0)):  # a trial's filters in runs of their own, after the others
         k = rnd.choice((0, 0, 0, 1, 1, 2, 3, 4, 5, 6)) if i >= 7 else i
         n = rnd.choice((2, min(3, SEG_MAX[k]), SEG_MAX[k], rnd.randint(2, SEG_MAX[k]), min(5, SEG_MAX[k]))) if i >= 7 else SEG_MAX[i]
         slot = 128 << k
         ring = i % 3 != 1
         fmt, peak = rnd.choice((TWO, ONE, ILV)), rnd.random() < 0.3
-        hires = not peak and rnd.random() < 0.3
+        if i >= count:
+            fmt, peak = (TWO, ONE)[i % 2], False
+        hires = not peak and (rnd.random() < 0.3 or i >= count)
         total = rnd.choice((slot, slot, rnd.randint(2, slot), rnd.randint(2, 20)))
         pre = rnd.choice((0, total // 2, rnd.randint(0, total - 1), total - 1))
         post = total - pre
@@ -463,7 +506,10 @@ def segments(count, seed):
         div = rnd.choice((1, 1, 1, 2, 3, 5)) if total * want < 20000 else 1
         if i % 11 == 5:                     # past the 8 bits REPEAT allows
             k, slot, div, pre, post, delay, n = 0, 128, rnd.randint(256, 700), 4, 8, 0, rnd.randint(2, 6)
-        c = dict(fmt=fmt, peak=peak, src=rnd.randrange(2), auto=rnd.random() < 0.3, div=div, pre=pre, post=post,
+        order, div = with_order(own, fmt, div, hires) if i >= count else (1, div)
+        if refused(dict(fmt=fmt, peak=peak, hires=hires, div=div, order=order, kind=EDGE, roll=True)):
+            order = 1                       # tb_seg wants runs that start
+        c = dict(fmt=fmt, peak=peak, src=rnd.randrange(2), auto=rnd.random() < 0.3, div=div, pre=pre, post=post, order=order,
                  delay=delay, hires=hires, roll=False, shift=rnd.choice((0, 1, 4)), edge=rnd.randrange(3),
                  tsrc=rnd.randrange(2), kind=rnd.choice((EDGE, EDGE, NTH, PULSE)), ac=0, level=rnd.randint(-30, 30),
                  level2=0, hyst=rnd.choice((1, 5, 12)), cond=0, t1=rnd.choice((0, 3, 40)), t2=0,
@@ -494,7 +540,7 @@ def segment_text(c):
     trg = c["edge"] | c["tsrc"] << 2 | c["kind"] << 4 | c["ac"] << 8
     setup = c["n"] | c["k"] << 8 | c["ring"] << 11
     head = (mode, c["div"], c["pre"], c["post"], c["delay"], trg, c["level"], c["hyst"], c["t1"], c["hold"], c["count"],
-            c["shift"], setup, c["stop"], len(c["a"]), len(c["forces"]), *c["forces"])
+            shift_word(c), setup, c["stop"], len(c["a"]), len(c["forces"]), *c["forces"])
     return " ".join(map(str, head)) + "\n" + " ".join(f"{(b & 255) << 8 | a & 255:04x}" for a, b in zip(c["a"], c["b"]))
 
 
@@ -506,7 +552,7 @@ def segment_captures(c, begins):
     seen = sorted((t + late, v) for t, v in crossings(dict(c, a=c["a"][late:], b=c["b"][late:])).items())
     out, at_i = [], 0
     for b in begins:
-        start = b + BEGINS
+        start = b + BEGINS + (c["order"] - 1) * clocks
         armed = start + c["pre"] // per * clocks
         while at_i < len(seen) and seen[at_i][0] < armed:
             at_i += 1
@@ -548,13 +594,13 @@ def segment_check(c, lines, stats):
         return f"Single: {total} segments, {len(begins)} begins, N {n}"
     # complete by the stop: sure before it, sure after it
     ends = [cap["end"] if cap else 10 ** 9 for cap in caps]
-    if sum(e < stop - 30 for e in ends) > total or sum(e < stop + 10 for e in ends) < total:
+    if sum(e < stop - (30 if ORDERS == 1 else 45) for e in ends) > total or sum(e < stop + 10 for e in ends) < total:
         return f"{total} segments by the stop at {stop}, ends {ends[-3:]}"
     if not c["ring"] and total < n or c["ring"]:    # it must not have hung
-        if len(begins) == total and not c["passes"] and stop > ends[-1] + NEXT_LONGEST + 20:
+        if len(begins) == total and not c["passes"] and stop > ends[-1] + next_longest() + 20:
             return "no capture after the last"
     for e, b in zip(ends, begins[1:]):
-        if not 0 < b - e < NEXT_LONGEST and not c["passes"]:
+        if not 0 < b - e < next_longest() and not c["passes"]:
             return f"a segment ended at {e}, the next began at {b}"
     if total and (held != min(total, n) or newest != (total - 1) % slots):
         return f"held {held}, newest {newest} after {total} of {n}"

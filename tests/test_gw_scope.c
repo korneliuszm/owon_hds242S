@@ -131,7 +131,7 @@ static void watch_att(void) {
     att_pins = p.fe_att;
 }
 
-// ADC_CLOCK and the routing pins: bit 1 (G3) with CH1 alone, none with both channels
+// ADC_CLOCK and the routing pins: bit 1 (G3) while CH1 interleaves, else none
 static bool route_is(uint16_t clock, uint8_t pins) {
     struct gw_pins p;
     gw_get_pins(&p);
@@ -295,9 +295,7 @@ static void boot(int range) {
     if (other_map) return;
     CHECK(fpga_read(0x0C) == 1 && fpga_read(0x0D) == 0x1E);
     CHECK(fpga_read(0x60) == (range >= 5 ? 0x100 : 0));  // 500 mV and up: lines to move
-    struct scope_channel c2;
-    scope_channel(2, &c2);  // on in the later boots
-    CHECK(fpga_read(0x53) == 3 && (c2.on ? route_is(9, 0) : route_is(0x29, 2)));  // CH1 alone: to both halves
+    CHECK(fpga_read(0x53) == 3 && route_is(9, 0));  // not interleaved: CH1 to half A only
     CHECK(n_att == (range >= 5) && (range < 5 || att_writes[0] == 0x101));  // only where stored and lines differ
     scope_set_probe(1, 1);
     scope_set_probe(2, 1);
@@ -371,7 +369,7 @@ static void captures(void) {
     CHECK(fpga_read(0x97) == 0x1414);
     scope_set_timebase(10);
     single_capture(true, 2, false, "one channel, 10 us, falling", DEEP_LEN / 2.0);
-    CHECK(route_is(0x29, 2));
+    CHECK(route_is(9, 0));
     CHECK(deep_read(2, rec2, 10) == 10 && rec2[0] == 0 && rec2[9] == 0);  // no CH2 in a one-channel record
 
     // Interleaved at 2 us/div: 250 MS/s, half B a half clock later with its own trim and offset

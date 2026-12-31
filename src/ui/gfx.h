@@ -72,13 +72,6 @@ void gfx_init(uint8_t *frame);  // frame of GFX_FRAME_BYTES; clip reset, all row
 // Draw into a band instead: BUF holds screen rows Y0 .. Y0 + ROWS - 1 (ROWS * GFX_W / 2 bytes). Coordinates stay the
 // screen's; the clip is reset to the band and every later clip is cut to it. A whole frame is one band of GFX_H rows.
 void gfx_band(uint8_t *buf, int y0, int rows);
-// A frame painted again with less on it: frame.c sets it while the full one would overflow the HDS242S V12 FPGA's
-// frame store; screens leave out what they can (scope_screen.c: the strips, the references, a menu under a box)
-#ifdef BOARD_HDS242S_V12
-extern bool gfx_lean;
-#else
-#define gfx_lean false  // the HDS25S's FPGA has no such limit
-#endif
 uint8_t *gfx_frame(void);  // the buffer drawn into (the band's, after gfx_band)
 
 void gfx_clip(int x, int y, int w, int h);  // intersected with the screen (the band)
@@ -105,7 +98,8 @@ int gfx_text_scaled(int x, int y, const char *s, const gfx_font_t *f, uint8_t c,
 int gfx_text_zoom(int x, int y, const char *s, const gfx_font_t *f, uint8_t c, int num, int den);
 int gfx_text_zoom_xy(int x, int y, const char *s, const gfx_font_t *f, uint8_t c, int xn, int xd, int yn, int yd);
 int gfx_text_width(const char *s, const gfx_font_t *f);
-int gfx_text_halo(int x, int y, const char *s, const gfx_font_t *f, uint8_t c, uint8_t halo);  // over a 1 px outline
+// Over a 1 px outline. Unused since 2026-12-25 and not linked: take it out with the next LOADER_VERSION (the loaders' bytes change)
+int gfx_text_halo(int x, int y, const char *s, const gfx_font_t *f, uint8_t c, uint8_t halo);
 int gfx_char_width(char ch, const gfx_font_t *f);
 enum { GFX_LEFT, GFX_CENTRE, GFX_RIGHT };
 // Text aligned in the box x..x+w, centred vertically in h; clipped to the box

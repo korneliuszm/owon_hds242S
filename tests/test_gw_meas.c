@@ -152,16 +152,19 @@ static void read_all(int ch, uint32_t len) {
 }
 
 // The record against the scaled stream, value i at clock o + i x per (o searched over a period); the values that
-// differ at the best o. vals: samples summed a value (high resolution), rounded half away from zero as hres_count.
+// differ at the best o. vals: samples a value of high resolution: their sum, or through CIC2 a triangle of twice as many
+// about the first (docs/gateware-cic.md); a word, rounded half up, then a count, half away from zero as hres_count.
 static unsigned match(int k, uint32_t len, double per, unsigned vals) {
     unsigned best = len + 1;
     vert_now();
+    int n = (int)vals, set = vals > 1 ? fpga_read(0x18) : 0, cic = set >> 8, sh = set & 63, from = cic ? 1 - n : 0, all = cic ? n * n : n;
     for (double o = 0; o < sig[k].period && best; o += 1) {
         unsigned bad = 0;
         for (uint32_t i = 0; i < len && bad < best; i++) {
             int sum = 0;
-            for (unsigned j = 0; j < vals; j++) sum += scaled(k, o + i * per + j * (per / vals));
-            int want = (sum >= 0 ? sum + (int)vals / 2 : sum - (int)vals / 2) / (int)vals;
+            for (int j = from; j < n; j++) sum += (cic ? n - abs(j) : 1) * scaled(k, o + n * per + i * per + j * (per / n));
+            sum = ((sum + (1 << sh >> 1)) >> sh) * (1 << sh);
+            int want = (sum >= 0 ? sum + all / 2 : sum - all / 2) / all;
             bad += rec[k][i] != want;
         }
         best = bad < best ? bad : best;
@@ -483,6 +486,7 @@ static void deep(void) {
     printf("a save of the panned 64K record: every 5th from %lu, %u differ\n", (unsigned long)c.first, bad);
     CHECK(bad == 0);
     struct wav_meas whole, pieces;  // a long record measured in pieces is the record measured at once
+    memset(&whole, 0, sizeof whole), memset(&pieces, 0, sizeof pieces);  // compared whole, padding too
     wav_measure(rec[0], 100, w.len, 62.5e6f, 0.2f, 0, &whole);
     unsigned polls = link_polls;
     CHECK(deep_measure(1, 100, w.len, 62.5e6f, 0.2f, 0, &pieces) && memcmp(&whole, &pieces, sizeof whole) == 0);
@@ -818,7 +822,7 @@ static void roll_long(void) {
     scope_run(true);
 }
 
-// High resolution: one channel's sums of DIV samples a value; two channels' of 2 x DIV, A's word then B's, at half the
+// High resolution: one channel's values of DIV samples through CIC2; two channels' of 2 x DIV, A's word then B's, at half the
 // rate; measurements in counts as the record's
 static void hires(void) {
     CHECK(scope_can_hires() && scope_set_acq(SCOPE_ACQ_HRES) && scope_acq() == SCOPE_ACQ_HRES && !scope_peak());
@@ -827,7 +831,7 @@ static void hires(void) {
     scope_set_display(2, false);
     scope_set_timebase(10);  // DIV 3
     single();
-    CHECK((fpga_read(0x11) & 0x20) && fpga_read(0x18) == 0);
+    CHECK((fpga_read(0x11) & 0x20) && fpga_read(0x18) == 0x100);  // CIC2, no shift
     struct scope_window w;
     scope_window(&w);
     read_all(1, w.len);
@@ -850,19 +854,19 @@ static void hires(void) {
     unsigned bad1 = match(0, w.len, 4, 4), bad2 = match(1, w.len, 4, 4);
     printf("high resolution, two channels: %u and %u of %lu values differ\n", bad1, bad2, (unsigned long)w.len);
     CHECK(w.rate_hz == 31.25e6 && bad1 == 0 && bad2 == 0);
-    // at 2 ms/div two channels' sums of 2 x DIV samples are shifted to fit; a value still in counts
+    // at 2 ms/div two channels' values of 2 x DIV samples are shifted to fit; still in counts
     scope_set_timebase(17);
     sig[0].period = 200000;
     single();
     uint32_t div = fpga_read(0x12) | (uint32_t)fpga_read(0x13) << 16, shift = 0;
-    while (2 * div > 256U << shift) shift++;
+    while (4ULL * div * div > 256ULL << shift) shift++;
     two_passes();
     scope_window(&w);
     read_all(1, w.len);
     expect(0, &w, &mx, &mn, &mean, &rms);
     scope_measure(1, &m);
-    printf("2 ms/div: DIV %lu, shift %u; max %d (%d)\n", (unsigned long)div, fpga_read(0x18), m.max, mx);
-    CHECK(shift > 0 && fpga_read(0x18) == shift && abs(m.max - mx) <= 1 && mx > 90);
+    printf("2 ms/div: DIV %lu, shift %u; max %d (%d)\n", (unsigned long)div, fpga_read(0x18) & 63, m.max, mx);
+    CHECK(shift > 8 && fpga_read(0x18) == (0x100 | shift) && abs(m.max - mx) <= 1 && mx > 90);
     scope_set_acq(SCOPE_ACQ_PEAK);  // peak and high resolution are one setting: never both
     single();
     CHECK(scope_peak() && scope_acq() == SCOPE_ACQ_PEAK && (fpga_read(0x11) & 0x24) == 0x04);

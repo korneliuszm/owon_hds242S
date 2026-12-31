@@ -31,7 +31,7 @@ The study was written before the key work; the tables below describe "Ours" as i
 2026-11-30** (current behaviour: [user-guide.md](user-guide.md)): the arrow modes with cards (F1 Scale, F2 Position,
 F3 Trigger, F4 Analyze/Cursor), the key event layer (hold, repeat, release) and `:SYSTem:KEY`, long-press actions,
 Auto Setup on AUTO, System = Settings, the horizontal position, the shared progress bar. These are top-10 items 1, 2
-and 5 and most of 6; item 3 (per-channel readouts) is not built, 9 in part (the table view, Decode > View, 2026-12-03; no split view or decoder cards), 4 (meter panel) is done as Settings with a Meter page (System on the meter), 8 in part (auto hold, the jack hint, trend span on Up/Down), 10 in part (battery percent in the header), 7 in part ("Run first" and similar toasts).
+and 5 and most of 6; item 3 (per-channel readouts) is not built, 9 in part (the table view, Decode > View, 2026-12-03; no split view or decoder cards), 4 (meter panel) is done as Settings with a Meter page (System on the meter), 8 in part (auto hold, the jack hint, trend span on Left/Right), 10 in part (battery percent in the header), 7 in part ("Run first" and similar toasts).
 
 ### Decided already (not up for change here)
 
@@ -40,8 +40,8 @@ and 5 and most of 6; item 3 (per-channel readouts) is not built, 9 in part (the 
   with it: press the same F-key again to switch channel (F1, F2) or cycle Auto/Normal/Single (F3), cards that show
   what the arrows do, F4 Analyze/Cursor, long-press actions.
 - **Meter**: big reading is the default view; F1-F4 are OpenOSC's groups (owner, 2026-12-05): V, Res/Cap, A, mV or mA.
-  OpenOSC's CH1/2 for the trend was replaced (owner, 2026-12-03): Down/Up show and hide the trend, Left/Right set its
-  span, HOR does nothing; the key hint line is gone.
+  OpenOSC's CH1/2 for the trend was replaced: HOR changes between the big and the trend view, Up/Down step the range,
+  Left/Right set the trend's span in its view (owner, 2026-12-29; Down/Up were the trend's from 2026-12-03); the key hint line is gone.
 
 ### Top 10 changes to make first
 
@@ -54,7 +54,7 @@ and 5 and most of 6; item 3 (per-channel readouts) is not built, 9 in part (the 
 | 5 | **Auto Setup on AUTO** (tap starts, tap cancels) and move the generator output toggle elsewhere | M-L | P2 | Handheld users expect it; OpenOSC Quick profile; needs the owner's decision on the Auto key (it is the generator toggle now) |
 | 6 | **Contextual panels** (the panel of the selected control) with our dedicated keys as shortcuts, System = Settings | M | P2 | OpenOSC's structure (5-12 row panels) is shorter than our 10-entry tree; needs an owner decision on key roles |
 | 7 | **"Action unavailable" and usage toasts** that say why a key did nothing (Position while stopped, current path, decode needs Run...) | S | P2 | We have many muted or limited features; silent keys read as bugs |
-| 8 | **Meter extras**: HOLD modes (Manual, Delayed, Stable, Auto), mAh charge counter in DC current, numbers on the bar scale, jack hint (`COM+V`, `COM+mA`), trend span on Up/Down | S-M | P2 | All MCU-side, no hardware limit; the charge counter fits the owner's battery work |
+| 8 | **Meter extras**: HOLD modes (Manual, Delayed, Stable, Auto), mAh charge counter in DC current, jack hint (`COM+V`, `COM+mA`), trend span on Up/Down | S-M | P2 | All MCU-side, no hardware limit; the charge counter fits the owner's battery work |
 | 9 | **Decoder table and split view**, F1-F4 decoder cards (Proto, View, Jump, Scope), UART format rows (data bits, parity, stop, idle) | M | P2 | A table needs no alignment with the trace, which fixes the running-mode mismatch we documented |
 | 10 | **Settings additions**: battery display Icon/Volts/Percent, battery gain and offset trim, idle backlight level, uptime in the header | S | P3 | Our battery reading is unverified and runs about 0.1 V high; volts display and a trim make that visible and fixable |
 
@@ -91,7 +91,7 @@ plus power, so five of ours have no OpenOSC counterpart.
 | HOLD/SAVE (scope Run/Stop, meter Hold, generator output; hold: screenshot) | Play/Pause (and Save) | Ours: Play/Pause = Run/Stop, meter Hold, generator output. Save takes a screenshot into the scope's data flash (20 PNGs, 2026-11-30), on any screen |
 | AUTO/RANGE (scope Auto Setup or Zoom&Pan hold; meter range step, hold: autorange) | Auto (scope/generator), Measure (meter range step), Auto (meter autorange) | Our Auto is the generator toggle on the scope today |
 | REL (scope footer pages, meter REL; hold: power) | Trig on the meter (REL); Power | No footer pages needed if readouts fit (item 3) |
-| none | CH1/2 | Scope: CH2 on/off today; meter: none (the trend moved to Down/Up, 2026-12-03; HOR too has none) |
+| none | CH1/2 | Scope: CH2 on/off today; meter: none (the trend is on HOR, 2026-12-29) |
 | none | HOR | Scope: next timebase today (duplicates F1 Left/Right once Scale mode exists); meter: current guard (decided) |
 | none | Trig | Scope: edge toggle today; meter: REL |
 | none | Back | Scope: cursor select today; menus: leave. With F4 cycling the cursor line, Back is free again |
@@ -109,7 +109,7 @@ plus power, so five of ours have no OpenOSC counterpart.
 | Plot area | Own renderer, full control of grid (full/major/axes/none, brightness), square grid | FPGA grid and trace, MCU overlays only | No | Keep ours (hardware) | - | - |
 | Channel readouts | Per channel, two measurements in a channel-coloured strip under the status bar (frequency and Vpp by default; REL cycles pages to 3-4) | See-through strip along the grid's bottom (up to 8 items in even columns; Source Both a strip per channel), the trace showing through; V/div, coupling, probe per channel in the top bar (2026-12-04) | Yes: FPGA registers for each channel, refreshed at 2 Hz (reading both channels doubles the reads, **guess**: cheap) | Adapt: put two readouts per channel in our footer row (x 0-159 CH1, 160-319 CH2, 7x13 font fits about 22 chars per channel), channel-coloured; drop the overlay box; show V/div on the F1 card instead. Measure key keeps choosing the items | M | P1 |
 | Soft keys | Four two-line cards at the bottom: title and value (`Scale CH1` / `2V 20us`), selected card outlined and tinted with the channel colour; in menus the cards show what the key does now | One-line keys as the footer, values alone (timebase, trigger point, edge and level; channels in the top bar, 2026-12-04); menus use two-line 30 px cards over the footer | Yes (cards are overlay pixels). A 30 px card from y 210 covers only the grid's bottom 10 px | Adapt: keep our strip height but use OpenOSC's card semantics (title + value, selected state, channel tint); consider two-line cards if the footer readouts move into them; reopened 2026-12-05 in [ui-look.md](ui-look.md) | M | P1 (with decided arrow modes) |
-| Cursors readout | Small strip at the plot's bottom left: `dT 500ns 1/dT 2MHz`; markers labelled A, B (a, b for level) | Strip above the measurements with dT, 1/dT, V1, V2, dV; markers tagged T1, T2, V1, V2 (2026-12-04) | Yes | Keep ours (more information); adopt A/B labels only if wanted | S | P4 |
+| Cursors readout | Small strip at the plot's bottom left: `dT 500ns 1/dT 2MHz`; markers labelled A, B (a, b for level) | Strip above the measurements with T1 or T2 (from the trigger), dT, 1/dT, V1, V2, dV; markers tagged T1, T2, V1, V2 (2026-12-04) | Yes | Keep ours (more information); adopt A/B labels only if wanted | S | P4 |
 | Fonts | IBM Plex Sans (proportional, antialiased) 11-24 px, mono and 7-segment faces for digits | X11 misc-fixed 6x10, 7x13 bold, own 36x64 seven-segment | 4 bpp: no antialiasing | Superseded 2026-12-05: Plex at 1 bit looks almost the same at 12 px ([ui-look.md](ui-look.md)) | - | - |
 | Frame rate counter | Optional "Top bar counter" (Off, FPS, Sample rate) | Sample rate shown always | Yes | Keep ours | - | - |
 | Battery in status bar | Icon with 5 bars, optional volts or percent, red when low, `+` when charging | Icon, green, yellow under 40 %, red under 3.80 V; percent on the scope and meter | Charging detection unknown (VBUS sense not checked, **guess**) | Adopt the Icon/Volts/Percent choice (item 10); charging mark only if VBUS can be read | S | P3 |
@@ -177,13 +177,13 @@ plus power, so five of ours have no OpenOSC counterpart.
 |---|---|---|---|---|---|---|
 | Top bar | Pill `LIVE`/`HOLD`/`REC`, fps, USB, battery | Pill with function (`DC V`), `AUTO`/`MANUAL`, `HOLD`, `REL`, link state, USB, battery % | Yes | Keep (the function pill is useful); optional state pill for consistency with the scope | S | P4 |
 | Function selection | F1 voltage group (DC/AC per press), F2 Ω/continuity/diode/capacitance, F3 current group, F4 mV/mA/Type K; each card shows its whole group with the current member highlighted | The same groups since 2026-12-05 (no Type K; Hz after AC V); cards: the unit over the active member or the group | Chip supports all; current only from F3 or F4-in-current (safety rule) | **Done** (owner, 2026-12-05) | S | P3 |
-| Reading size | Large (default) unit above digits, 72/80 px when bar and statistics are off; Normal layout available | Big view default: digits across the width at one height for every reading (about 110 px, width 0.8 of the height zoom, 0.7 for a reading too wide for that; a 5-digit reading's leading 1 a narrow half digit), the unit with its prefix at 2x at the right of the Min/Avg/Max row (owner, 2026-12-03); trend view on Down (70 px digits) | Yes | Already aligned: same idea as their large layout | - | - |
+| Reading size | Large (default) unit above digits, 72/80 px when bar and statistics are off; Normal layout available | Big view default: digits across the width at one height for every reading (about 110 px, width 0.8 of the height zoom, 0.7 for a reading too wide for that; a 5-digit reading's leading 1 a narrow half digit), the unit with its prefix at 2x under their right end, above the Min/Avg/Max row (2026-12-26; at that row's right before); trend view on Down (70 px digits) | Yes | Already aligned: same idea as their large layout | - | - |
 | Jack hint | `COM+V`, `COM+mA` beside the reading | Current: red status bar, `CURRENT` and the jack (`A jack`, `mA jack`) in the state row; none otherwise | Yes | Adopt a small jack hint (S); keep the band | S | P2 |
 | Range line | `Range 2.5V` (limit in the function's unit), AC frequency, `AUTO`/`MANUAL` | Range label after `AUTO`/`MANUAL` in the status bar (no function row since 2026-12-03) | AC frequency: U15 measures it after `05` (AC Hz on F2, confirmed on the unit 2026-12-01) | Done | - | S | P4 |
 | Ranges | Up/Down change manual range; AUTO/RANGE short = manual then next; hold 2 s = autorange | Measure = range step (command 0x03), Auto = autorange | Chip steps upward only; Down = repeated steps (as `RANG` does) | Adopt Up = same as Measure; Down only if the wrap cost is acceptable (up to 5 steps, 500 ms each); keep keys | S | P3 |
 | Hold | Manual, Delayed (countdown), Stable, Auto (re-arming); settings in panel | Manual only (Play/Pause), freezes trend | MCU-only (statistics exist) | Adopt all four modes with a Hold page in the meter panel (item 8) | M | P2 |
 | REL | REL key toggles | Trig toggles | Yes | Same | - | - |
-| Statistics | MIN/MAX/AVG with units, reset action, accumulates through OL and range changes, Statistics display (large digits + stats) | Min, Avg, Max in the reading's unit and decimals; Back clears them and the trend; a range chosen by hand restarts them, autorange keeps them | Yes | Keep; add Reset to the meter panel | S | P2 |
+| Statistics | MIN/MAX/AVG with units, reset action, accumulates through OL and range changes, Statistics display (large digits + stats) | Min, Avg, Max in the reading's unit and decimals, at fixed places; Back clears them and the trend; a range chosen by hand restarts them, autorange keeps them | Yes | Keep; add Reset to the meter panel | S | P2 |
 | Bar graph | Scale numbers aligned to the active range, units optional | None: removed 2026-12-03 (owner: U15 converts about twice a second, so a bar is no faster than the digits) | Yes | Skip | S | P2 |
 | Trend | Span selectable with Up/Down; session log to file | 60 s fixed, autoscaled, OL marks | Span yes; files no | Adopt span steps (60 s, 5 min, 30 min within RAM, **guess**: trend buffer is borrowed from the record buffer) | S | P3 |
 | Analog dial view | Dial with ticks, selectable by Left/Right | None | MCU drawing | Optional; only if the owner wants it | M | P4 |

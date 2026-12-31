@@ -1,6 +1,4 @@
 // UART: start-bit edge, bits by majority over the middle third of each bit, LSB first
-#include <stddef.h>
-
 #include "decode.h"
 
 static uint32_t clampu(float x, uint32_t n) {
@@ -19,9 +17,24 @@ int uart_bit(const struct dig *d, float t0, float spb, int k) {
     return 2 * ones > cnt;
 }
 
-// Frames from pos to the record's end into r (NULL: only counted); returns the framing errors
-static int run(const struct dig *d, uint32_t pos, float spb, const struct uart_fmt *f, struct dec_result *r) {
-    int nbits = f->bits, npar = f->parity != UART_PARITY_NONE, total = 1 + nbits + npar + f->stop, errors = 0;
+// Where decoding starts: the end of the first idle (high) run at least a frame long, as a record that starts
+// inside a frame otherwise syncs on a data bit (loopback, 2026-11-29); without one, the first high sample.
+static uint32_t sync_point(const struct dig *d, float frame) {
+    uint32_t i = dig_find(d, 0, 1);
+    while (i < d->n) {
+        uint32_t lo = dig_find(d, i, 0);
+        if ((float)(lo - i) >= frame && lo < d->n) return lo - 1;
+        if (lo >= d->n) break;
+        i = dig_find(d, lo, 1);
+    }
+    return dig_find(d, 0, 1);
+}
+
+int uart_decode(const struct dig *d, float spb, const struct uart_fmt *f, struct dec_result *r) {
+    dec_reset(r);
+    if (spb < UART_MIN_SPB || f->bits < 5 || f->bits > 8 || f->stop < 1 || f->stop > 2) return -1;
+    int nbits = f->bits, npar = f->parity != UART_PARITY_NONE, total = 1 + nbits + npar + f->stop;
+    uint32_t pos = sync_point(d, (float)total * spb);
     while (pos < d->n) {
         uint32_t s = dig_find(d, pos, 0);
         if (s >= d->n) break;
@@ -31,69 +44,29 @@ static int run(const struct dig *d, uint32_t pos, float spb, const struct uart_f
             pos = dig_find(d, s, 1);
             continue;
         }
+        unsigned v = 0, ones = 0;
+        for (int k = 0; k < nbits; k++) {
+            int b = uart_bit(d, t0, spb, 1 + k);
+            v |= (unsigned)b << k;
+            ones += (unsigned)b;
+        }
         uint8_t flags = 0;
+        if (npar) {
+            ones += (unsigned)uart_bit(d, t0, spb, 1 + nbits);
+            if ((ones & 1U) != (f->parity == UART_PARITY_ODD ? 1U : 0U)) flags |= DEC_F_PARITY;
+        }
         for (int k = 0; k < f->stop; k++) {
             if (!uart_bit(d, t0, spb, 1 + nbits + npar + k)) flags |= DEC_F_FRAMING;
         }
-        if (r) {
-            unsigned v = 0, ones = 0;
-            for (int k = 0; k < nbits; k++) {
-                int b = uart_bit(d, t0, spb, 1 + k);
-                v |= (unsigned)b << k;
-                ones += (unsigned)b;
-            }
-            if (npar) {
-                ones += (unsigned)uart_bit(d, t0, spb, 1 + nbits);
-                if ((ones & 1U) != (f->parity == UART_PARITY_ODD ? 1U : 0U)) flags |= DEC_F_PARITY;
-            }
-            dec_push(r, s, clampu(t0 + (float)total * spb - 1, d->n), (uint8_t)v, flags);
-        }
-        errors += (flags & DEC_F_FRAMING) != 0;
+        uint32_t end = clampu(t0 + (float)total * spb - 1, d->n);
+        dec_push(r, s, end, (uint8_t)v, flags);
         // Next start bit: from the middle of the first stop bit; after a framing error, from the next high
         uint32_t mid_stop = clampu(t0 + ((float)(1 + nbits + npar) + 0.5f) * spb, d->n);
         pos = flags & DEC_F_FRAMING ? dig_find(d, mid_stop, 1) : mid_stop;
     }
-    return errors;
-}
-
-// Where decoding starts: the end of the first idle (high) run at least a frame long, as a record that starts
-// inside a frame otherwise syncs on a data bit (loopback, 2026-11-29). Without one (a stream sent back to back), of
-// the falling edges within the first three frames the one whose decode of the whole record has the fewest framing
-// errors, the earliest on a tie (owner's CH341, 2026-12-20: "95 95 21 11 4D" before the right bytes; a false start
-// held four or five frames in that text; in a simulation of 1000 records this left 0-1 % of back-to-back text records
-// with a wrong byte, from 23 %, and no case worse); without an edge, the first high sample.
-#define SYNC_CANDIDATES 32
-static uint32_t sync_point(const struct dig *d, float spb, const struct uart_fmt *f) {
-    float frame = (float)(1 + f->bits + (f->parity != UART_PARITY_NONE) + f->stop) * spb;
-    uint32_t i = dig_find(d, 0, 1);
-    while (i < d->n) {
-        uint32_t lo = dig_find(d, i, 0);
-        if ((float)(lo - i) >= frame && lo < d->n) return lo - 1;
-        if (lo >= d->n) break;
-        i = dig_find(d, lo, 1);
-    }
-    uint32_t limit = clampu(3 * frame, d->n), best = dig_find(d, 0, 1);
-    int fewest = -1, tried = 0;
-    for (uint32_t s = dig_find(d, best, 0); s < limit && tried < SYNC_CANDIDATES; s = dig_find(d, dig_find(d, s, 1), 0)) {
-        int e = run(d, s, spb, f, NULL);
-        tried++;
-        if (fewest < 0 || e < fewest) {
-            fewest = e;
-            best = s;
-        }
-        if (e == 0) break;  // none can do better, and this is the earliest
-    }
-    return best;
-}
-
-int uart_decode(const struct dig *d, float spb, const struct uart_fmt *f, struct dec_result *r) {
-    dec_reset(r);
-    if (spb < UART_MIN_SPB || f->bits < 5 || f->bits > 8 || f->stop < 1 || f->stop > 2) return -1;
-    run(d, sync_point(d, spb, f), spb, f, r);
     return r->n;
 }
 
-#define RUN_BINS 512U  // pulse lengths counted up to 511 samples; longer ones can't set the bit time
 #define RUN_BINS 512U  // pulse lengths counted up to 511 steps of 2^shift samples; longer ones can't set the bit time
 // From this many samples bits too long for single steps are counted in eights
 #define LONG_RECORD 8192U

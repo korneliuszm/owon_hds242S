@@ -27,5 +27,6 @@ int autoset_progress(void);               // permille for the progress bar while
 // channel at POS_DIV divisions; the timebase index for a signal of HZ, keeping CUR if it is nearly as good
 int autoset_pick_range(double hi_v, double lo_v, double pos_div, int probe);
 unsigned autoset_pick_timebase(double hz, unsigned cur);
+unsigned autoset_base_timebase(unsigned was);  // where it looks for a slow signal: WAS, the user's, but at least 1 ms/div
 
 #endif

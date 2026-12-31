@@ -28,8 +28,10 @@ static const uint8_t survey[] = {4, 8};
 #define MIN_AUTO_TB 1  // 10 ns/div: at 5 ns the screen holds 2.4 periods of a 20 times interpolated trace
 #define KNOWN_AGREE 0.25  // a later measurement within this of the surveyed frequency replaces it
 
-// No signal at the range the scope was on: look again at these V/div (50 mV, 10 mV) and the user's timebase (at the
-// survey's 100 ns a slow signal's swing is nothing) before giving up; 20 mVpp is half a count at 1 V/div
+// After the survey: the user's timebase, but at least 1 ms/div, whose 12 ms show an edge of anything from 42 Hz up
+// (1 kHz was missed from 5 ns/div, an HDS242S, 2026-12-25)
+#define BASE_TB 16
+// No signal there either: look again at these V/div (50 mV, 10 mV) before giving up; 20 mVpp is half a count at 1 V/div
 static const uint8_t search[] = {2, 0};
 
 struct sig {
@@ -52,6 +54,7 @@ static struct {
         bool running;
         enum scope_edge edge;
         uint8_t kind;  // enum scope_trig_kind
+        int64_t level;
         bool segs;     // off meanwhile: they wait for triggers
     } was;
 } st;
@@ -90,6 +93,8 @@ unsigned autoset_pick_timebase(double hz, unsigned cur) {
 
 static uint32_t settle_ms(void) {
     double ms = 12.0 * (double)scope_timebase_ns(scope_timebase_applied()) * 1e-6 * SETTLE_WINDOWS;
+    double fresh = scope_fresh_ms() + 50.0;  // our gateware at 10-50 ms/div: later than the windows
+    if (ms < fresh) ms = fresh;
     return ms < SETTLE_MIN_MS ? SETTLE_MIN_MS : ms > SETTLE_MAX_MS ? SETTLE_MAX_MS : (uint32_t)ms;
 }
 
@@ -114,7 +119,6 @@ static void read_sig(int ch, struct sig *s) {
     if (s->valid) s->scr_hz = m.scr_hz;
 }
 
-// True when it moved a channel (and the timebase back) to look again
 static void vdiv_to(int ch, uint32_t uv) {  // a V/div change, counting the relay's wait
     struct scope_channel c;
     scope_channel(ch, &c);
@@ -122,6 +126,12 @@ static void vdiv_to(int ch, uint32_t uv) {  // a V/div change, counting the rela
     scope_set_vdiv_uv(ch, uv);
 }
 
+unsigned autoset_base_timebase(unsigned was) {  // by time: a fine timebase's number is past every step's
+    return scope_timebase_ns(was) > scope_timebase_ns(BASE_TB) ? was : BASE_TB;
+}
+static unsigned base_tb(void) { return autoset_base_timebase(st.was.tb); }
+
+// True when it moved a channel to look again
 static bool search_down(uint32_t now) {
     while (st.search < sizeof search && now - st.start < AUTOSET_TIMEOUT_MS) {
         bool moved = false;
@@ -135,7 +145,7 @@ static bool search_down(uint32_t now) {
         }
         st.search++;
         if (moved) {
-            scope_set_timebase(st.was.tb);
+            scope_set_timebase(base_tb());
             st.extra += SEARCH_WAIT_MS;
             return true;
         }
@@ -156,6 +166,7 @@ static void restore(void) {
         scope_channel(ch, &c);
         if (c.on && c.uv != st.was.uv[ch - 1]) scope_set_vdiv_uv(ch, st.was.uv[ch - 1]);
     }
+    if (scope_kind_bus(st.was.kind)) scope_set_trigger_uv(st.was.level);  // UART, I2C: the middle of a line, not of this signal
     if (st.was.segs) scope_set_segments(true);
     scope_set_sweep(st.was.sweep);
     if (!st.was.running) scope_stop_now();  // stopped (or stopping) before: at once, no fresh record awaited
@@ -173,6 +184,7 @@ void autoset_start(uint32_t now) {
     st.was.sweep = t.sweep;
     st.was.kind = (uint8_t)t.kind;
     st.was.edge = t.edge;
+    st.was.level = t.level_uv;
     st.source = (uint8_t)t.source;
     // As OpenOSC's auto_setup.cpp: Edge, rising for a qualified kind, kept at the end; for Either too, which would draw
     // the signal both ways round
@@ -267,21 +279,36 @@ static int step_ranges(const struct sig sg[2]) {  // returns the number of V/div
     return changed;
 }
 
+static void survey_next(void) {
+    st.survey++;
+    scope_set_timebase(st.survey < SURVEY_N ? survey[st.survey] : base_tb());
+}
+
 // The survey's look at the screen: the first period seen fixes the frequency; else the next survey timebase, and
-// after the last one the timebase it started with. True when it changed the timebase.
+// after the last one base_tb(). True when it changed the timebase.
 static bool step_survey(const struct sig *lead) {
     if (lead->scr_hz > 0) {
         st.known_hz = lead->scr_hz;
         st.survey = SURVEY_N;
         return false;
     }
-    st.survey++;
-    scope_set_timebase(st.survey < SURVEY_N ? survey[st.survey] : st.was.tb);
+    survey_next();
     return true;
 }
 
-// Timebase: from the lead channel's frequency; none measurable: the next one of the ladder
-static bool step_timebase(const struct sig *lead) {
+static bool ladder_next(unsigned cur) {
+    while (st.ladder < sizeof ladder) {
+        unsigned tb = ladder[st.ladder++];
+        if (tb != cur) {
+            scope_set_timebase(tb);
+            return true;
+        }
+    }
+    return false;
+}
+
+// Timebase: from the lead channel's frequency; none measurable: the next one of the ladder, in the LAST round the user's
+static bool step_timebase(const struct sig *lead, bool last) {
     struct scope_info si;
     scope_info(&si);
     if (lead->has_hz) {
@@ -292,18 +319,26 @@ static bool step_timebase(const struct sig *lead) {
         }
         return false;
     }
-    while (st.ladder < sizeof ladder) {
-        unsigned tb = ladder[st.ladder++];
-        if (tb != si.timebase) {
-            scope_set_timebase(tb);
-            return true;
-        }
-    }
+    if (!last && ladder_next(si.timebase)) return true;
     if (si.timebase != st.was.tb) {  // nothing found: back to where it was
         scope_set_timebase(st.was.tb);
         return true;
     }
     return false;
+}
+
+// No channel shows a signal: the rest of the survey at the user's V/div, then lower V/div; where one was seen before,
+// this timebase is the reason, so the next one. False: nothing left to try
+static bool look_on(uint32_t now) {
+    if (st.survey < SURVEY_N) {
+        survey_next();
+        if (st.survey == SURVEY_N) st.extra += SEARCH_WAIT_MS;
+        return true;
+    }
+    if (!st.seen) return search_down(now);
+    struct scope_info si;
+    scope_info(&si);
+    return st.round + 1U < AUTOSET_ROUNDS && now - st.start < AUTOSET_TIMEOUT_MS && ladder_next(si.timebase);
 }
 
 bool autoset_poll(uint32_t now, char *toast, size_t n) {
@@ -312,7 +347,7 @@ bool autoset_poll(uint32_t now, char *toast, size_t n) {
     if ((int32_t)(now - st.ready_at) < 0) {
         uint32_t span = st.ready_at - st.round_start;
         int frac = span ? (int)((now - st.round_start) * 1000U / span) : 1000;
-        int p = ((int)st.round * 1000 + frac) / 4;  // about three rounds are the usual
+        int p = ((int)st.round * 1000 + frac) / 5;  // three rounds are the usual, five without a signal
         st.progress = p > 950 ? 950 : p;
         return false;
     }
@@ -325,7 +360,7 @@ bool autoset_poll(uint32_t now, char *toast, size_t n) {
     }
     if (st.source >= 1 && st.source <= 2 && sg[st.source - 1].valid) lead = st.source;  // the user's choice stays (OpenOSC #22)
     st.extra = 0;
-    if (!lead && search_down(now)) {
+    if (!lead && look_on(now)) {
         st.round++;
         st.round_start = now;
         st.ready_at = now + settle_ms() + st.extra;
@@ -334,11 +369,13 @@ bool autoset_poll(uint32_t now, char *toast, size_t n) {
     if (!lead) {
         st.active = false;
         restore();
-        scope_set_trigger_uv(0);  // an old level could miss the next signal (owner, 2026-12-02)
+        // An old level could miss the next signal (owner, 2026-12-02); an idle bus shows none, and 0 V would miss it
+        if (!scope_kind_bus(st.was.kind)) scope_set_trigger_uv(0);
         cat(toast, n, "Auto Setup: no signal", 0, 0);
         log_printf("auto setup: no signal");
         return true;
     }
+    bool last = st.round + 1U >= AUTOSET_ROUNDS || now - st.start >= AUTOSET_TIMEOUT_MS;
     bool changed = step_ranges(sg) > 0;
     struct sig *ls = &sg[lead - 1];
     if (st.survey < SURVEY_N && step_survey(ls)) {
@@ -349,9 +386,8 @@ bool autoset_poll(uint32_t now, char *toast, size_t n) {
             ls->hz = near ? ls->hz : st.known_hz;
             ls->has_hz = true;
         }
-        changed |= step_timebase(ls);
+        changed |= step_timebase(ls, last);
     }
-    bool last = st.round + 1U >= AUTOSET_ROUNDS || now - st.start >= AUTOSET_TIMEOUT_MS;
     if (changed && !last) {
         st.round++;
         st.round_start = now;

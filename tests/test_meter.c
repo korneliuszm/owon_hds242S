@@ -8,6 +8,7 @@
 #include "board.h"
 #include "meter.h"
 #include "meter_scpi.h"
+#include "meterclamp.h"
 #include "scpi.h"
 
 static int failures, checks;
@@ -253,7 +254,8 @@ static void test_jack(void) {
     CHECK_STR(meterfmt_jack(METER_DCMA), "mA jack");
     CHECK_STR(meterfmt_jack(METER_ACMA), "mA jack");
     for (int f = 0; f < METER_FUNC_COUNT; f++) CHECK((meterfmt_jack((enum meter_func)f) != 0) == meterfmt_is_current((enum meter_func)f));
-    CHECK(meterfmt_has_ranges(METER_DCV) && meterfmt_has_ranges(METER_OHM) && meterfmt_has_ranges(METER_CAP));
+    CHECK(meterfmt_has_ranges(METER_DCV) && meterfmt_has_ranges(METER_OHM));
+    CHECK(!meterfmt_has_ranges(METER_CAP));  // U15 ignores 0x03 there
     CHECK(!meterfmt_has_ranges(METER_DIODE) && !meterfmt_has_ranges(METER_CONT) && !meterfmt_has_ranges(METER_DCA) && !meterfmt_has_ranges(METER_FREQ));
 }
 
@@ -608,10 +610,15 @@ enum meter_func meter_target(void) { return target; }
 static bool loop_view;  // meter_ui.c's loop view: on only with mA DC the target
 bool meter_ui_loop(void) { return loop_view && target == METER_DCMA; }
 void meter_ui_set_loop(bool on) { loop_view = on && target == METER_DCMA; }
-static bool battery_view;  // likewise its battery test's, on DC V
-bool meter_ui_set_battery(bool on) {
-    battery_view = on && target == METER_DCV;
-    return battery_view == on;
+static bool battery_view;
+bool meter_ui_set_battery(bool on) { battery_view = on && target == METER_DCV; return !on || battery_view; }
+static int32_t clamp;  // meter_ui.c's current clamp: its factor, 0 off
+int32_t meter_ui_clamp_in(enum meter_func f) { return clamp && meterclamp_takes(f) ? clamp : 0; }
+int32_t meter_ui_session(struct meter_session *s) {
+    meter_session(s);
+    int32_t k = meter_ui_clamp_in(s->func);
+    if (k) meterclamp_session(s, k);
+    return k;
 }
 uint32_t board_millis(void) { return now_ms += 100; }
 void board_watchdog_feed(void) {}
@@ -781,6 +788,23 @@ static void test_scpi(void) {
     EXPECT_PREFIX("SYST:DMM:RES?", "0,2.948000e+00,0,NAN,0,3,");
     EXPECT("SYST:DMM:RANG:LIST?", "5,2.000000e-01,2.000000e+00,2.000000e+01,2.000000e+02,1.000000e+03\n");
     CHECK(strlen(run("SYST:DMM:PACK?")) == 2 * METER_FRAME_LEN + 1);  // the frame in hex
+    // a current clamp: everything in amperes, as OpenOSC (its docs/SCPI_DESKTOP.md "Multimeter current clamp")
+    EXPECT_PREFIX("SYST:DMM:STAT?", "1,2.948000e+00,2.948000e+00,2.948000e+00,1,");
+    clamp = 10000;  // 100 mV/A
+    EXPECT("MEAS?", "2.948000e+01\n");
+    EXPECT("FUNC?", "\"CURR\"\n");
+    EXPECT("RANG?", "3\n");
+    EXPECT_PREFIX("SYST:DMM:RES?", "6,2.948000e+01,0,NAN,0,3,");
+    EXPECT_PREFIX("SYST:DMM:STAT?", "1,2.948000e+01,2.948000e+01,2.948000e+01,2,");
+    EXPECT("SYST:DMM:RANG:LIST?", "5,2.000000e+00,2.000000e+01,2.000000e+02,2.000000e+03,1.000000e+04\n");
+    target = METER_ACMV;
+    EXPECT("FUNC?", "\"CURR AC\"\n");
+    EXPECT("SYST:DMM:RANG:LIST?", "1,2.000000e+00\n");
+    target = METER_OHM;  // no other function takes it
+    EXPECT("FUNC?", "\"RES\"\n");
+    target = METER_DCV;
+    clamp = 0;
+    EXPECT("MEAS?", "2.948000e+00\n");
     link_state = METER_LINK_STALLED;
     EXPECT_ERR("MEAS?", -230);
     EXPECT_PREFIX("SYST:DMM:RES?", "0,NAN,7,");
@@ -807,12 +831,6 @@ static void test_scpi(void) {
     CHECK(target == METER_DCMA && !meter_ui_loop());
     EXPECT("FUNC?", "\"CURR\"\n");
     EXPECT_ERR("CONF:LOOP 1", SCPI_ERR_PARAM_NOT_ALLOWED);
-    EXPECT_ERR("CONF:BATT", 0);  // the battery test: DC V, left by any CONF
-    CHECK(target == METER_DCV && battery_view);
-    EXPECT("FUNC?", "\"VOLT\"\n");
-    EXPECT_ERR("CONF:VOLT:DC", 0);
-    CHECK(target == METER_DCV && !battery_view);
-    EXPECT_ERR("CONF:BATT 1", SCPI_ERR_PARAM_NOT_ALLOWED);
     EXPECT_ERR("CONF:VOLT:AC", 0);
     CHECK(target == METER_ACV);
     EXPECT("FUNC?", "\"VOLT AC\"\n");
@@ -879,6 +897,12 @@ static void test_scpi(void) {
     CHECK(target == METER_CAP);
     receive(F_MF);
     EXPECT("FUNC?", "\"CAP\"\n");
+    seek_range = -1;
+    EXPECT_ERR("RANG 2", -221);  // at once: always in autorange
+    CHECK(seek_range == -1);
+    EXPECT_ERR("AUTO OFF", -221);
+    EXPECT_ERR("AUTO ON", 0);
+    EXPECT("SYST:DMM:RANG:LIST?", "0\n");
     EXPECT("MEAS?", "4.297000e-04\n");
 
     // hold and relative, MCU-side
@@ -1147,26 +1171,24 @@ static void test_trend(void) {
     CHECK(t.n == 3 && t.lo[1] == 0.0f && t.hi[1] == 99.0f);  // 60 s of samples: three 15 s columns closed, a fourth open
 }
 
-// F1-F4: only F3 reaches a current function; every key stays in its group and cycles it
+// F1-F4: only F3, and F4 from current, reach a current function; every key stays in its group and cycles it
 static void test_f_key(void) {
     for (int f = 0; f < METER_FUNC_COUNT; f++) {
         enum meter_func t = (enum meter_func)f;
         for (int k = 0; k < 4; k++) {
             for (int fq = 0; fq < 2; fq++) {
                 enum meter_func n = meterfmt_f_key(k, t, fq);
-                CHECK(meterfmt_is_current(n) == (k == 2) && (k != 3 || n == METER_DCV));
+                CHECK(!meterfmt_is_current(n) || k == 2 || (k == 3 && meterfmt_is_current(t)));
                 CHECK(n != METER_FREQ || (fq && k == 0));
             }
         }
     }
     CHECK(meterfmt_f_key(0, METER_DCV, true) == METER_ACV && meterfmt_f_key(0, METER_ACV, true) == METER_FREQ);
-    CHECK(meterfmt_f_key(0, METER_ACV, false) == METER_DCMV && meterfmt_f_key(0, METER_FREQ, true) == METER_DCMV);
-    CHECK(meterfmt_f_key(0, METER_DCMV, true) == METER_ACMV && meterfmt_f_key(0, METER_ACMV, true) == METER_DCV);
+    CHECK(meterfmt_f_key(0, METER_ACV, false) == METER_DCV && meterfmt_f_key(0, METER_FREQ, true) == METER_DCV);
     CHECK(meterfmt_f_key(1, METER_DIODE, false) == METER_CAP && meterfmt_f_key(1, METER_CAP, false) == METER_OHM);
     CHECK(meterfmt_f_key(2, METER_DCV, false) == METER_DCA && meterfmt_f_key(2, METER_DCA, false) == METER_ACA);
-    CHECK(meterfmt_f_key(3, METER_OHM, false) == METER_DCV && meterfmt_f_key(3, METER_DCMV, false) == METER_DCV);  // the battery test's
-    CHECK(meterfmt_f_key(2, METER_ACA, false) == METER_DCMA && meterfmt_f_key(2, METER_DCMA, false) == METER_ACMA &&
-          meterfmt_f_key(2, METER_ACMA, false) == METER_DCA && meterfmt_f_key(3, METER_ACA, false) == METER_DCV);
+    CHECK(meterfmt_f_key(3, METER_DCV, false) == METER_DCMV && meterfmt_f_key(3, METER_DCMV, false) == METER_ACMV);
+    CHECK(meterfmt_f_key(3, METER_ACA, false) == METER_DCMA && meterfmt_f_key(3, METER_DCMA, false) == METER_ACMA);
 }
 
 int main(void) {

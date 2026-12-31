@@ -42,6 +42,11 @@
 #include "usb.h"
 #include "vdiv.h"
 #include "vfat.h"
+const struct deep_info *deep_stats(void) {
+    static struct deep_info d;
+    return &d;
+}
+
 #ifdef GW_HARNESS
 #include "gw_model.h"
 #endif
@@ -67,8 +72,8 @@ void log_printf(const char *fmt, ...) { (void)fmt; }
 // Our gateware's core: the scope's time is the model's; settings_poll gets the test's own `now`
 uint32_t board_millis(void) { return gw_millis(); }
 void fpga_write(uint8_t r, uint16_t v) { gw_write(r, v); }
-static bool no_serial;  // an image without the UART trigger
-uint16_t fpga_read(uint8_t r) { return r == 0x0F && no_serial ? gw_read(r) & 0x3FFU : gw_read(r); }
+static uint16_t features = 0xFFFF;  // as an image without some of them has it
+uint16_t fpga_read(uint8_t r) { return r == 0x0F ? gw_read(r) & features : gw_read(r); }
 #else
 // The board and stock's gateware as test_scope_hw's fake answers: ready flags set, no IDs
 uint32_t board_millis(void) { return now++; }  // a millisecond a call: stock's waits end
@@ -127,9 +132,6 @@ bool gen_set_offset(long mv) { return (void)mv, true; }
 bool gen_set_symmetry(int p) { return (void)p, true; }
 enum gen_shape gen_shape_now(void) { return shape_now; }
 int gen_symmetry(void) { return 50; }
-static struct gentime times[2] = {{9000, GENTIME_MS}, {1000, GENTIME_MS}};
-bool gen_set_time(bool high, struct gentime t) { return times[high] = t, true; }
-struct gentime gen_time(bool high) { return times[high]; }
 const char *const genwave_names[] = {"sine", 0};
 unsigned logs_app_interval(void) { return 0; }
 void logs_app_set_interval(unsigned i) { (void)i; }
@@ -192,9 +194,6 @@ uint32_t uart_scpi_lines(void) { return 0; }
 // decode_scpi.c is the real one, never asked to decode here
 int8_t *deep_buffer(void) { return NULL; }
 int deep_read_at(int ch, int8_t *dst, uint32_t first, unsigned n) { return (void)ch, (void)dst, (void)first, (void)n, -1; }
-bool dlog_app_on(void) { return false; }
-int deep_read(int ch, int8_t *dst, unsigned n) { return (void)ch, (void)dst, (void)n, -1; }
-const struct deep_info *deep_stats(void) { static const struct deep_info d; return &d; }
 bool deep_hold(void) { return false; }
 void deep_resume(bool restart) { (void)restart; }
 bool usb_tx_busy(void) { return false; }
@@ -292,47 +291,32 @@ static void trims_kept_apart(const struct settings *was) {
 }
 
 // The blocks after the trims: set through their modules, stored, loaded; a 232-byte record of the build before gives the
-// defaults, which are stored as zeros
+// defaults, which are stored as zeros but for one
 static void later_blocks(struct settings s) {
-    static const struct settings zero;
+    static const struct settings zero = {.thin = 1};  // but Thin trace, on since 0.26.0
     const size_t at = offsetof(struct settings, loop_low), n = sizeof s - at;
     loop_cfg = (struct meterloop){-400, 1250, 3, METERLOOP_F_NAMUR};
-    shape_now = GEN_TRI, decode_set_radix(DECODE_ASCII);  // stored as the ramp for older builds, with the switch
+    shape_now = GEN_TRI, decode_set_ascii(true);  // stored as the ramp for older builds, with the switch
     settle();
     struct settings got = stored_rec();
     CHECK(got.loop_low == -400 && got.loop_high == 250 && got.loop_unit == 3 && got.loop_flags == METERLOOP_F_NAMUR);
     CHECK(strcmp(text_value("meter_loop_high_tenths="), "1250") == 0);
     CHECK(got.gen_shape == GEN_RAMP && got.gen_tri == 1 && got.dec_ascii == 1);
-    CHECK(strcmp(text_value("generator_shape="), "triangle") == 0 && strcmp(text_value("decode_show_as="), "ascii") == 0);
-    shape_now = GEN_SINE, decode_set_radix(DECODE_HEX);
+    CHECK(strcmp(text_value("generator_shape="), "triangle") == 0 && strcmp(text_value("decode_format="), "ascii") == 0);
+    shape_now = GEN_SINE, decode_set_ascii(false);
     loop_cfg = (struct meterloop)METERLOOP_DEFAULT;  // a power-on: the module's boot state, then the record
     settings_init(MODE_SCOPE);
     CHECK(loop_cfg.low == -400 && loop_cfg.high == 1250 && loop_cfg.unit == 3 && loop_cfg.flags == METERLOOP_F_NAMUR);
-    CHECK(shape_now == GEN_TRI && decode_radix() == DECODE_ASCII);
+    CHECK(shape_now == GEN_TRI && decode_ascii());
     settings_defaults();
     got = stored_rec();
     CHECK(loop_cfg.low == 0 && loop_cfg.high == 1000 && memcmp((char *)&got + at, (const char *)&zero + at, n) == 0);
-    CHECK(shape_now == GEN_SINE && decode_radix() == DECODE_HEX);
-    // The timed pulse: the pulse for older builds, its times in their units
-    shape_now = GEN_TIMED, times[true] = (struct gentime){1000, GENTIME_S}, times[false] = (struct gentime){29000, GENTIME_S};
-    settle();
-    got = stored_rec();
-    CHECK(got.gen_shape == GEN_PULSE && got.timed.on == 1);
-    CHECK(strcmp(text_value("generator_shape="), "timed") == 0 && strcmp(text_value("generator_high="), "1.000s") == 0 &&
-          strcmp(text_value("generator_low="), "29.000s") == 0);
-    shape_now = GEN_SINE, times[true] = (struct gentime){1000, GENTIME_MS}, times[false] = (struct gentime){9000, GENTIME_MS};  // the boot state
-    settings_init(MODE_SCOPE);
-    CHECK(shape_now == GEN_TIMED && times[true].milli == 1000 && times[true].unit == GENTIME_S && times[false].milli == 29000 &&
-          times[false].unit == GENTIME_S);
-    settings_defaults();
-    got = stored_rec();
-    CHECK(shape_now == GEN_SINE && times[true].milli == 1000 && times[true].unit == GENTIME_MS && times[false].milli == 9000);
-    CHECK(memcmp((char *)&got + at, (const char *)&zero + at, n) == 0);
+    CHECK(shape_now == GEN_SINE && !decode_ascii());
     s.gen_shape = GEN_RAMP, s.gen_tri = 1, s.dec_ascii = 1;  // past the 232 bytes written: the ramp, hex
     CHECK(slog_write(&ring_fl, SETTINGS_VERSION, &s, 232));
     loop_cfg = (struct meterloop)METERLOOP_DEFAULT;
     settings_init(MODE_SCOPE);
-    CHECK(loop_cfg.low == 0 && loop_cfg.high == 1000 && shape_now == GEN_RAMP && decode_radix() == DECODE_HEX);
+    CHECK(loop_cfg.low == 0 && loop_cfg.high == 1000 && shape_now == GEN_RAMP && !decode_ascii());
     scope_set_range_ch(1, 4);  // a change stores this build's length
     settle();
     got = stored_rec();
@@ -461,6 +445,24 @@ static void fine_timebase(struct settings s, bool ours) {
     CHECK(r.timebase == 9 && r.vernier == 1 && r.tb_fine[0] == 0 && r.tb_fine[1] == 0);
 }
 
+// Trig point Left and Right stood at 120 columns up to 0.26.0: a position saved there goes to the new place, any other stays
+static void trig_place(struct settings s) {
+    static const struct { uint8_t tref; int32_t hoff, want; const char *name; } at[] = {
+        {1 + SCOPE_TREF_LEFT, 120, 125, "left"}, {1 + SCOPE_TREF_RIGHT, -120, -125, "right"}, {1 + SCOPE_TREF_LEFT, 119, 119, "left"},
+        {1 + SCOPE_TREF_LEFT, -120, -120, "left"}, {0, 120, 120, "center"}, {1 + SCOPE_TREF_LEFT, 125, 125, "left"},
+    };
+    s.vernier = 0, s.tb_fine[0] = s.tb_fine[1] = 0, s.timebase = 9;
+    for (unsigned i = 0; i < sizeof at / sizeof at[0]; i++) {
+        s.tref = at[i].tref, s.hoff = at[i].hoff;
+        CHECK(slog_write(&ring_fl, SETTINGS_VERSION, &s, sizeof s));
+        settings_init(MODE_SCOPE);
+        CHECK(scope_hoff_setting() == at[i].want && strcmp(text_value("trigger_point="), at[i].name) == 0);
+    }
+    s.tref = 0, s.hoff = 0;
+    CHECK(slog_write(&ring_fl, SETTINGS_VERSION, &s, sizeof s));
+    settings_init(MODE_SCOPE);
+}
+
 // Display > Interpolation in the switches block's former spare byte: 1 Linear, anything else the default, Sinc; under
 // ours applied and stored as changed, under stock's kept
 static void interpolation(struct settings s, bool ours) {
@@ -483,11 +485,11 @@ static void interpolation(struct settings s, bool ours) {
     CHECK(stored_rec().interp == 0);
 }
 
-// Display > Thin trace in the timed pulse's block, a spare byte: 1 on, anything else off, the default; the rest as Interpolation
+// Display > Thin trace in that block's last spare byte: 1 on, anything else off, the default; the rest as Interpolation
 static void thin_trace(struct settings s, bool ours) {
     static const uint8_t held[] = {0, 1, 2, 0xFF};
     for (unsigned k = 0; k < sizeof held; k++) {
-        s.timed.thin = held[k];
+        s.thin = held[k];
         bool on = held[k] == 1;
         CHECK(slog_write(&ring_fl, SETTINGS_VERSION, &s, sizeof s));
         settings_init(MODE_SCOPE);
@@ -495,13 +497,17 @@ static void thin_trace(struct settings s, bool ours) {
         CHECK(strcmp(text_value("thin_trace="), on ? "on" : "off") == 0);
         scope_set_range_ch(1, k % 2 ? 5 : 6);  // a change stores
         settle();
-        CHECK(stored_rec().ch1_range == (k % 2 ? 5 : 6) && stored_rec().timed.thin == on);
+        CHECK(stored_rec().ch1_range == (k % 2 ? 5 : 6) && stored_rec().thin == on);
     }
     CHECK(scope_set_thin(true) == ours);
     settle();
-    CHECK(stored_rec().timed.thin == ours && scope_set_thin(false) == ours);
+    CHECK(stored_rec().thin == ours && scope_set_thin(false) == ours);
     settle();
-    CHECK(stored_rec().timed.thin == 0);
+    CHECK(stored_rec().thin == 0);
+    settings_defaults();  // on by default since 0.26.0, and stored so under stock's gateware too
+    CHECK(scope_thin() == ours && stored_rec().thin == 1);
+    scope_set_thin(false);
+    settle();
 }
 
 // Both traces' positions over a restart, and with them levels past 4 divisions from 0 V, to the count at a step and at a
@@ -569,6 +575,7 @@ static void positions(bool ours) {
     struct tw w;
     tw_init(&w, text, 0, sizeof text);
     settings_text(&w);
+    printf("SETTINGS.TXT: %u bytes\n", (unsigned)w.pos);
     CHECK(w.pos < VFAT_SETTINGS_SIZE - 200U);  // SETTINGS.TXT holds it whole, longer values too
 }
 
@@ -701,7 +708,7 @@ static void uart_trigger(struct settings s) {
     CHECK(again.ch1_range == 6 && !settings_serial(&again.ser, &got));
     CHECK(slog_write(&ring_fl, SETTINGS_VERSION, &r, sizeof r));
     // The FPGA loaded with an image without it
-    no_serial = true;
+    features = 0x3FF;
     scope_init();
     settings_init(MODE_SCOPE);
     scope_trigger(&t);
@@ -715,7 +722,7 @@ static void uart_trigger(struct settings s) {
     settle();
     again = stored_rec();
     CHECK(again.trig.kind == SCOPE_TK_PULSE && !settings_serial(&again.ser, &got) && !memcmp(&got, &want, sizeof got));
-    no_serial = false;
+    features = 0xFFFF;
     scope_init();
     CHECK(scope_set_trig_kind(SCOPE_TK_EDGE) && scope_set_serial(&other));  // settings_init takes this as the defaults
     settings_init(MODE_SCOPE);
@@ -727,6 +734,98 @@ static void uart_trigger(struct settings s) {
     scope_serial(&got);
     CHECK(t.kind == SCOPE_TK_EDGE && !memcmp(&got, &other, sizeof got));
 }
+
+#ifdef GW_HARNESS
+// The I2C trigger, as the UART one: its own block, Edge in the trigger's, each line's level its own channel's
+static void i2c_trigger(struct settings s) {
+    static const struct scope_i2c none;
+    const struct scope_i2c want = {.event = SCOPE_IE_DATA, .dir = 1, .ack = 2, .qual = SCOPE_SQ_GREATER, .addr = 0x50, .addr_mask = 0x7F,
+                                   .value = 0x34, .mask = 0xF0, .value2 = 0x56, .mask2 = 0xFF, .nth = 300};
+    struct scope_i2c got;
+    struct scope_trigger t;
+    CHECK(slog_write(&ring_fl, SETTINGS_VERSION, &s, sizeof s));
+    settings_init(MODE_SCOPE);
+    CHECK(scope_can_i2c() && scope_set_display(2, true) && scope_set_trig_kind(SCOPE_TK_EDGE));
+    CHECK(scope_set_source(1) && scope_set_edge(SCOPE_EDGE_FALL) && scope_set_coupling(SCOPE_TC_LFREJ));
+    decode_set_sda(2);
+    scope_set_i2c_sda(2);
+    CHECK(scope_set_i2c(&want) && scope_set_trig_kind(SCOPE_TK_I2C));
+    scope_level_dc_restore(1, 11 * (int32_t)scope_range_mv(6) * 40);
+    scope_level_dc_restore(2, -23 * (int32_t)scope_range_mv(3) * 40);
+    int16_t scl = (int16_t)fpga_read(0x33), sda = (int16_t)fpga_read(0x31);
+    CHECK(fpga_read(0x30) == 0x74 && scl == 11 && sda == -23 - 50);  // CH2 is at -2 div
+    settle();
+    struct settings r = stored_rec(), again;
+    // What 0.25.0 reads: Edge, CH1's falling one, DC, at the level SCL has, and no UART trigger
+    CHECK(r.trig.kind == SCOPE_TK_EDGE && settings_trig_valid(&r.trig) && r.trig_source == 1 && r.trig_falling && !r.trig_ac);
+    struct scope_serial ser;
+    CHECK(!settings_serial(&r.ser, &ser) && !r.ser.on && settings_level_valid(r.trig_mv) && r.i2c.ac == 1 && r.i2c.other == -23);
+    CHECK(settings_i2c(&r.i2c, &got) && !memcmp(&got, &want, sizeof got) && r.i2c.sda == 1);
+    CHECK(!strcmp(text_value("trigger_type="), "i2c") && !strcmp(text_value("trigger_i2c_event="), "data") &&
+          !strcmp(text_value("trigger_i2c_byte="), "300") && !strcmp(text_value("trigger_i2c_sda_channel="), "2") &&
+          !strcmp(text_value("trigger_i2c_acknowledge="), "no_ack") && !strcmp(text_value("trigger_i2c_value_mask="), "240"));
+    // Applied over other settings: the registers as they were
+    uint32_t words[5];
+    for (uint8_t i = 0; i < 5; i++) words[i] = reg32((uint8_t)(0x37 + 2 * i));
+    scope_set_trig_kind(SCOPE_TK_EDGE), scope_set_i2c(&none), decode_set_sda(1), scope_set_i2c_sda(1), scope_set_coupling(SCOPE_TC_DC);
+    scope_level_dc_restore(1, 0), scope_level_dc_restore(2, 0);
+    CHECK(fpga_read(0x30) != 0x74);
+    settings_init(MODE_SCOPE);
+    scope_trigger(&t), scope_i2c(&got);
+    CHECK(t.kind == SCOPE_TK_I2C && !memcmp(&got, &want, sizeof got) && scope_i2c_sda() == 2 && decode_sda() == 2 &&
+          t.edge == SCOPE_EDGE_FALL);
+    CHECK(fpga_read(0x30) == 0x74 && (int16_t)fpga_read(0x33) == scl && (int16_t)fpga_read(0x31) == sda);
+    for (uint8_t i = 0; i < 5; i++) CHECK(words[i] == reg32((uint8_t)(0x37 + 2 * i)));
+    settle();
+    again = stored_rec();
+    CHECK(!memcmp(&again.i2c, &r.i2c, sizeof r.i2c) && !memcmp(&again.trig, &r.trig, sizeof r.trig) && again.trig_mv == r.trig_mv);
+    // The record as 0.25.0 leaves it, without the block: Edge, and everything before the block as it was
+    CHECK(slog_write(&ring_fl, SETTINGS_VERSION, &r, SETTINGS_V1M_LEN));
+    scope_set_i2c(&none), scope_set_trig_kind(SCOPE_TK_EDGE);  // as at power-on
+    settings_init(MODE_SCOPE);
+    scope_trigger(&t), scope_i2c(&got);
+    CHECK(t.kind == SCOPE_TK_EDGE && !memcmp(&got, &none, sizeof got));
+    settle();
+    CHECK(slog_write(&ring_fl, SETTINGS_VERSION, &r, sizeof r));
+    // One channel off while it is the type: kept, stored and back
+    settings_init(MODE_SCOPE);
+    CHECK(scope_set_display(2, false));
+    settle();
+    again = stored_rec();
+    CHECK(settings_i2c(&again.i2c, &got));
+    settings_init(MODE_SCOPE);
+    scope_trigger(&t);
+    CHECK(t.kind == SCOPE_TK_I2C && !scope_i2c_both() && (fpga_read(0x30) & 0x70) == 0 && scope_set_display(2, true) && fpga_read(0x30) == 0x74);
+    // An image with UART's alone: Edge meanwhile, the block kept while it is Edge, given up with another kind
+    CHECK(slog_write(&ring_fl, SETTINGS_VERSION, &r, sizeof r));
+    features = 0xDFFF;
+    scope_init();
+    settings_init(MODE_SCOPE);
+    scope_trigger(&t);
+    CHECK(!scope_can_i2c() && scope_can_serial() && t.kind == SCOPE_TK_EDGE && (fpga_read(0x30) & 0x70) == 0);
+    scope_set_range_ch(1, 5);
+    settle();
+    again = stored_rec();
+    CHECK(again.ch1_range == 5 && !memcmp(&again.i2c, &r.i2c, sizeof r.i2c));
+    CHECK(scope_set_trig_kind(SCOPE_TK_SERIAL));
+    settle();
+    again = stored_rec();
+    CHECK(settings_serial(&again.ser, &ser) && !settings_i2c(&again.i2c, &got) && !memcmp(&got, &want, sizeof got) && again.i2c.sda == 1);
+    features = 0xFFFF;
+    scope_init();
+    settings_init(MODE_SCOPE);
+    scope_trigger(&t);
+    CHECK(scope_can_i2c() && t.kind == SCOPE_TK_SERIAL);
+    // Restore defaults leaves it
+    CHECK(scope_set_display(2, true) && scope_set_i2c(&none) && scope_set_trig_kind(SCOPE_TK_EDGE));
+    decode_set_sda(1);
+    settings_init(MODE_SCOPE);  // the defaults are the state it finds
+    scope_set_i2c(&want), scope_set_trig_kind(SCOPE_TK_I2C);
+    settings_defaults();
+    scope_trigger(&t), scope_i2c(&got);
+    CHECK(t.kind == SCOPE_TK_EDGE && !memcmp(&got, &none, sizeof got) && decode_sda() == 1);
+}
+#endif
 
 // Under our gateware: a stored Runt applied into the trigger's registers and collected back byte for byte; then each
 // field changed through the setters and stored, and the defaults stored as zeros
@@ -819,9 +918,13 @@ int main(void) {
     interpolation(s, true);
     thin_trace(s, true);
     fine_timebase(s, true);
+    trig_place(s);
     positions(true);
     fine_vdiv(s, true);
     uart_trigger(s);
+#ifdef GW_HARNESS
+    i2c_trigger(s);
+#endif
     gw_close();
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
@@ -920,6 +1023,7 @@ int main(void) {
     interpolation(s, false);
     thin_trace(s, false);
     fine_timebase(s, false);
+    trig_place(s);
     positions(false);
     fine_vdiv(s, false);
     printf("%d checks, %d failures\n", checks, failures);

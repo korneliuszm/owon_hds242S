@@ -3,14 +3,15 @@
 
     tools/size_report.py build/app.map [N]     # top N symbols (default 30) and per-file totals
     tools/size_report.py a.map --diff b.map    # per-file change between two builds
-Only sections placed in flash count (.text and .rodata, .data's load image).
+Only sections placed in flash count (.text and .rodata, .data's load image). A SLOW or FAST function (src/hot.h) shows as
+.slow.text.<line> or .fast.text.<line>, its line in the file.
 """
 import re
 import sys
 from collections import defaultdict
 
-SEC = re.compile(r"^ (\.(?:text|rodata|data|ARM\.exidx|vectors)\S*)\s*$")
-ENT = re.compile(r"^ (\.(?:text|rodata|data|ARM\.exidx|vectors)\S*)\s+0x([0-9a-f]+)\s+0x([0-9a-f]+)\s+(\S.*)$")
+SEC = re.compile(r"^ (\.(?:(?:slow\.|fast\.)?text|rodata|data|ARM\.exidx|vectors)\S*)\s*$")
+ENT = re.compile(r"^ (\.(?:(?:slow\.|fast\.)?text|rodata|data|ARM\.exidx|vectors)\S*)\s+0x([0-9a-f]+)\s+0x([0-9a-f]+)\s+(\S.*)$")
 CONT = re.compile(r"^\s+0x([0-9a-f]+)\s+0x([0-9a-f]+)\s+(\S.*)$")
 
 

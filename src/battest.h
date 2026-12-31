@@ -1,4 +1,4 @@
-// The meter's battery test (F4): what a battery on the volts jacks is, and how full, judged by its voltage without a
+// The meter's battery test (Settings > Battery test): what a battery on the volts jacks is, and how full, judged by its voltage without a
 // load. A view of DC V: it selects nothing itself. Hardware-free; the picture is ui/meter_screen.c's.
 #ifndef BATTEST_H
 #define BATTEST_H

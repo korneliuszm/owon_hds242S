@@ -1,6 +1,7 @@
 #include "slots.h"
 
 #include "crc32.h"
+#include "stage0/stage0_board.h"
 
 static uint32_t rd32(const uint8_t *p) {
     return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
@@ -29,7 +30,7 @@ void slots_make_header(struct slot_header *h, uint32_t version, uint32_t length,
 }
 
 static void scan_slot(const uint8_t *mem, int i, struct slot_info *s) {
-    const uint8_t *img = mem + (SLOT_BASE(i) - STAGE0_BASE), *h = img + SLOT_HEADER_OFF;
+    const uint8_t *img = mem + (SLOT_BASE(i) - OURS_BASE), *h = img + SLOT_HEADER_OFF;
     uint32_t magic = rd32(h), version = rd32(h + 4), length = rd32(h + 8), crc = rd32(h + 12), tag_version;
     s->valid = false;
     if (magic != SLOT_MAGIC || rd32(h + 16) != ~(magic ^ version ^ length ^ crc)) return;
@@ -49,7 +50,7 @@ void slots_scan(const uint8_t *mem, struct slots *out) {
 }
 
 bool slots_app_ok(const uint8_t *mem, void (*feed)(void)) {
-    const uint8_t *app = mem + (APP_BASE - STAGE0_BASE), *c = mem + (COMMIT_PAGE - STAGE0_BASE);
+    const uint8_t *app = mem + (APP_BASE - OURS_BASE), *c = mem + (COMMIT_PAGE - OURS_BASE);
     uint32_t magic = rd32(c), length = rd32(c + 4), crc = rd32(c + 8);
     if (magic != COMMIT_MAGIC || rd32(c + 12) != ~(magic ^ length ^ crc)) return false;
     if (length < 8U || length > APP_MAX || !slots_vectors_ok(app, APP_BASE, length)) return false;
@@ -59,11 +60,6 @@ bool slots_app_ok(const uint8_t *mem, void (*feed)(void)) {
         sum = crc32(sum, app + off, length - off < 0x4000U ? length - off : 0x4000U);
     }
     return sum == crc;
-}
-
-uint32_t slots_stage0_version(const uint8_t *mem) {
-    const uint8_t *t = mem + STAGE0_TAG_OFF;
-    return rd32(t) == STAGE0_TAG_MAGIC ? rd32(t + 4) : 1U;
 }
 
 int slots_pick(const struct slots *s, bool other) {

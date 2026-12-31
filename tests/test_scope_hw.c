@@ -285,6 +285,29 @@ static void long_reads(void) {
     scope_window(&w);
     CHECK(stopped() && scope_has_record() && w.len == 32768);
     scope_run(true);
+    // The menu's Sweep row (OpenOSC c4a3617f): after a finished Single, Auto or Normal starts at once; the choice of F3 or
+    // TRIG:SWE waits for Run, and so does the row's after a plain Stop
+    static const enum scope_sweep go[] = {SCOPE_SWEEP_AUTO, SCOPE_SWEEP_NORMAL};
+    for (unsigned k = 0; k < 2; k++) {
+        scope_set_sweep(SCOPE_SWEEP_SINGLE);
+        acq_status = 0x1D;
+        scope_poll();
+        CHECK(stopped());
+        scope_menu_sweep(SCOPE_SWEEP_SINGLE);  // Single itself: the record kept
+        scope_info(&i);
+        CHECK(!i.running);
+        scope_choose_sweep(go[k]);
+        scope_info(&i);
+        CHECK(!i.running);
+        scope_menu_sweep(go[k]);  // the row takes it, already held or not
+        scope_info(&i);
+        CHECK(i.running);
+    }
+    scope_stop_now();
+    scope_menu_sweep(SCOPE_SWEEP_AUTO);
+    scope_info(&i);
+    CHECK(!i.running);
+    scope_set_sweep(SCOPE_SWEEP_AUTO);
 }
 
 static unsigned tb_named(const char *name) {

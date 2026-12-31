@@ -40,6 +40,7 @@ module bus_slave #(parameter RD_LATENCY = 1, parameter [7:0] LONG = 8'hFF) (
     reg [15:0] d2, d3;
     reg [3:1]  w, r;
     reg [2:0]  age;
+    reg        long_;           // rd_addr is LONG: it stands from age 1 on, and only age 2 and later ask
     assign rd_busy = r[3];
 
     always @(posedge clk) begin
@@ -67,8 +68,9 @@ module bus_slave #(parameter RD_LATENCY = 1, parameter [7:0] LONG = 8'hFF) (
         end
         // After a read the address stays for rd_end. Straight after another read it is taken with the strobe.
         if (r[3:1] == 3'd0 || (r[2:1] == 2'b11 && age == 3'd0)) rd_addr <= a2;
+        long_ <= rd_addr == LONG;
         // LONG, a data port whose word stands still in a read, one clock more: its first after RD_POS makes it in time
-        if (!r[1] || !r[2] || age <= RD_LATENCY[2:0] + (rd_addr == LONG ? 3'd2 : 3'd1)) pin_q <= rd_data;
+        if (!r[1] || !r[2] || age <= RD_LATENCY[2:0] + (long_ ? 3'd2 : 3'd1)) pin_q <= rd_data;
         if (rst) begin
             w <= 3'd0;
             r <= 3'd0;

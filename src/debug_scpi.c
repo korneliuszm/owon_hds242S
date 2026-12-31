@@ -5,13 +5,13 @@
 
 #include "battery.h"
 #include "board.h"
+#include "boardmap.h"
 #include "dataflash.h"
 #include "deepread.h"
 #include "dflash_etest.h"
 #include "fault.h"
 #include "fpga.h"
 #include "fpga_bench_scpi.h"
-#include "gd32f303.h"
 #include "gen.h"
 #include "hot.h"
 #include "ilv.h"
@@ -143,7 +143,7 @@ static bool sc_trigger(unsigned block) {
     return true;
 }
 
-static void sc_pixels(uint16_t *px, unsigned n) {
+FAST static void sc_pixels(uint16_t *px, unsigned n) {
     for (unsigned i = 0; i < n; i++) px[i] = fpga_read(0xA3);
 }
 
@@ -205,7 +205,7 @@ _Static_assert(SCRBMP_BYTES >= 10000U && SCRBMP_BYTES < 100000U, "the block's le
 
 // --- :DEBug:FPGA <reg>,<value> and :DEBug:FPGA? <reg> --------------------------------------------------------
 // Reads any register. Writes refuse those that can hurt the unit or upset our own state:
-// input relays/attenuator (2A, 7F, AE), U15's power (AA), generator output (90, B8), panel driver (FC),
+// input relays/attenuator (2A, 7F, AE), U15's power (AA), generator output (90, B8), panel driver (FC; FD on the 1 MB board),
 // the screenshot's read-back (A0-A5); the backlight (AD) only up to stock's 1000.
 
 static bool write_allowed(uint32_t reg, uint32_t v) {
@@ -218,9 +218,7 @@ static bool write_allowed(uint32_t reg, uint32_t v) {
 #endif
     switch (reg) {
         case 0x2A: case 0x7F: case 0xAE: case 0xAA: case 0x90: case 0xB8: case 0xFC: return false;
-#ifdef BOARD_HDS242S_V12
-        case 0xFD: case 0xFE: return false;  // V12's panel bridge (FPGA_PANEL) and its 32-bit writes' high half
-#endif
+        case 0xFD: case 0xFE: return !boardmap()->is_1m;  // there the panel driver and its 32-bit writes' high half
         case 0xAD: return v <= 1000U;
         default: return reg < 0xA0U || reg > 0xA5U;
     }
@@ -383,22 +381,6 @@ SLOW static int q_temp(const scpi_req_t *req, scpi_out_t *out) {
     return SCPI_OK;
 }
 
-// :DEBug:CHIP?: what the MCU says it is, "<flash KB>,<SRAM KB>,<DBG_ID, hex>,<0 or 1>" (the words at 0x1FFFF7E0 and
-// 0xE0042000). The last: a probe has enabled debugging since power-on (DHCSR C_DEBUGEN,
-// which only power-on clears), as some chips show DBG_ID to the CPU only then
-SLOW static int q_chip(const scpi_req_t *req, scpi_out_t *out) {
-    (void)req;
-    uint32_t memory = *(const volatile uint32_t *)0x1FFFF7E0U, id = *(const volatile uint32_t *)0xE0042000U;
-    char hex[] = ",0x00000000,";
-    for (int i = 0; i < 8; i++) hex[10 - i] = "0123456789ABCDEF"[id >> 4 * i & 15U];
-    scpi_out_int(out, (long)(memory & 0xFFFFU));
-    scpi_out_str(out, ",");
-    scpi_out_int(out, (long)(memory >> 16));
-    scpi_out_str(out, hex);
-    scpi_out_int(out, (CoreDebug->DHCSR & CoreDebug_DHCSR_C_DEBUGEN_Msk) != 0);
-    return SCPI_OK;
-}
-
 // :DEBug:FAULT: an undefined instruction, to check the fault screen (the scope powers off about 19 s later)
 static int s_fault(const scpi_req_t *req) {
     (void)req;
@@ -423,7 +405,6 @@ static const scpi_cmd_t cmds[] = {
     {":DEBug:ILV:CLEar", s_ilv_clear, NULL, NULL},
     {":DEBug:ILV", s_ilv, q_ilv, NULL},
     {":DEBug:PC3", NULL, q_pc3, NULL},
-    {":DEBug:CHIP", NULL, q_chip, NULL},
     {":DEBug:TEMPerature", NULL, q_temp, NULL},
 };
 

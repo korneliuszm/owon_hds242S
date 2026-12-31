@@ -6,9 +6,6 @@
 
 #include "decode_scpi.h"
 #include "dlog_app.h"
-#ifdef BOARD_HDS242S_V12
-#include "mbdiag.h"
-#endif
 #include "deepread.h"
 #include "oscfmt.h"
 #include "scope.h"
@@ -74,8 +71,5 @@ static const scpi_cmd_t cmds[] = {
 void osc_scpi_register(void) {
     SCPI_REGISTER(cmds);
     decode_scpi_register();  // ours: serial decode
-#ifdef BOARD_HDS242S_V12
-    mb_register();
-#endif
     dlog_app_register();     // ours: its log in the data flash
 }

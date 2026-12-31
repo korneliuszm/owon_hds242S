@@ -7,6 +7,7 @@
 #include "battery.h"
 #include "beep.h"
 #include "board.h"
+#include "boardmap.h"
 #include "cal.h"
 #include "debug_scpi.h"
 #include "deepread.h"
@@ -46,20 +47,13 @@
 #include "scope_ui.h"
 #include "scpi.h"
 #include "selfcal.h"
-#ifdef BOARD_HDS242S_V12
-#include "xy_app.h"
-#endif
 #include "selfcal_hw.h"
 #include "selfcal_scpi.h"
 #include "settings.h"
 #include "shots.h"
-#include "dlog_app.h"
-#ifdef BOARD_HDS242S_V12
-#include "mbdiag.h"
-#else
-#define mb_active() false
-#endif
+#include "slots.h"
 #include "logs_app.h"
+#include "dlog_app.h"
 #include "shots_scpi.h"
 #include "timebase.h"
 #include "refs.h"
@@ -211,16 +205,13 @@ static void scope_log(void) {
 #else
 #define VERSION_C ""
 #endif
-#define VERSION "0.24.0" VERSION_E6 VERSION_G VERSION_L VERSION_C
+#define VERSION "0.26.0" VERSION_E6 VERSION_G VERSION_L VERSION_C
 
 static bool loader_requested, uart_loader_requested;
 
 // Into a loader through a jump: every output and DMA off first, since the loader drives nothing, and the self
 // calibration's settings and trims back
 SLOW static __attribute__((noreturn)) void leave_for_loader(uint32_t base, uint32_t mailbox) {
-#ifdef BOARD_HDS242S_V12
-    xy_app_cancel();    // the component tester's borrowed settings back first
-#endif
     selfcal_cancel();
     beep_stop();                         // beep_poll ends a sound only in this loop
     trigout_end();                       // Gen Out lent to the trigger's pulse: ramped down and given back
@@ -269,15 +260,15 @@ SLOW static void usb_start(void) {
     selfcal_scpi_register();  // :SYSTem:TRIM:*
     shots_scpi_register();    // :SAVe:SHOT:*
     refs_scpi_register();     // :REFerence*
-    sertrig_scpi_register();  // :SBUS1:UART:TRIGger:*
+    sertrig_scpi_register();  // :TRIGger:UART:*, :TRIGger:I2C:*
     SCPI_REGISTER(loader_cmd);
     loader_mgr_register();  // :SYSTem:LOADer:UPDate|SLOTs?, :DEBug:LOADer:CUT
     gateware_init(power_on);  // :SYSTem:GATEware:*
     gwfault_scpi_register();  // :DEBug:GATEware:FAULt
 #ifdef USB_COMPOSITE  // the drive and the serial port: usb_comp.c, docs/internals.md "Composite USB"
     usb_info_init(model.name, VERSION);
-    _Static_assert(CALBIN_SIZE == 12288U && CALBIN_BASE >= OWON_PAGES_BASE, "CAL.BIN (VFAT_CAL_SIZE): Owon's pages, read only");
-    struct usbfs_cfg drive = {.cal = (const uint8_t *)CALBIN_BASE, .info = usb_info_text, .settings = settings_text,
+    _Static_assert(CALBIN_SIZE == 12288U, "CAL.BIN's size (vfat.h VFAT_CAL_SIZE)");
+    struct usbfs_cfg drive = {.cal = (const uint8_t *)(uintptr_t)boardmap()->calbin, .info = usb_info_text, .settings = settings_text,
                               .refresh = usb_info_refresh, .volume_id = 2166136261U};
     for (const char *c = usb_serial(); *c; c++) drive.volume_id = (drive.volume_id ^ (uint8_t)*c) * 16777619U;  // FNV-1a of the serial
     usb_composite_files(&drive);
@@ -331,9 +322,6 @@ FAST static void key_event(keyev_t *kev, const keyev_event_t *ev, uint16_t code,
 SLOW static void power_off(const char *why, const char *title) {
     log_printf("power off: %s", why);  // only read if a poll lands before the rail drops
     autoset_cancel();  // else the settings written below would be their temporary ones
-#ifdef BOARD_HDS242S_V12
-    xy_app_cancel();    // the component tester's borrowed settings back first
-#endif
     selfcal_cancel();
     trigout_end();     // Gen Out ramped down, or it would jump
     shots_abort();     // the last frame is drawn over the one a save holds
@@ -365,6 +353,15 @@ SLOW static void frame_start(void) {
     frame_init(&frame_hw);
 }
 
+// The board as boardmap.c found it. The MCU's flash size in KB (0x1FFFF7E0: 512 and 1024 on units of the two) is only told
+SLOW static void log_board(void) {
+    const struct boardmap *b = boardmap();
+    unsigned kb = *(const volatile uint16_t *)0x1FFFF7E0U;
+    log_printf("%s board: stage 0 V%lu at 0x%08lX, MCU with %u KB%s", b->is_1m ? "1 MB" : "512 KB",
+               (unsigned long)boardmap_stage0_version(SLOTS_MEM, b), (unsigned long)b->stage0_base, kb,
+               kb == (b->is_1m ? 1024U : 512U) ? "" : ": NOT this board's");
+}
+
 int main(void) {
     board_power_hold();
     board_watchdog_feed();
@@ -378,6 +375,7 @@ int main(void) {
     status.sysclk = rcu_ck_sys();
     log_printf("FreeHDS %s (scope, meter, generator), boot mode %s, sysclk %lu Hz, apb1 %lu Hz", VERSION,
                modes_name(BOOT_MODE), status.sysclk, rcu_ck_apb1());
+    log_board();
     log_reset_cause();
     battery_init();
     status.battery_raw = status.battery_mv = -1;
@@ -403,9 +401,6 @@ int main(void) {
     shots_init(&debug_screen_hw, (uint8_t *)deep_buffer(), scheme_palette, modes_palette_cd);  // after the settings opened the data flash
     refs_init();
     logs_app_init();  // the meter log and the waveform records
-#ifdef BOARD_HDS242S_V12
-    mb_reset();  // explicitly initialise the NOLOAD statistics in RAM2
-#endif
     dlog_app_init();  // the decode log
     modes_init(boot, VERSION);  // after usb_start: the screen shows the USB state
     powermgr_init(board_millis());
@@ -428,18 +423,15 @@ int main(void) {
         }
         if ((loader_requested && !usb_tx_busy()) || (uart_loader_requested && !uart_scpi_busy())) {
             log_printf("into the loader (%s)", loader_requested ? "USB" : "UART");
-            leave_for_loader(STAGE0_BASE, loader_requested ? MAILBOX_LOADER : MAILBOX_LOADER_UART);
+            leave_for_loader(boardmap()->stage0_base, loader_requested ? MAILBOX_LOADER : MAILBOX_LOADER_UART);
         }
         if (!res_replying() && gateware_reload_due()) {
             log_printf("the FPGA loads again, then we start over");
             autoset_cancel();  // as power_off: their temporary settings aren't the ones to keep
-#ifdef BOARD_HDS242S_V12
-            xy_app_cancel();    // the component tester's borrowed settings back first
-#endif
             selfcal_cancel();
             scope_relay_release();  // no relay pulse held through the write
             settings_flush();       // nothing changed just before is lost: the reload no longer waits for a quiet moment
-            leave_for_loader(STAGE0_BASE, 0);
+            leave_for_loader(boardmap()->stage0_base, 0);
         }
         gateware_poll();
         gen_poll();
@@ -472,9 +464,6 @@ int main(void) {
         clock_poll(now);
         logs_app_poll(now, modes_current() == MODE_SCOPE, modes_current() == MODE_METER);
         dlog_app_poll(now);
-#ifdef BOARD_HDS242S_V12
-        mb_poll(modes_current() == MODE_SCOPE);
-#endif
         char shot_msg[24];
         if (shots_take_message(shot_msg, sizeof shot_msg)) modes_toast(shot_msg, now);
         if (logs_app_take_message(shot_msg, sizeof shot_msg)) modes_toast(shot_msg, now);
@@ -509,20 +498,16 @@ int main(void) {
             power_off("power key", 0);
         }
 
-        // Auto-off waits while a host has configured USB, the generator drives its output, a log or the limit alarm runs
+        // Auto-off waits while a host has configured USB, the generator drives its output or the limit alarm watches
         enum pm_event pe = powermgr_poll(now, battery_mv(), usb_configured() || gen_is_on() || selfcal_active() || logs_app_meter_log() ||
-                                                                dlog_app_on() || mb_active() || meter_ui_alarm_watching() || gateware_busy());
+                                                                dlog_app_on() ||                                                                meter_ui_alarm_watching() || gateware_busy());
         if (pe == PM_BATTERY_WARN) modes_toast("Battery low", now);
         else if (pe == PM_AUTO_OFF) power_off("auto off", "Powering off");
         else if (pe == PM_BATTERY_OFF) power_off("battery low", "Battery low");
 
         // A flash write stalls the CPU (an erase up to 800 ms): not while a key is down or a loader is asked for
         bool quiet = code == KEYS_IDLE && !key && !loader_requested && !uart_loader_requested && res_flash_may_write();
-#ifdef BOARD_HDS242S_V12
-        settings_poll(now, quiet && !xy_app_borrowing());  // never the tester's borrowed settings
-#else
         settings_poll(now, quiet);
-#endif
         dflash_etest_poll();  // :DEBug:DFLASH:ETEST: a polled erase soak, a small step a pass
         loader_mgr_poll(now, quiet, battery_mv(), usb_configured());  // keeps the loader slots current
         board_idle();  // USB, USART0 and the 1 ms tick wake it

@@ -33,10 +33,11 @@ typedef struct {
     bool battery_charging; // PB0 low: a bolt on the icon
     bool have;             // a reading is shown
     bool ol;
-    int16_t bar;           // the bargraph: |reading| over the range's full scale, permille in steps of 5; < 0 none
     char reading[14];      // "-2.948", "OL"
     char unit[10];         // "mV", "k" UI_OHM
-    char rel_ref[16];      // reference while REL is on, e.g. "1.234 V"
+    char rel_ref[16];      // reference while REL is on, e.g. "1.234V"
+    char live[20];         // big view, while a reading is held: the live one, with its unit only if another; "" for none
+    char limits[32];       // the limit alarm's: ">5V", "<0.5 >5V"; "" for none
     char dbm[20];          // AC V and AC mV with Meter > dBm on: "-12.3dBm", "-12.3dBm 600" UI_OHM; "" for none
     char loop[32];         // the 4-20 mA loop: "122.0" UI_DEGREE "F 50.0%", "50.0% LOW", "OPEN"; "" for none
     char clamp[16];        // a current clamp's factor, "100mV/A"; "" for none
@@ -46,8 +47,9 @@ typedef struct {
     char batt_volts[12];   // "1.52 V"; "" while it waits
     const char *note;      // a note under the reading: "SETTLING", "FAILED", "MISMATCH" (only with -DMETER_NOTES); NULL for none
     uint8_t note_colour;
-    char min[16], max[16], avg[16];  // in the reading's unit and decimals, the unit left out
-    uint32_t n, frames, bad;  // frame counts: shown in the debug line only
+    char min[16], max[16], avg[16];  // in the reading's unit, left out, and decimals, up to five digits (meter_ui.c stat)
+    uint32_t n;            // readings counted: N in the trend view; 0 mutes Min, Avg and Max
+    uint32_t frames, bad;  // frame counts: shown in the debug line only
     ui_trend_t trend;      // recent readings (trend.n == 0: none yet)
     uint32_t trend_seq;    // changes with the trend's contents, so the view hash sees them
     bool debug;            // show the frame count and the raw frame
@@ -59,6 +61,8 @@ typedef struct {
 } ui_meter_view_t;
 
 void ui_meter_draw(const ui_meter_view_t *v);
+
+bool ui_meter_shows_live(const ui_meter_view_t *v);  // whether V's state row has room for its live reading
 
 // Meter text in the UI fonts: "OHM" and the UTF-8 ohm sign become UI_OHM, a 'u' prefix UI_MICRO
 void ui_meter_text(char *out, int cap, const char *in);

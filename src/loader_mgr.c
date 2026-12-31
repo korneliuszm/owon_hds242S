@@ -2,6 +2,7 @@
 
 #include "beep.h"
 #include "board.h"
+#include "boardmap.h"
 #include "flash.h"
 #include "loader_blobs.h"
 #include "loader_update.h"
@@ -56,9 +57,10 @@ void loader_mgr_reset(void) {
     cut_budget = 0;
 }
 
-// Slots are written only under a stage 0 of this layout: under an older one (V2) the V3 slots would overwrite the
-// loaders it starts, and it could start none of ours
-bool loader_mgr_stage0_ok(void) { return slots_stage0_version(loader_mgr_mem) >= STAGE0_VERSION; }
+// Slots are written only under a stage 0 that looks for them here: under an older one (V2; 1 MB: V3) ours would
+// overwrite the loaders it starts, and it could start none of ours
+static uint32_t stage0_version(void) { return boardmap_stage0_version(loader_mgr_mem, boardmap()); }
+bool loader_mgr_stage0_ok(void) { return stage0_version() >= boardmap()->stage0_version; }
 
 bool loader_mgr_ready(void) {
     if (!loader_mgr_stage0_ok()) return true;  // an older stage 0 judges its own slots, else starts this image again
@@ -118,7 +120,7 @@ void loader_mgr_poll(uint32_t now, bool quiet, int battery_mv, bool usb_power) {
     if (phase == IDLE && !auto_done && now >= AUTO_AFTER_MS) {
         if (!loader_mgr_stage0_ok()) {
             log_printf("loader: stage 0 V%lu is older than this layout: no slot writes",
-                       (unsigned long)slots_stage0_version(loader_mgr_mem));
+                       (unsigned long)stage0_version());
             auto_done = true;
             return;
         }

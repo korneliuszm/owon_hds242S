@@ -59,16 +59,17 @@ bool meterfmt_hv_update(struct meterfmt_hv *h, const struct meter_decoded *d, un
 
 enum meter_func meterfmt_f_key(int key, enum meter_func t, bool freq) {
     switch (key) {
-    case 0: return t == METER_DCV ? METER_ACV : t == METER_ACV && freq ? METER_FREQ :
-                   t == METER_ACV || t == METER_FREQ ? METER_DCMV : t == METER_DCMV ? METER_ACMV : METER_DCV;
+    case 0: return t == METER_DCV ? METER_ACV : t == METER_ACV && freq ? METER_FREQ : METER_DCV;
     case 1: return t == METER_OHM ? METER_CONT : t == METER_CONT ? METER_DIODE : t == METER_DIODE ? METER_CAP : METER_OHM;
-    case 2: return t == METER_DCA ? METER_ACA : t == METER_ACA ? METER_DCMA : t == METER_DCMA ? METER_ACMA : METER_DCA;
-    case 3: return METER_DCV;  // the battery test, a view of it (meter_ui.c)
+    case 2: return t == METER_DCA ? METER_ACA : METER_DCA;
+    case 3:
+        if (meterfmt_is_current(t)) return t == METER_DCMA ? METER_ACMA : METER_DCMA;
+        return t == METER_DCMV ? METER_ACMV : METER_DCMV;
     default: return t;
     }
 }
 bool meterfmt_has_ranges(enum meter_func f) {
-    return f == METER_DCV || f == METER_ACV || f == METER_DCMV || f == METER_ACMV || f == METER_OHM || f == METER_CAP;
+    return f == METER_DCV || f == METER_ACV || f == METER_DCMV || f == METER_ACMV || f == METER_OHM;
 }
 
 const char *meterfmt_jack(enum meter_func f) {
@@ -117,6 +118,13 @@ const char *meterfmt_range_label(enum meter_func f, uint8_t range) {
         if (i == range) return t[i];
     }
     return NULL;
+}
+
+int meterfmt_range_next(enum meter_func f, uint8_t range, bool up) {
+    bool volts = f == METER_DCV || f == METER_ACV;
+    if (!volts && f != METER_OHM) return METER_RANGE_NONE;
+    int r = range + (up ? 1 : -1);
+    return r >= (volts ? 1 : 0) && meterfmt_range_label(f, (uint8_t)r) ? r : METER_RANGE_END;
 }
 
 void meterfmt_lcd_label(const char *label, char *out, int cap) {
@@ -346,6 +354,12 @@ void meterfmt_session_restart(struct meter_session *s, enum meter_func f) {
 void meterfmt_session_clear_stats(struct meter_session *s) {
     s->n = 0;
     s->min = s->max = s->sum = 0;
+    s->by_range = false;
+}
+
+void meterfmt_session_clear_range(struct meter_session *s) {
+    meterfmt_session_clear_stats(s);
+    s->by_range = true;
 }
 
 static void show(struct meter_session *s) {

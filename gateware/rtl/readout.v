@@ -24,18 +24,21 @@ module readout #(parameter AW = 15) (
     reg [1:0]    cnt, fly;          // words in e0/e1; words asked under the current gen, not yet in
     reg [1:0]    gen, g1, g2, g3;   // RD_POS's count, carried with each word asked
     wire set = wr && wa == `R_RD_POS;
-    wire move = rd_end && ra == `R_RD_DATA;
+    reg  mine;                      // ra is RD_DATA: it stands for a clock and more before rd_end (bus_slave.v)
+    wire move = rd_end && mine;
     wire pop = move && cnt != 2'd0;
-    wire got = val && g3 == gen;
+    wire got = val && g3 == gen;    // only while cnt is 0 or 1, so e1 is free then
     wire issue = !set && {1'b0, cnt} + {1'b0, fly} < 3'd2 && (!req || gnt);   // a read's end refills a clock later
     initial begin
         {pos, ask, addr} = {(3 * AW){1'b0}};
         {e0, e1, rd} = 48'd0;
         {cnt, fly, gen, g1, g2, g3} = 12'd0;
-        {req, raw} = 2'b00;
+        {req, raw, mine} = 3'b000;
     end
     always @(posedge clk) begin
         {g1, g2, g3} <= {gen, g1, g2};
+        mine <= ra == `R_RD_DATA;
+        if (got) e1 <= rdata;
         if (set) begin
             raw  <= wd[15];
             pos  <= wd[AW-1:0];
@@ -49,9 +52,8 @@ module readout #(parameter AW = 15) (
             if (pop) pos <= pos + 1'b1;    // a read with nothing in moves nothing: RD_POS shows it
             if (pop) begin
                 e0 <= cnt == 2'd2 ? e1 : rdata;
-            end else if (got) begin
-                if (cnt == 2'd0) e0 <= rdata;
-                else e1 <= rdata;
+            end else if (got && cnt == 2'd0) begin
+                e0 <= rdata;
             end
             cnt <= cnt + {1'b0, got} - {1'b0, pop};
             fly <= fly + {1'b0, issue} - {1'b0, got};

@@ -24,6 +24,7 @@ static void deep_waiting(void) {
 }
 static void deep_ready(void) { info.ready_us = stamp(); }
 
+
 int8_t *deep_buffer(void) { return buf; }
 
 int deep_read(int ch, int8_t *dst, unsigned n) { return deep_read_at(ch, dst, 0, n); }
