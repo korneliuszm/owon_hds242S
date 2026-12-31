@@ -1031,3 +1031,11 @@ get_property(quick_tests DIRECTORY PROPERTY TESTS)
 list(REMOVE_ITEM quick_tests ${long} ${FULL_TESTS})
 set_tests_properties(${quick_tests} PROPERTIES LABELS quick)
 set_property(TEST ${GW_TESTS} gw_settings APPEND PROPERTY LABELS model)  # on the gateware's model: release_check.sh
+
+# The meter's battery test (battest.c)
+add_executable(test_battest test_battest.c ../src/battest.c)
+target_include_directories(test_battest PRIVATE ../src)
+target_compile_options(test_battest PRIVATE ${HOST_FLAGS})
+target_link_options(test_battest PRIVATE -fsanitize=address,undefined)
+set_target_properties(test_battest PROPERTIES C_STANDARD 11)
+add_test(NAME battest COMMAND test_battest)

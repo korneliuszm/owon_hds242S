@@ -62,6 +62,14 @@ static int s_conf_loop(const scpi_req_t *req) {
     return e;
 }
 
+// CONF:BATTery (ours): the battery test, a view of DC V
+static int s_conf_battery(const scpi_req_t *req) {
+    if (req->params[0]) return SCPI_ERR_PARAM_NOT_ALLOWED;
+    int e = select_func(METER_DCV);
+    if (e) return e;
+    return meter_ui_set_battery(true) ? SCPI_OK : ERR_STATE;
+}
+
 // OpenOSC's function index (SYST:DMM:RES? field 1, zoyi_gui's DMM page): its dmm::Function order
 static int func_code(enum meter_func f) {
     static const int8_t code[METER_FUNC_COUNT] = {
@@ -412,6 +420,7 @@ static int q_meter_flag(const scpi_req_t *req, scpi_out_t *out) {
 static const scpi_cmd_t profile[] = {
     CONF(0), CONF(1), CONF(2), CONF(3), CONF(4), CONF(5), CONF(6), CONF(7), CONF(8), CONF(9), CONF(10), CONF(11),
     {"CONFigure:LOOP", s_conf_loop, NULL, NULL},
+    {"CONFigure:BATTery", s_conf_battery, NULL, NULL},
     {"FUNCtion", NULL, q_func, NULL},
     {"AUTO", s_auto, q_auto, NULL},  // registered before the scope's AUToscale: AUTO is a prefix of its long form
     {"RANGe", s_rang, q_rang, NULL},

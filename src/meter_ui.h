@@ -46,6 +46,9 @@ void meter_ui_set_loop(bool on);  // on only takes while mA DC is the target (CO
 struct meterloop;
 const struct meterloop *meter_ui_loop_settings(void);
 void meter_ui_set_loop_settings(const struct meterloop *c);  // an invalid one gives the defaults
+// The battery test (battest.h): a view of DC V, on while DC V is the target
+bool meter_ui_battery(void);
+bool meter_ui_set_battery(bool on);  // on starts it afresh; false off the meter screen or outside DC V (CONF:BATT selects it first)
 // A current clamp on the voltage inputs (meterclamp.h): V and mV shown in amperes. Off at power-on, the factor kept
 void meter_ui_set_clamp(bool on);
 int32_t meter_ui_clamp_factor(void);
