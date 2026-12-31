@@ -566,6 +566,12 @@ So 9600 baud wants 200 us-1 ms, 115200 baud 20-100 us; I2C at 100 kHz 200 us (25
 record), at 400 kHz 50-200 us. "Baud detected from": below it a bit is longer than detection counts (511 samples), or
 with FreeHDS's design too few bits fit the record; set the baud.
 
+**Decode log.** Decode > Log (this build's own, not FreeHDS's) stores the decoded frames in the scope's flash while the acquisition runs; the
+tag shows `REC n` and the frame count. Meant for a few minutes of Modbus RTU in the field, for analysis at the desk. The FPGA's
+records are not continuous (about half the time at 5 ms/div), so the log marks each gap; frames cut at a record's edge carry a
+flag. Fetch it as the file `DLOGnnn.BIN` on the USB drive (the list refreshes when a log starts or ends, like the meter logs) and convert it with `tools/host/declog.py csv DLOG001.BIN`, or fetch it over SCPI ([scpi.md](scpi.md#decode-log)); 576 KB hold about 10 minutes of 8-byte frames every 20 ms.
+The log stops when the area is full. Settings (protocol, channel, timebase) are best fixed before it starts.
+
 ## Meter
 
 On entering the meter screen for the first time the firmware restarts the meter chip (U15) and then selects the last
@@ -710,6 +716,21 @@ There is no temperature mode: the thermocouple mode read about 10 °C off, becau
 the cold junction (removed 2026-12-01, owner).
 
 Commands for the meter are in [scpi.md](scpi.md#meter).
+
+<a id="battery-test"></a>**Battery test** (this build's own, not FreeHDS's: System, then F1; checked on an HDS242S with an AA cell, 2026-12-24): red lead (V jack) on the battery's +, black (COM) on its -. The scope notices the battery by itself, and
+the picture says the result without reading: a large battery with a coloured bar and a face (green and happy, yellow and straight, red and sad). Small under them stand a word, what the
+battery is by its voltage, and the voltage.
+
+| Voltage | Taken for | Red below | Green from |
+|---|---|---|---|
+| 0.2 to 1.9 V | AA / AAA | 1.1 V | 1.35 V |
+| 2.5 to 4.45 V | Li-ion 18650 (any single lithium-ion or LiPo cell) | 3.45 V | 3.7 V |
+| 5.5 to 8.55 V | Li-ion pack 2S | 6.9 V | 7.4 V |
+| 9.9 to 12.9 V | Li-ion pack 3S | 10.35 V | 11.1 V |
+| 12.9 to 17.2 V | Li-ion pack 4S | 13.8 V | 14.8 V |
+| 17.2 to 26.2 V | Li-ion pack 6S | 20.7 V | 22.2 V |
+
+F1 or Back returns to DC V; F2 to F4 go to their groups. Over SCPI: `CONF:BATT`.
 
 ## Settings kept over power-off
 

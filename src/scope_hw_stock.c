@@ -602,10 +602,13 @@ static double screen_scan(int ch, int max, int min, int pos, int32_t *sq) {
 }
 
 // Stock's 080237F0: poll every pass until 1; the watchdog is fed while waiting
-static bool wait_flag(uint8_t reg, uint32_t *waited) {
+static bool wait_flag(uint8_t reg, uint32_t *waited, void (*waiting)(void)) {
     uint32_t t0 = board_millis();
     bool ok;
-    while (!(ok = fpga_read(reg) == 1) && board_millis() - t0 < DEEP_TIMEOUT_MS) board_watchdog_feed();
+    while (!(ok = fpga_read(reg) == 1) && board_millis() - t0 < DEEP_TIMEOUT_MS) {
+        board_watchdog_feed();
+        if (waiting) waiting();
+    }
     *waited = board_millis() - t0;
     return ok;
 }
@@ -613,8 +616,8 @@ static bool wait_flag(uint8_t reg, uint32_t *waited) {
 // 4E after 39 = 1. The 1 MB board's FPGA image raises it only after 11 = 1, written once the paused acquisition lets it
 // take: one write at a fixed delay missed at some timebases, 11 = 1 every ms brought 4E in 7 of 7 tries, after 1-14 ms
 // (500 us/div 7-9 ms; 2026-12-20). On slow timebases it takes about a record's length, so an attenuator pulse ends here too.
-static bool wait_mode(uint32_t *waited) {
-    if (!boardmap()->is_1m) return wait_flag(0x4E, waited);
+static bool wait_mode(uint32_t *waited, void (*waiting)(void)) {
+    if (!boardmap()->is_1m) return wait_flag(0x4E, waited, waiting);
     uint32_t t0 = board_millis(), poked = t0 - 1U;
     bool ok;
     while (!(ok = fpga_read(0x4E) == 1) && board_millis() - t0 < DEEP_TIMEOUT_MS) {
@@ -624,6 +627,7 @@ static bool wait_mode(uint32_t *waited) {
         }
         board_watchdog_feed();
         relay_poll();
+        if (waiting) waiting();
     }
     *waited = board_millis() - t0;
     return ok;
@@ -637,7 +641,9 @@ static bool stock_record(int ch, int8_t *dst, uint32_t first, unsigned n, uint32
     bool ok = false;
     const char *what = "4E";
     fpga_write(0x39, 1);  // deep-read mode
-    if (wait_mode(&d->mode_wait_ms)) {
+    bool mode_ok = wait_mode(&d->mode_wait_ms, d->waiting);
+    if (d->ready) d->ready();
+    if (mode_ok) {
         what = "3B";
         put32(0x22, 0);  // window: no shift, from sample 0, one sample per value, the whole record
         put32(0x1C, 0);
@@ -646,7 +652,7 @@ static bool stock_record(int ch, int8_t *dst, uint32_t first, unsigned n, uint32
         fpga_write(0x25, 1);
         if (scope_redraw_needed()) fpga_write(0x11, 1);
         fpga_write(0x3A, 1);
-        ok = wait_flag(0x3B, &d->ready_wait_ms);
+        ok = wait_flag(0x3B, &d->ready_wait_ms, d->waiting);
     }
     if (ok) {
         // The first two reads aren't samples; every later read is the next one, so stock's two discards
@@ -671,7 +677,7 @@ static bool stock_record(int ch, int8_t *dst, uint32_t first, unsigned n, uint32
 
 static void stock_wait_stop(void) {
     uint32_t waited;
-    if (!wait_flag(0x3E, &waited)) log_printf("deep hold: 3E not 1 after %lu ms", (unsigned long)waited);
+    if (!wait_flag(0x3E, &waited, 0)) log_printf("deep hold: 3E not 1 after %lu ms", (unsigned long)waited);
 }
 
 static uint32_t stock_depth(void) { return TIMEBASE_DEPTH; }

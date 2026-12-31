@@ -8,6 +8,7 @@
 #include "board.h"
 #include "boardmap.h"
 #include "decode_scpi.h"
+#include "dlog_app.h"
 #include "res.h"
 #include "deepread.h"
 #include "frame.h"
@@ -470,6 +471,7 @@ static int32_t op_get(uint16_t id) {
     case UI_TRGOUT_LEVEL: return (int32_t)trigout_level();
     case UI_TRGOUT_INVERT: return trigout_inverted();
     case UI_DEC_VIEW: return dec_table;
+    case UI_DEC_LOG: return dlog_app_on();
     case UI_MEAS_SOURCE: return meas_both ? 2 : meas_ch - 1;  // CH1, CH2, Both
     case UI_DISP_READOUTS: return readouts;
     case UI_GEN_OUTPUT: return gen_is_on();
@@ -627,6 +629,9 @@ SLOW static void op_set(uint16_t id, int32_t v) {
     case UI_TRGOUT_LEVEL: refused(trigout_set_level((unsigned)v)); break;
     case UI_TRGOUT_INVERT: refused(trigout_set_inverted(v != 0)); break;
     case UI_DEC_VIEW: scope_ui_set_dec_table(v != 0); break;
+    case UI_DEC_LOG:
+        if (!dlog_app_set(v != 0, board_millis())) toast("Log: no flash", "", board_millis());
+        break;
     case UI_MEAS_SOURCE:
         meas_both = v == 2;
         if (v < 2) meas_ch = (uint8_t)(v + 1);
@@ -733,7 +738,7 @@ static bool op_enabled(uint16_t id) {
         return true;
     case UI_GEN_LOAD: return !gen_levels_fixed();
     case UI_GEN_WAVE: return gen_shape_now() == GEN_ARB;
-    case UI_DEC_VIEW: return decode_proto() != DECODE_OFF;
+    case UI_DEC_VIEW: case UI_DEC_LOG: return decode_proto() != DECODE_OFF;
     case UI_DEC_SOURCE: return decode_proto() != DECODE_OFF && (!decode_has_input(decode_proto()) || decode_rx());
     case UI_DEC_INPUT: return decode_has_input(decode_proto());
     case UI_DEC_FORMAT: return decode_is_uart(decode_proto()) && !dec_table;
@@ -965,6 +970,15 @@ static void fill_decode(ui_scope_view_t *v, bool live) {
             *o++ = mega ? 'M' : 'k';
             for (const char *t = s.inverted ? " inv" : ""; *t; t++) *o++ = *t;  // the leads swapped, or CANH alone
             *o = 0;
+        }
+    }
+    char rec[12];
+    dlog_app_text(rec, sizeof rec);
+    if (rec[0]) {  // "REC 1234": frames kept so far
+        size_t at = strlen(v->decode);
+        if (at + 1U + strlen(rec) < sizeof v->decode) {
+            v->decode[at] = ' ';
+            strcpy(v->decode + at + 1U, rec);
         }
     }
     v->dec_colour = ui_channel_colour(decode_has_input(p) && !decode_rx() ? 1 : decode_source());  // CH1 - CH2: CH1's
@@ -1535,7 +1549,7 @@ bool scope_ui_poll(uint32_t now) {
     }
     // Not while a capture over the shown record runs or a Stop waits for it, nor before a record newer than the last
     // setup can be in (the lease's wait): a read's restore restarts the capture, which then never completes
-    if (decode_proto() != DECODE_OFF && (now - last_decode >= decode_gap || last_decode == 0) && !si.stopping &&
+    if (decode_proto() != DECODE_OFF && (now - last_decode >= (dlog_app_on() ? 0U : decode_gap) || last_decode == 0) && !si.stopping &&
         !scope_busy_ms() && (!si.running || board_millis() - si.setup_ms >= scope_fresh_ms())) {
         uint32_t t0 = board_millis();
         decode_capture();  // the result (or why none) shows in the next fill
@@ -1550,7 +1564,7 @@ bool scope_ui_poll(uint32_t now) {
     }
     // Not into view: fill() clears it (the cards never showed, 2026-12-05)
     if (cards_on && (now - cards_start >= CARDS_MS || box_open())) cards_on = false;
-    if (now - last_draw < DRAW_MS || (!force && now - last_check < CHECK_MS)) return false;
+    if (now - last_draw < (dlog_app_on() ? 500U : DRAW_MS) || (!force && now - last_check < CHECK_MS)) return false;
     last_check = now;
     ser_warn(now);
     fill(&view);

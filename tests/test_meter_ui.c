@@ -83,7 +83,8 @@ bool meter_select(enum meter_func f, bool allow) {
     return true;
 }
 bool meter_range_step(void) { return true; }
-bool meter_autorange(void) { return true; }
+static int autoranges;
+bool meter_autorange(void) { return autoranges++, true; }
 static enum meter_nudge nudge_reply;
 static int nudges;  // up counts 1, down 100
 enum meter_nudge meter_range_nudge(bool up, const char **label) {
@@ -553,6 +554,105 @@ static void stat_texts(void) {
     }
 }
 
+// --- the battery test ------------------------------------------------------------------------------------------
+static void settle_on(int count) {  // past battest.h's steady time
+    for (int i = 0; i < 7; i++) volts(count);
+}
+
+// Settings > Battery test: System, then F1
+static void start_battery(void) {
+    meter_ui_key(KEY_SYSTEM, now), meter_ui_key(KEY_F1, now);
+    CHECK(meter_ui_state() == 0);  // the menu is gone
+}
+
+static void battery(void) {
+    current_selects = 0;
+    feed_as(METER_OHM, UI_OHM, 1, 1000, 1, false);
+    CHECK(!strcmp(view.key_title[3], "mV") && view.key_sel == 1 && !view.batt);
+    autoranges = 0;
+    start_battery();
+    pass(100);
+    CHECK(target == METER_DCV && view.batt == BATTEST_WAIT + 1 && !view.batt_volts[0] && view.key_sel == -1 && !strcmp(view.func, "BATTERY"));
+    shot("battery-wait");
+    volts(760);  // on the way up: nothing yet
+    CHECK(view.batt == BATTEST_WAIT + 1);
+    settle_on(1583);
+    CHECK(view.batt == BATTEST_GOOD + 1 && !strcmp(view.batt_volts, "1.58 V") && view.batt_percent == 100);
+    shot("battery-good");
+    settle_on(1250);
+    CHECK(view.batt == BATTEST_LOW + 1 && !strcmp(view.batt_volts, "1.25 V"));
+    settle_on(-1500);
+    CHECK(view.batt == BATTEST_REVERSED + 1 && !strcmp(view.batt_volts, "-1.50 V"));
+    settle_on(3950);
+    CHECK(view.batt == BATTEST_GOOD + 1 && !strcmp(view.batt_kind, "Li-ion 18650") && !strcmp(view.batt_volts, "3.95 V"));
+    shot("battery-18650");
+    settle_on(70000);  // still the volts input: the voltage warning stays
+    CHECK(view.batt == BATTEST_HIGH + 1 && view.hv);
+    for (int i = 0; i < 7; i++) feed_as(METER_DCV, "V", 1, 0, 3, true);
+    CHECK(view.batt == BATTEST_HIGH + 1 && !strcmp(view.batt_volts, "OL"));
+
+    // Keys without a meaning in it do nothing; the meter chip gone, it waits
+    settle_on(1583);
+    meter_ui_key(KEY_PLAY, now), meter_ui_key(KEY_TRIG, now), meter_ui_key(KEY_DOWN, now), meter_ui_key(KEY_AUTO, now);
+    meter_ui_hold(KEY_TRIG, now);
+    pass(100);
+    CHECK(view.batt == BATTEST_GOOD + 1 && !ses.hold && !ses.rel && !ses.autohold && !meter_ui_trend_shown());
+    link = METER_LINK_DOWN;
+    pass(100);
+    CHECK(view.batt == BATTEST_WAIT + 1);
+    link = METER_LINK_OK;
+
+    // F1 and Back give DC V's own screen; back in the test an old reading isn't taken for a cell
+    static const int leave[] = {KEY_F1, KEY_BACK};
+    for (int i = 0; i < 2; i++) {
+        meter_ui_key(leave[i], now);
+        pass(100);
+        CHECK(target == METER_DCV && !view.batt && !strcmp(view.func, "DC V") && view.key_sel == 0);
+        volts(1583);
+        autoranges = 0;
+        start_battery();
+        pass(500);
+        CHECK(view.batt == BATTEST_WAIT + 1 && autoranges == 1);  // the frames here say manual
+    }
+
+    // F2 to F4 leave it for their groups, as from DC V
+    static const struct {
+        int key;
+        enum meter_func f;
+    } groups[] = {{KEY_F2, METER_OHM}, {KEY_F4, METER_DCMV}, {KEY_F3, METER_DCA}};
+    for (int i = 0; i < 3; i++) {
+        meter_ui_set_battery(false);
+        start_battery();
+        CHECK(meter_ui_battery() && target == METER_DCV);
+        CHECK(current_selects == 0);
+        meter_ui_key(groups[i].key, now);
+        pass(100);
+        CHECK(target == groups[i].f && !view.batt && view.key_sel == groups[i].key - KEY_F1);
+        CHECK(!meter_ui_set_battery(true) && !meter_ui_battery());  // only on DC V
+    }
+
+    // From every current function and the loop the menu's row leaves current; the keys there are FreeHDS's
+    static const struct {
+        int key;
+        enum meter_func f;
+        const char *tag;
+        int sel;
+    } amps[] = {{KEY_F3, METER_DCA, "DC A", 2}, {KEY_F3, METER_ACA, "AC A", 2}, {KEY_F4, METER_DCMA, "DC mA", 3},
+                {KEY_F4, METER_ACMA, "AC mA", 3}, {KEY_F4, METER_DCMA, "4-20mA", 3}};
+    for (int steps = 1; steps <= 5; steps++) {
+        meter_ui_key(KEY_F1, now);
+        for (int i = 0; i < steps; i++) {
+            meter_ui_key(amps[i].key, now);
+            pass(100);
+            CHECK(target == amps[i].f && !strcmp(view.func, amps[i].tag) && view.key_sel == amps[i].sel && view.current);
+            CHECK(!strcmp(view.key_title[3], "mA") && meter_ui_loop() == (i == 4) && !view.batt);
+        }
+        start_battery();
+        pass(100);
+        CHECK(target == METER_DCV && view.batt == BATTEST_WAIT + 1 && !view.current && !meter_ui_loop());
+    }
+}
+
 // --- redraws -----------------------------------------------------------------------------------------------------
 // Frames of COUNT thousandths of a volt every 50 ms, as U15 sends them, for MS; returns the screens drawn
 static int stream(int count_, uint32_t ms) {
@@ -717,6 +817,7 @@ int main(int argc, char **argv) {
     meter_ui_show_trend(false);
     clamp();
     alarm();
+    battery();
     key_texts();
     state_row_texts();
     stat_texts();

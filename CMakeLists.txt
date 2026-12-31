@@ -64,7 +64,7 @@ set(APP_SOURCES src/startup.c src/lead.c src/boardmap.c src/main.c src/modes.c s
   src/dataflash.c src/dataflash_policy.c src/dflash_report.c src/dflash_etest.c  # the data flash's settings ring
   src/zoyi_scpi.c src/wav_calc.c src/shots.c src/shots_scpi.c src/scrpng.c src/png_enc.c  # the Save key's screenshots (PNG) in the data flash
   src/refs.c src/refs_app.c  # reference waveforms R1-R4 in the data flash
-  src/mlog.c src/waves.c src/logcsv.c src/logs_app.c  # the meter log and the waveform records (METER.CSV, WAVnnnn.CSV)
+  src/mlog.c src/dlog.c src/dlog_app.c src/waves.c src/logcsv.c src/logs_app.c  # the meter log and the waveform records (METER.CSV, WAVnnnn.CSV)
   src/spi_hw.c  # SPI0 and its pins
   src/gateware.c src/gateware_scpi.c src/gwinstall.c src/gwstore.c src/stockfat.c src/gwauto.c src/gateware_ui.c src/fpgaflash.c src/spi1_hw.c src/pinmap.c src/gwfault.c src/gwfault_hw.c  # the FPGA's flash, pin mapping and reload
   src/uart_link.c  # USART0's interrupt and pins
@@ -175,7 +175,7 @@ function(add_app name)
   if(A_COMPOSITE)
     target_compile_definitions(${name} PRIVATE USB_COMPOSITE)
   endif()
-  target_compile_definitions(${name} PRIVATE SCPI_MAX_TABLES=21)  # 12 on the loaders (their code is unchanged)
+  target_compile_definitions(${name} PRIVATE SCPI_MAX_TABLES=22)  # 12 on the loaders (their code is unchanged)
   if(NOT DATAFLASH_SCK_DIV EQUAL 4)
     target_compile_definitions(${name} PRIVATE SPI_HW_PRESCALER=${DATAFLASH_SCK_DIV}U)
   endif()

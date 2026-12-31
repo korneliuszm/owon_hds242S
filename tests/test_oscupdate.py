@@ -415,10 +415,15 @@ class BothBoards(unittest.TestCase):
             self.assertIn(why, self.send(scope, img))
             self.assertEqual(scope.begun, 0)
 
-    def test_the_first_1mb_build_is_refused(self):
-        for img in (app_bin(), linked(0x0800D800)):
+    def test_the_first_1mb_build_takes_app_bin(self):  # PR #11's layout, this repository's until 2026-12-31
+        first = oscupdate.parse_layout(PR11_REPLY)
+        self.assertEqual(first, oscupdate.LAYOUT_1M_FIRST)
+        img = app_bin(9000)
+        self.assertIsNone(oscupdate.check_image(img, first))
+        self.assertEqual(oscupdate.to_send(img, first), img[2048:])
+        for bad in (linked(0x0800D800), app_bin()[2048:]):  # without the lead page: refused, as on any 1 MB board
             scope = FakeScope(PR11_REPLY)
-            self.assertIn("install-1mb.bin", self.send(scope, img))
+            self.assertIn("1 MB MCU", self.send(scope, bad))
             self.assertEqual(scope.begun, 0)
 
     def test_sizes(self):

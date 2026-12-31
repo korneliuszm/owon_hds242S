@@ -280,6 +280,7 @@ reading (none yet, the link stalled) is `NAN` with `-230`.
 |---|---|
 | `CONF:VOLT:DC\|AC`, `CONF:MVOL:DC\|AC`, `CONF:CURR:DC\|AC`, `CONF:MCUR:DC\|AC`, `CONF:RES`, `CONF:CONT`, `CONF:DIOD`, `CONF:CAP` (`CONF:TEMP`: `-113`, the thermocouple was removed 2026-12-01) | Switch function; current is entered too (an explicit request, owner 2026-11-29). No parameter (`-108`) |
 | `CONF:LOOP` | The 4-20 mA loop (OpenOSC 0.23.30): mA DC with the loop's view, as F4's third step in mA; `CONF:MCUR:DC` goes back to mA DC's own view without a switch. The reading stays the current in amperes; the screen adds the span's percentage, the value in units and the tags `OPEN` (under 1 mA), `LOW`, `HIGH` and, with `LOOPNAMUR`, `FAULT LO` (1-3.6 mA) and `FAULT HI` (21 mA on) |
+| `CONF:BATT` (ours) | The battery test: DC V with its own view ([user guide](user-guide.md#battery-test)) |
 | `FUNC?` | `"VOLT"`, `"VOLT AC"`, `"CURR"`, `"CURR AC"`, `"RES"`, `"CONT"`, `"DIOD"`, `"CAP"` (mV and mA are the volts and current functions), `"LOOP"` in the loop |
 | `FUNC2 FREQ\|NONE`, `?` | U15's frequency on AC volts (`05`): `FREQ` from AC volts only (`-221` elsewhere); `?` `"FREQ"` or `"NONe"` |
 | `AUTO [ON\|OFF]`, `?` | `06`; OFF: `03` if in autorange (manual at the present range); `?` `1`/`0` from the newest frame. `-221` without ranges (diode, continuity, current, frequency); capacitance is always in autorange, so OFF alone is `-221` there |
@@ -380,6 +381,28 @@ Keysight's other types, and what gives them here:
 SDA's channel is the decoder's `DEC:I2C:SDA`, also while decoding is off or on another protocol. `TRIG:MODE I2C` with a channel off is `-221`. As it
 chooses I2C, each line with a signal gets its trigger level in the middle of its swing. After that the levels are `TRIG:EDGE:LEV`'s of the
 channel `TRIG:EDGE:SOUR` names, which has no other meaning for this trigger. `TRIG:COUP` is kept but not used; `TRIG:HOLD` and `TRIG:EDGE:NREJ` work as with the other types.
+
+## Decode log
+
+Ours. Stores what the decoder reads in the data flash (`0x607000`-`0x696FFF`, 144 sectors of 4 KB, up to 8 logs in a ring;
+format in `src/dlog.h`) for later analysis: Modbus RTU and UART as frames with a microsecond timestamp, the other protocols
+item by item. Needs a protocol on (`-221` otherwise) and the scope screen. It runs while the acquisition runs (a stopped
+record would be stored again and again), with the decoder reading back to back; a read waits until its record is whole, so
+**the FPGA's records do not follow each other**: at 5 ms/div (100 kS/s, a 80 ms record) about 46 % of the time is
+recorded, the rest is gaps, each stored as a gap record with the bytes lost in it. A frame cut by a record's edge is stored
+with the `cut` flag. Pick a baud 5 samples a bit or more and the slowest timebase that allows it. A log ends when the area
+is full (`end` 2; the oldest log is evicted when the next starts) or on a flash error; frames queued by then are lost.
+
+| Command | Reply / effect |
+|---|---|
+| `DEC:LOG:STAT 0\|1`, `?` | Stop or start a log with the decoder's protocol and UART format (`-241` if no flash) |
+| `DEC:LOG:STATus?` | `running,session,frames,items,bytes,windows,dead_us,dropped,sectors,captures,end` (end 0 none, 1 stopped, 2 full, 3 failed) |
+| `DEC:LOG:LIST?` | `session,start,sectors,first,protocol,format;...` oldest first, or `NONE` |
+| `DEC:LOG:SECT? session,k` | Sector k of a log as a 4096-byte definite block (`-222` if it is not stored) |
+
+`tools/host/declog.py` wraps them: `start`, `stop`, `status`, `list`, `get SESSION [file]`, `csv`, `hex`. CSV columns: `t_s`,
+`type` (FRAME, GAP, ITEM, END), `dur_us`, `addr`, `func`, `len`, `status` (ok, crc_bad, cut, short...), `hex`, `extra`.
+Measured 2026-12-20 on a 9600 baud Modbus stream from a USB serial converter: timestamps within 3 ms of the sender's.
 
 ## Self calibration
 

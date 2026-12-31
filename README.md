@@ -1,5 +1,8 @@
 # FreeHDS
 
+> **korneliuszm's build:** FreeHDS plus two things: the meter's [battery test](docs/user-guide.md#battery-test) and a Modbus/UART decode log.
+> Installing on a 1 MB HDS242S that ran the earlier fork build: [docs/v12-first-build.md](docs/v12-first-build.md).
+
 Open-source replacement firmware for Owon's HDS25, HDS242 and HDS272 (with or without the generator, S): handheld
 oscilloscopes with a multimeter (GD32F303VET6 MCU, Anlogic EG4X20 FPGA). It replaces Owon's application and leaves Owon's bootloader and the unit's
 calibration untouched. It also has its own FPGA design, [custom gateware](#custom-fpga-gateware) in place of Owon's (in development, released since 0.21.0). Its UI and SCPI commands follow [OpenOSC](https://github.com/bve/OpenOSC) (ZOYI ZT703S/ZT706S);

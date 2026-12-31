@@ -73,6 +73,10 @@ void scope_window(struct scope_window *w) {
     }
 }
 void scope_info(struct scope_info *i) { *i = info; }
+const struct deep_info *deep_stats(void) {
+    static struct deep_info d;
+    return &d;
+}
 bool usb_tx_busy(void) { return tx_busy; }
 
 // --- helpers -------------------------------------------------------------------------------------------

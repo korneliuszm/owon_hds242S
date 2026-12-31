@@ -145,6 +145,17 @@ int decode_capture(void) {
     decodes++;
     return 0;
 }
+static bool log_on;
+bool dlog_app_on(void) { return log_on; }
+bool dlog_app_set(bool on, uint32_t now) {
+    (void)now;
+    log_on = on;
+    return true;
+}
+void dlog_app_text(char *out, size_t cap) {
+    (void)cap;
+    strcpy(out, log_on ? "REC 7" : "");
+}
 void decode_status(struct decode_status *s) {
     memset(s, 0, sizeof *s);
     s->proto = proto;

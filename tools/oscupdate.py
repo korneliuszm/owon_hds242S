@@ -209,6 +209,9 @@ class Layout:
 
 LAYOUT_512K = Layout(LAYOUT_NUMBER, APP_BASE_512K, APP_MAX_512K)
 LAYOUT_1M = Layout(LAYOUT_NUMBER, APP_BASE_1M, APP_MAX_1M)  # the newer HDS242S (docs/models.md)
+# The same board first installed by korneliuszm/owon_hds242S's own build (before it synced to FreeHDS): the image goes to
+# the same place, its loader slots lie 12 KB higher, so it takes more (docs/v12-first-build.md). app.bin runs under it
+LAYOUT_1M_FIRST = Layout(LAYOUT_NUMBER, APP_BASE_1M, 0x0806F800 - APP_BASE_1M)
 
 
 def parse_layout(reply: str) -> Layout:
@@ -255,13 +258,13 @@ def check_image(img: bytes, layout: Layout) -> str | None:
         return ("the loader serves layout V2 (48 KB loader slots): this unit needs the one-time move to layout V3 "
                 "first with the migration image M3, built from tag layout-v2-migration and sent by that tag's "
                 "tools/oscupdate.py --migrate (FreeHDS docs/install-recovery.md section 8)")
-    if layout not in (LAYOUT_512K, LAYOUT_1M):
+    if layout not in (LAYOUT_512K, LAYOUT_1M, LAYOUT_1M_FIRST):
         return (f"the loader serves layout V{layout.number} at {layout.base:#x} ({layout.max} bytes): this tool knows "
                 f"V{LAYOUT_NUMBER} at {APP_BASE_512K:#x} ({APP_MAX_512K}) and at {APP_BASE_1M:#x} ({APP_MAX_1M}, the 1 MB "
-                "board). A 1 MB board with the first build for it needs install-1mb.bin by SWD once (docs/models.md)")
+                "board).")
     if words(img, STAGE0_TAG_OFF, 1)[0] == STAGE0_TAG_MAGIC:
         return "a stage 0 or an install image: those are written with a probe (tools/re/mcuflash.py). Take app.bin"
-    if layout == LAYOUT_1M and not has_lead_page(img):
+    if layout.base == APP_BASE_1M and not has_lead_page(img):
         return ("this scope is the newer HDS242S with a 1 MB MCU, and the file is not an app.bin for it: those up to "
                 "0.24 are for the 512 KB boards alone")
     sent = to_send(img, layout)
@@ -277,7 +280,7 @@ def check_image(img: bytes, layout: Layout) -> str | None:
 
 def to_send(img: bytes, layout: Layout) -> bytes:
     """What the loader gets of the file IMG: all of it, on the 1 MB board without the lead page."""
-    return img[LEAD_SIZE:] if layout == LAYOUT_1M else img
+    return img[LEAD_SIZE:] if layout.base == APP_BASE_1M else img
 
 
 FPGA_MAGIC, FPGA_FORMAT, FPGA_HEAD = b"OSGW", 1, 64   # src/gwstore.h: the header, then the image

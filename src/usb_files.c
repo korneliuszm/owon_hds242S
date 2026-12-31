@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "clock.h"
+#include "dlog.h"
 #include "log.h"
 #include "logcsv.h"
 #include "mlog.h"
@@ -11,6 +12,8 @@
 #include "waves.h"
 
 _Static_assert(LOGCSV_METER_HEAD_MAX + MLOG_ROWS_MAX * LOGCSV_METER_LINE <= VFAT_METER_MAX, "the longest log fits its CSV's region");
+_Static_assert(DLOG_VIEWS == VFAT_DLOGS, "a file for each decode log (and the running one)");
+_Static_assert(DLOG_SECTORS_MAX * DLOG_SECTOR_BYTES <= VFAT_DLOG_MAX, "the longest decode log fits its file");
 _Static_assert(MLOG_LOGS == VFAT_LOGS, "a CSV for each meter log");
 _Static_assert(LOGCSV_WAVE_HEAD_MAX + WAVE_LEN_MAX * LOGCSV_WAVE_LINE_MAX <= VFAT_WAV_MAX, "a whole record fits a CSV's region");
 
@@ -32,7 +35,7 @@ static struct {
     uint8_t wslot[VFAT_SHOTS];
 } F;
 
-static uint32_t signature(void) { return shots_signature() ^ waves_signature() * 0x9E3779B9U ^ mlog_signature() * 0x85EBCA6BU; }
+static uint32_t signature(void) { return shots_signature() ^ waves_signature() * 0x9E3779B9U ^ mlog_signature() * 0x85EBCA6BU ^ dlog_signature() * 0xC2B2AE35U; }
 
 static void end_stream(void) {
     if (F.stream >= 0) shots_stream_end();
@@ -66,6 +69,13 @@ static void snapshot(void) {
         F.mfirst[i] = mv[i].first;
         F.snap.when[VFAT_METER0 + i] = mv[i].start;
         F.snap.size[VFAT_METER0 + i] = logcsv_meter_head(head, mv[i].start) + mv[i].rows * LOGCSV_METER_LINE;
+    }
+    struct dlog_view dv[DLOG_VIEWS];
+    unsigned nd = dlog_list(dv);
+    for (unsigned i = 0; i < nd && i < VFAT_DLOGS; i++) {
+        F.snap.dseq[i] = dv[i].session;
+        F.snap.when[VFAT_DLOG0 + i] = dv[i].start;
+        F.snap.size[VFAT_DLOG0 + i] = dv[i].sectors * DLOG_SECTOR_BYTES;
     }
     for (unsigned i = VFAT_INFO; i < VFAT_METER0; i++) F.snap.when[i] = clock_local_now(F.now);  // as of this list
     F.sig = signature();
@@ -172,6 +182,7 @@ static bool fs_read(void *ctx, unsigned file, uint32_t off, uint8_t *dst, uint32
             return csv_read(off, dst, n, head, hl, LOGCSV_METER_LINE, meter_line, &m);
         }
         if (file < VFAT_WAV0) return read_shot(file - VFAT_SHOT0, off, dst, n);
+        if (file >= VFAT_DLOG0) return dlog_read_bytes(F.snap.dseq[file - VFAT_DLOG0], off, dst, n);
         unsigned w = file - VFAT_WAV0;
         char head[LOGCSV_WAVE_HEAD_MAX];
         uint32_t hl = logcsv_wave_head(head, F.wm[w].chmask);

@@ -8,6 +8,7 @@
 #include "refs_app.h"
 #include "scrpng.h"
 #include "selfcal.h"
+#include "dlog.h"
 #include "mlog.h"
 #include "shots.h"
 #include "uart_scpi.h"
@@ -47,5 +48,5 @@ bool res_may_draw(void) {
 // A flash write stalls the CPU (an erase up to 800 ms); Self calibration's temporary settings are never stored
 bool res_flash_may_write(void) {
     return !res_replying() && !power_ui_shown() && !selfcal_active() && !shots_active() && !refs_active() && !waves_active() &&
-           !mlog_active();
+           !mlog_active() && !dlog_active();
 }

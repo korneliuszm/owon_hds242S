@@ -42,6 +42,11 @@
 #include "usb.h"
 #include "vdiv.h"
 #include "vfat.h"
+const struct deep_info *deep_stats(void) {
+    static struct deep_info d;
+    return &d;
+}
+
 #ifdef GW_HARNESS
 #include "gw_model.h"
 #endif

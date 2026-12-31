@@ -39,14 +39,14 @@ def check(d, name):
     b = img[:512]
     assert b[510:512] == b"\x55\xaa"
     bps, spc, rsv, nfats, rootent, tot16, media, spf = struct.unpack_from("<HBHBHHBH", b, 11)
-    assert (bps, spc, rsv, nfats, rootent, tot16, media, spf) == (512, 16, 1, 2, 128, 0, 0xF8, 156), "BPB"
+    assert (bps, spc, rsv, nfats, rootent, tot16, media, spf) == (512, 16, 1, 2, 128, 0, 0xF8, 159), "BPB"
     assert struct.unpack_from("<I", b, 32)[0] == sectors, "32-bit sector count"
     assert b[54:62] == b"FAT16   " and b[38] == 0x29
-    fat1 = img[512:512 + 156 * 512]
-    fat2 = img[512 + 156 * 512:512 + 312 * 512]
+    fat1 = img[512:512 + 159 * 512]
+    fat2 = img[512 + 159 * 512:512 + 318 * 512]
     assert fat1 == fat2, "FATs differ"
-    root = img[313 * 512:321 * 512]
-    data0 = 321
+    root = img[319 * 512:327 * 512]
+    data0 = 327
     nclust = (sectors - data0) // spc
     assert 4085 <= nclust < 65525 and data0 + nclust * spc == sectors  # FAT16 by its cluster count, as a host decides
     assert fat16(fat1, 0) == 0xFFF8 and fat16(fat1, 1) == 0xFFFF

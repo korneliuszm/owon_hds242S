@@ -53,6 +53,7 @@
 #include "shots.h"
 #include "slots.h"
 #include "logs_app.h"
+#include "dlog_app.h"
 #include "shots_scpi.h"
 #include "timebase.h"
 #include "refs.h"
@@ -400,6 +401,7 @@ int main(void) {
     shots_init(&debug_screen_hw, (uint8_t *)deep_buffer(), scheme_palette, modes_palette_cd);  // after the settings opened the data flash
     refs_init();
     logs_app_init();  // the meter log and the waveform records
+    dlog_app_init();  // the decode log
     modes_init(boot, VERSION);  // after usb_start: the screen shows the USB state
     powermgr_init(board_millis());
     gwfault_hw_init();
@@ -461,6 +463,7 @@ int main(void) {
         refs_poll(!shots_active());  // a screenshot's writes go first
         clock_poll(now);
         logs_app_poll(now, modes_current() == MODE_SCOPE, modes_current() == MODE_METER);
+        dlog_app_poll(now);
         char shot_msg[24];
         if (shots_take_message(shot_msg, sizeof shot_msg)) modes_toast(shot_msg, now);
         if (logs_app_take_message(shot_msg, sizeof shot_msg)) modes_toast(shot_msg, now);
@@ -497,7 +500,7 @@ int main(void) {
 
         // Auto-off waits while a host has configured USB, the generator drives its output or the limit alarm watches
         enum pm_event pe = powermgr_poll(now, battery_mv(), usb_configured() || gen_is_on() || selfcal_active() || logs_app_meter_log() ||
-                                                                meter_ui_alarm_watching() || gateware_busy());
+                                                                dlog_app_on() ||                                                                meter_ui_alarm_watching() || gateware_busy());
         if (pe == PM_BATTERY_WARN) modes_toast("Battery low", now);
         else if (pe == PM_AUTO_OFF) power_off("auto off", "Powering off");
         else if (pe == PM_BATTERY_OFF) power_off("battery low", "Battery low");

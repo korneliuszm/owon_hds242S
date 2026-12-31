@@ -53,7 +53,8 @@ emulator and the hardware:
 - **How the firmware knows the board** (`src/boardmap.c`, loader and main image, once at the start): by our own stage 0, whose tag lies in the page at `0x0800D000` on the 1 MB board and at
   `0x0800C800` on the others. Not by the device ID or the flash size: the boot log names the size and says when it is not the board's. The build fails if the lead page carried that tag.
 - **Stage 0 is a build for each board** (`stage0.bin`, `stage0-1mb.bin`), and so is the first install's image (`install.bin`, `install-1mb.bin`), all from one build. The 1 MB one is tagged 4:
-  PR #11's, tagged 3, looks for its slots 12 KB higher, where ours would overwrite one. **A scope with PR #11's build needs `install-1mb.bin` by probe once**; the tools refuse its loader.
+  PR #11's, tagged 3, looks for its slots 12 KB higher, where ours would overwrite one. **A scope with PR #11's build needs `install-1mb.bin` by probe once**; the browser flasher refuses its loader; this
+  repository's `oscupdate.py` sends it `app.bin` over USB ([v12-first-build.md](v12-first-build.md)).
 - Everything of ours stays in the first flash bank (512 KB), the only one `flash.c` drives: Owon's pages are in the second, which nothing of ours writes.
   Stock's program reaches into the second bank and its tail stays there, so `restore-app` brings stock back from the 1 MB dump by writing the first
   bank alone, after checking that the second still matches the dump.

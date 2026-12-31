@@ -610,6 +610,8 @@ enum meter_func meter_target(void) { return target; }
 static bool loop_view;  // meter_ui.c's loop view: on only with mA DC the target
 bool meter_ui_loop(void) { return loop_view && target == METER_DCMA; }
 void meter_ui_set_loop(bool on) { loop_view = on && target == METER_DCMA; }
+static bool battery_view;
+bool meter_ui_set_battery(bool on) { battery_view = on && target == METER_DCV; return !on || battery_view; }
 static int32_t clamp;  // meter_ui.c's current clamp: its factor, 0 off
 int32_t meter_ui_clamp_in(enum meter_func f) { return clamp && meterclamp_takes(f) ? clamp : 0; }
 int32_t meter_ui_session(struct meter_session *s) {

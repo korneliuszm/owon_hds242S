@@ -6,6 +6,9 @@ History was squashed on 2026-11-30 and again on 2026-12-01 (the old commits: tag
 
 ## Unreleased
 
+- **This build (korneliuszm/owon_hds242S) is FreeHDS plus two things of its own:** the meter's battery test (System, then F1; `CONF:BATT`) and
+  Decode > Log, which keeps decoded Modbus and UART frames in the data flash (`DLOGnnn.BIN`, `tools/host/declog.py csv`). A scope first installed
+  with its earlier builds takes `app.bin` over USB ([docs/v12-first-build.md](docs/v12-first-build.md)).
 - **New arrow keys on the meter screen:** HOR changes between the big and the trend view; Up and Down take the next higher or lower range (Measure still steps, Auto goes back to autorange); Left and Right set the
   trend's span in the trend view only, with a toast ([user guide](docs/user-guide.md)). Down and Up showed and hid the trend before.
 - **Capacitance has no ranges to choose any more:** the meter chip ignores the command there. Measure does nothing, and for hosts `RANG` and `AUTO OFF` answer `-221` at once, not after 4 s in vain; `SYST:DMM:RANG:LIST?` is `0`.

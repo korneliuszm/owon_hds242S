@@ -165,7 +165,7 @@ set(UI_SOURCES ../src/ui/gfx.c ../src/ui/fonts.c ../src/ui/fonts_text.c ../src/u
   ../src/meterloop.c ../src/meterclamp.c ../src/meteralarm.c ../src/meterfmt.c)  # meterloop.c: the loop page's names
 
 # meter_ui.c, included by the test, over the real toolkit and beep.c with a fake meter
-add_executable(test_meter_ui test_meter_ui.c ../src/beep.c ${UI_SOURCES})
+add_executable(test_meter_ui test_meter_ui.c ../src/beep.c ../src/battest.c ${UI_SOURCES})
 target_include_directories(test_meter_ui PRIVATE ../src)
 target_compile_options(test_meter_ui PRIVATE ${HOST_FLAGS} "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/fake_fpga.h")
 target_link_options(test_meter_ui PRIVATE -fsanitize=address,undefined)
@@ -467,6 +467,7 @@ add_executable(test_shots test_shots.c ../src/clock.c ../src/shots.c ../src/shot
   ../src/settings_log.c ../src/crc32.c)
 add_executable(test_refs test_refs.c ../src/refs.c ../src/dataflash.c ../src/dataflash_policy.c ../src/settings_log.c ../src/crc32.c)
 add_executable(test_mlog test_mlog.c ../src/mlog.c ../src/dataflash.c ../src/dataflash_policy.c ../src/settings_log.c ../src/crc32.c ../src/clock.c)
+add_executable(test_dlog test_dlog.c ../src/dlog.c ../src/dataflash.c ../src/dataflash_policy.c ../src/settings_log.c ../src/crc32.c ../src/clock.c)
 add_executable(test_waves test_waves.c ../src/waves.c ../src/dataflash.c ../src/dataflash_policy.c ../src/settings_log.c ../src/crc32.c)
 add_executable(test_logs_app test_logs_app.c ../src/logs_app.c ../src/meterclamp.c ../src/meterfmt.c ../src/waves.c ../src/mlog.c ../src/dataflash.c
   ../src/dataflash_policy.c ../src/settings_log.c ../src/crc32.c ../src/clock.c)
@@ -477,7 +478,7 @@ add_executable(test_gateware_server gateware_server.c ${GATEWARE_SOURCES})
 add_executable(test_fpgaflash test_fpgaflash.c ${GATEWARE_SOURCES})
 add_executable(test_gwinstall test_gwinstall.c ${GATEWARE_SOURCES})
 add_executable(test_logcsv test_logcsv.c ../src/logcsv.c ../src/clock.c)
-foreach(t dataflash dataflash_store dflash_etest dflash_report shots refs mlog waves logcsv logs_app clock fpgaflash gwinstall gateware_server)
+foreach(t dataflash dataflash_store dflash_etest dflash_report shots refs mlog dlog waves logcsv logs_app clock fpgaflash gwinstall gateware_server)
   target_include_directories(test_${t} PRIVATE ../src)
   target_compile_options(test_${t} PRIVATE ${HOST_FLAGS})
   target_link_options(test_${t} PRIVATE -fsanitize=address,undefined)
@@ -965,7 +966,7 @@ add_executable(test_vfat test_vfat.c ../src/vfat.c ../src/clock.c)
 add_executable(test_msc test_msc.c ../src/msc.c)
 add_executable(test_usb_files test_usb_files.c ../src/usb_files.c ../src/vfat.c ../src/msc.c ../src/textwin.c ../src/log.c ../src/shots.c ../src/scrpng.c
   ../src/png_enc.c ../src/dataflash.c ../src/dataflash_policy.c ../src/settings_log.c ../src/crc32.c ../src/mlog.c ../src/waves.c
-  ../src/logcsv.c ../src/clock.c)
+  ../src/logcsv.c ../src/clock.c ../src/dlog.c)
 add_executable(test_scpi_chan test_scpi_chan.c ../src/scpi_chan.c ../src/scpi.c)
 add_executable(test_zoyi_scpi test_zoyi_scpi.c ../src/zoyi_scpi.c ../src/vdiv.c ../src/wav_calc.c ../src/topbase.c ../src/scpi.c ../src/oscfmt.c)
 target_include_directories(test_zoyi_scpi PRIVATE ../bridge/main)  # the bridge's RSSI tag, rssitag.h
